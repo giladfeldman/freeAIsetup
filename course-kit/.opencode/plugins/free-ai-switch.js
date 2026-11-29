@@ -56,7 +56,8 @@ function fallbacks() {
       typeof m.modelID === "string" &&
       m.providerID !== "opencode" &&
       !/anthropic|claude/i.test(m.providerID + "/" + m.modelID) &&
-      (m.providerID !== "openrouter" || m.modelID.endsWith(":free")),
+      // every OpenRouter provider ("openrouter" on OpenCode 1, the setup's "openrouter-free" on OpenCode 2): only ":free"
+      (!/^openrouter/i.test(m.providerID) || m.modelID.endsWith(":free")),
   )
 }
 

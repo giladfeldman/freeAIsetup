@@ -11,6 +11,8 @@
 #   3. no backup connected -> the add-on records why (control: nothing switched, no more requests to the free models)
 #   4. the backup is out of free requests -> the next backup in the list answers
 #   5. once the wait is over, a chat that was moved goes back to the built-in free models
+#   6. an OpenRouter entry (provider "openrouter-free", as the setup writes for OpenCode 2) is used only if it ends in
+#      ":free": a listed model without it is skipped (alone: nothing is switched), the ":free" one answers
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"; ROOT="$(cd "$HERE/../.." && pwd)"
 OC="${1:-opencode}"
@@ -48,7 +50,10 @@ cat > "$T/course/opencode.json" <<EOF
       "models": { "backup-free": { "name": "Backup Free" } } },
     "tired": { "npm": "@ai-sdk/openai-compatible", "name": "Tired",
       "options": { "baseURL": "http://127.0.0.1:$PORT/tired/v1", "apiKey": "x" },
-      "models": { "tired-free": { "name": "Tired Free" } } }
+      "models": { "tired-free": { "name": "Tired Free" } } },
+    "openrouter-free": { "npm": "@ai-sdk/openai-compatible", "name": "OpenRouter (free models)",
+      "options": { "baseURL": "http://127.0.0.1:$PORT/orfree/v1", "apiKey": "x" },
+      "models": { "google/gemma-4-31b-it:free": { "name": "Gemma free" }, "acme/paid-model": { "name": "Paid" } } }
   }
 }
 EOF
@@ -138,13 +143,29 @@ ask "$S" "THIRD-MSG-5R" 2 && pass "5 the third message was answered" || fail "5 
 [ "$moved5" = 1 ] && grep '/zen/' "$T/requests.log" | grep -q '"third": true' && pass "5 after the wait and a restart the chat went back to the built-in free models"   || fail "5 after the wait the chat did not go back (moved to the backup first: $moved5)"
 unset MS_FREE_AI_RECHECK_MS
 
+# --- case 6: OpenRouter entries need ":free", also under the provider name "openrouter-free"
+printf '[{"providerID":"openrouter-free","modelID":"acme/paid-model","name":"Paid","free":true}]' > "$MS_FREE_AI_FALLBACK"
+start
+S="$(newsession)"
+ask "$S" "hello" >/dev/null
+for _ in $(seq 1 20); do grep -q "no free backup" "$MS_FREE_AI_STATE" 2>/dev/null && break; sleep 1; done
+if grep -q "no free backup" "$MS_FREE_AI_STATE" 2>/dev/null && ! grep -q '/orfree/' "$T/requests.log"; then
+  pass "6 an openrouter-free model without :free is never used"
+else fail "6 an openrouter-free model without :free was used or the refusal not seen (state=$(cat "$MS_FREE_AI_STATE" 2>/dev/null))"; fi
+printf '[{"providerID":"openrouter-free","modelID":"acme/paid-model","name":"Paid","free":true},{"providerID":"openrouter-free","modelID":"google/gemma-4-31b-it:free","name":"OpenRouter: google/gemma-4-31b-it:free","free":true}]' > "$MS_FREE_AI_FALLBACK"
+start
+S="$(newsession)"
+if ask "$S" "hello"; then pass "6 the openrouter-free :free model answered"; else fail "6 no answer from the openrouter-free :free model"; fi
+grep '/orfree/' "$T/requests.log" | grep -q '"model": "google/gemma-4-31b-it:free"' && pass "6 control: the request really went to openrouter-free's :free model" || fail "6 openrouter-free :free model never reached"
+grep '/orfree/' "$T/requests.log" | grep -q 'acme/paid-model' && fail "6 the model without :free was sent a request" || pass "6 the model without :free was skipped"
+
 # the add-on loaded without an error (OpenCode 2 logs a plugin that fails to load)
 if grep -i 'free-ai-switch' "$T/serve.log" | grep -qi 'level=\(error\|warn\)'; then
   fail "the add-on logged an error: $(grep -i 'free-ai-switch' "$T/serve.log" | grep -i 'level=\(error\|warn\)' | head -1 | cut -c1-300)"
 else pass "the add-on loaded without an error or warning"; fi
 
 # a paid-looking entry is never used: an OpenRouter model without :free must be ignored by the add-on
-grep -q 'endsWith(":free")' "$PLUGIN" && pass "guard: OpenRouter entries must end in :free" || fail "guard missing"
+grep -q 'endsWith(":free")' "$PLUGIN" && grep -q '\^openrouter' "$PLUGIN" && pass "guard: OpenRouter entries must end in :free" || fail "guard missing"
 
 [ "$FAIL" = 0 ] && echo "ALL PASS" || { echo "--- state"; cat "$MS_FREE_AI_STATE" 2>/dev/null; echo "--- requests"; cat "$T/requests.log"; echo "--- serve log (errors)"; grep -i 'level=\(error\|warn\)' "$T/serve.log" | cut -c1-400 | tail -15; }
 exit $FAIL
