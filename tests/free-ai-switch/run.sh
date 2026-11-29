@@ -1,32 +1,46 @@
 #!/usr/bin/env bash
-# Tests the free-AI switch (course-kit/.opencode/plugins/free-ai-switch.js) against a real OpenCode server and fake
+# Tests the free-AI switch (course-kit/.opencode/plugins/free-ai-switch.js) against a real OpenCode 2 server and fake
 # AI providers (mock_provider.py). No real AI service is called and the user's own OpenCode data is not touched.
 #   bash tests/free-ai-switch/run.sh [path-to-opencode]
+#   MS_TEST_PLUGIN=<file>  test another copy of the add-on (e.g. the OpenCode 1 version: it must fail here)
+#   MS_TEST_NO_PLUGIN=1    control run without the add-on: must fail
 # Cases:
 #   1. free models refuse -> the message is answered by the backup, and the chat shows the automatic note
-#   2. while the refusal holds, a NEW message goes straight to the backup (no request to the free models)
-#   3. no backup connected -> the add-on stops the endless retrying and records why (control: nothing switched)
+#   2. while the refusal holds, a NEW message goes straight to the backup (no request to the free models),
+#      in the same chat and in a new chat
+#   3. no backup connected -> the add-on records why (control: nothing switched, no more requests to the free models)
 #   4. the backup is out of free requests -> the next backup in the list answers
+#   5. once the wait is over, a chat that was moved goes back to the built-in free models
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"; ROOT="$(cd "$HERE/../.." && pwd)"
 OC="${1:-opencode}"
 PY="$(command -v python3 || command -v python)"
+PLUGIN="${MS_TEST_PLUGIN:-$ROOT/course-kit/.opencode/plugins/free-ai-switch.js}"
+FREE_MODEL="deepseek-v4.1-flash-free" # must exist in OpenCode 2's own list of models (opencode/...)
 PORT=18555; OCPORT=18556
-T="$(mktemp -d)"; trap 'kill $MOCK $SRV 2>/dev/null; wait 2>/dev/null; sleep 1; rm -rf "$T" 2>/dev/null' EXIT
+stop_pid() { # on Windows (Git Bash) a plain kill can leave the OpenCode server running: stop it by its Windows id
+  [ -n "${1:-}" ] || return 0; local win; win="$(cat "/proc/$1/winpid" 2>/dev/null)"; kill "$1" 2>/dev/null
+  [ -n "$win" ] && command -v taskkill >/dev/null 2>&1 && taskkill //F //T //PID "$win" >/dev/null 2>&1
+  wait "$1" 2>/dev/null; return 0; }
+T="$(mktemp -d)"; trap 'stop_pid "${SRV:-}"; stop_pid "$MOCK"; sleep 1; rm -rf "$T" 2>/dev/null' EXIT
 export XDG_DATA_HOME="$T/xdg/data" XDG_CONFIG_HOME="$T/xdg/config" XDG_STATE_HOME="$T/xdg/state" XDG_CACHE_HOME="$T/xdg/cache"
 export MS_FREE_AI_FALLBACK="$T/fallback.json" MS_FREE_AI_STATE="$T/state.json" OPENCODE_DISABLE_AUTOUPDATE=1
+export OPENCODE_PASSWORD="test-$$" # OpenCode 2's server asks every request for this password (user name: opencode)
 FAIL=0
 pass() { echo "PASS $*"; }
 fail() { echo "FAIL $*"; FAIL=1; }
 
+"$OC" --version 2>/dev/null | grep -q '^opencode v2\.' || { echo "FAIL this test needs OpenCode 2 ($("$OC" --version 2>&1 | head -1))"; exit 1; }
+
 "$PY" "$HERE/mock_provider.py" $PORT "$T/requests.log" & MOCK=$!
 mkdir -p "$T/course/.opencode/plugins"
-[ "${MS_TEST_NO_PLUGIN:-}" = 1 ] || cp "$ROOT/course-kit/.opencode/plugins/free-ai-switch.js" "$T/course/.opencode/plugins/"   # =1: control run, must fail
+[ "${MS_TEST_NO_PLUGIN:-}" = 1 ] || cp "$PLUGIN" "$T/course/.opencode/plugins/free-ai-switch.js"
+# the course's own config is written in the OpenCode 1 form; OpenCode 2 converts it (provider -> providers, etc.)
 cat > "$T/course/opencode.json" <<EOF
 {
   "\$schema": "https://opencode.ai/config.json",
-  "model": "opencode/glm-5.3-flash-free",
-  "small_model": "opencode/glm-5.3-flash-free",
+  "model": "opencode/$FREE_MODEL",
+  "small_model": "opencode/$FREE_MODEL",
   "provider": {
     "opencode": { "options": { "baseURL": "http://127.0.0.1:$PORT/zen/v1", "apiKey": "public" } },
     "backup": { "npm": "@ai-sdk/openai-compatible", "name": "Backup",
@@ -38,28 +52,33 @@ cat > "$T/course/opencode.json" <<EOF
   }
 }
 EOF
+DIR="$T/course"; command -v cygpath >/dev/null 2>&1 && DIR="$(cygpath -m "$DIR")"
+api() { # METHOD PATH [json]
+  curl -s -m 60 -u "opencode:$OPENCODE_PASSWORD" -X "$1" "$API$2" -H 'Content-Type: application/json' \
+    -H "x-opencode-directory: $DIR" ${3:+-d "$3"}
+}
 SRV=""
-start() { # a fresh server (and fresh add-on state) on a new port for each case
-  [ -n "$SRV" ] && { kill $SRV 2>/dev/null; wait $SRV 2>/dev/null; }
+start() { # a fresh server (and fresh add-on state) on a new port for each case; "start keep": restart, keep the state
+  stop_pid "$SRV"
   OCPORT=$((OCPORT + 1)); API="http://127.0.0.1:$OCPORT"
-  rm -f "$MS_FREE_AI_STATE"; : > "$T/requests.log"
-  cd "$T/course"; "$OC" serve --port $OCPORT --hostname 127.0.0.1 >> "$T/serve.log" 2>&1 & SRV=$!; cd - >/dev/null
-  for _ in $(seq 60); do curl -s -m 2 "$API/session" >/dev/null 2>&1 && return 0; sleep 1; done
+  while curl -s -m 2 -o /dev/null "$API" 2>/dev/null; do OCPORT=$((OCPORT + 1)); API="http://127.0.0.1:$OCPORT"; done # skip a busy port
+  [ "${1:-}" = keep ] || rm -f "$MS_FREE_AI_STATE"; : > "$T/requests.log"
+  cd "$T/course"; "$OC" serve --port $OCPORT --hostname 127.0.0.1 --print-logs >> "$T/serve.log" 2>&1 & SRV=$!; cd - >/dev/null
+  for _ in $(seq 60); do api GET /api/session 2>/dev/null | grep -q '"data"' && return 0; sleep 1; done
   echo "server did not start"; return 1
 }
 
-ask() { # session-id text -> waits until the session is idle with an answer or 60 s pass
-  curl -s -m 10 -X POST "$API/session/$1/prompt_async" -H 'Content-Type: application/json' \
-    -d "{\"model\":{\"providerID\":\"opencode\",\"modelID\":\"glm-5.3-flash-free\"},\"parts\":[{\"type\":\"text\",\"text\":\"$2\"}]}" >/dev/null
-  for _ in $(seq 60); do sleep 1; curl -s -m 5 "$API/session/$1/message" > "$T/msgs.json"
-    grep -q BACKUP-ANSWER "$T/msgs.json" && [ "$(grep -o BACKUP-ANSWER "$T/msgs.json" | wc -l)" -ge "${3:-1}" ] && return 0; done
+ask() { # session-id text [answers] -> waits until the chat holds that many backup answers or 60 s pass
+  api POST "/api/session/$1/prompt" "{\"text\":\"$2\"}" >/dev/null
+  for _ in $(seq 60); do sleep 1; api GET "/api/session/$1/message" > "$T/msgs.json"
+    [ "$(grep -o BACKUP-ANSWER "$T/msgs.json" | wc -l)" -ge "${3:-1}" ] && return 0; done
   return 1
 }
 newsession() { # the first chat of a fresh server can take well over 10 s (OpenCode loads the folder and its add-on)
   local id=""
   for _ in 1 2 3; do
-    id="$(curl -s -m 60 -X POST "$API/session" -H 'Content-Type: application/json' -d '{}' | "$PY" -c 'import json,sys
-try: print(json.load(sys.stdin)["id"])
+    id="$(api POST /api/session "{\"location\":{\"directory\":\"$DIR\"}}" | "$PY" -c 'import json,sys
+try: print(json.load(sys.stdin)["data"]["id"])
 except Exception: pass')"
     [ -n "$id" ] && break; sleep 2
   done
@@ -75,10 +94,10 @@ ask "$S" "hello" >/dev/null
 # wait for the add-on's record instead of a fixed pause (3 s was too short on a busy computer, 2026-11-13)
 for _ in $(seq 1 20); do grep -q "no free backup" "$MS_FREE_AI_STATE" 2>/dev/null && break; sleep 1; done
 if grep -q "no free backup" "$MS_FREE_AI_STATE" 2>/dev/null && ! grep -q BACKUP-ANSWER "$T/msgs.json"; then
-  pass "3 no backup: retrying stopped, state says no backup connected"
+  pass "3 no backup: the refusal was seen, state says no backup connected"
 else fail "3 no backup: state=$(cat "$MS_FREE_AI_STATE" 2>/dev/null)"; fi
-before=$(grep -c "/zen/" "$T/requests.log"); sleep 25; after=$(grep -c '/zen/' "$T/requests.log")
-[ "$after" = "$before" ] && pass "3 no backup: no more requests to the free models after the stop" || fail "3 still retrying ($before -> $after)"
+before=$(grep -c "/zen/" "$T/requests.log"); sleep 15; after=$(grep -c '/zen/' "$T/requests.log")
+[ "$after" = "$before" ] && pass "3 no backup: no more requests to the free models after the refusal" || fail "3 still retrying ($before -> $after)"
 
 # --- case 1: refusal -> backup answers, note visible
 printf '[{"providerID":"backup","modelID":"backup-free","name":"Backup Free","free":true}]' > "$MS_FREE_AI_FALLBACK"
@@ -88,14 +107,16 @@ if ask "$S" "hello"; then pass "1 refusal: the backup answered"; else fail "1 re
 grep -q "Automatic note from the course setup" "$T/msgs.json" && pass "1 the chat shows the automatic note" || fail "1 no note in chat"
 grep -q '/zen/' "$T/requests.log" && pass "1 control: the free models were really tried first" || fail "1 free models never tried"
 
-# --- case 2: next message goes straight to the backup
-# Count only requests that carry the second message itself: the first chat's late requests (its title, an aborted
-# retry) may still reach the free models at any moment, which made a plain count flaky (d-c39084).
+# --- case 2: next message goes straight to the backup, in the same chat and in a new one
+# Count only requests that carry the second message itself: the first chat's late requests (its title) may still
+# reach the free models at any moment, which made a plain count flaky (d-c39084).
 if ask "$S" "SECOND-MSG-7Q" 2; then pass "2 new message answered by the backup"; else fail "2 no answer to second message"; fi
+S2="$(newsession)"
+if ask "$S2" "SECOND-MSG-7Q new chat"; then pass "2 a new chat is answered by the backup"; else fail "2 no answer in a new chat"; fi
 zen_second=$(grep '/zen/' "$T/requests.log" | grep -c '"second": true')
 backup_second=$(grep '/backup/' "$T/requests.log" | grep -c '"second": true')
-[ "$zen_second" = 0 ] && pass "2 the second message never went to the used-up free models" || fail "2 the second message went to the free models ($zen_second requests)"
-[ "$backup_second" -ge 1 ] && pass "2 control: the second message is visible in the backup's requests" || fail "2 control: the marker was never seen, so the count above proves nothing"
+[ "$zen_second" = 0 ] && pass "2 the second messages never went to the used-up free models" || fail "2 a second message went to the free models ($zen_second requests)"
+[ "$backup_second" -ge 2 ] && pass "2 control: both second messages are visible in the backup's requests" || fail "2 control: the marker was seen $backup_second times (2 expected), so the count above proves nothing"
 
 # --- case 4: first backup out of requests -> next backup
 printf '[{"providerID":"tired","modelID":"tired-free","name":"Tired Free","free":true},{"providerID":"backup","modelID":"backup-free","name":"Backup Free","free":true}]' > "$MS_FREE_AI_FALLBACK"
@@ -104,8 +125,26 @@ S="$(newsession)"
 if ask "$S" "hello"; then pass "4 the second backup answered"; else fail "4 no answer"; fi
 grep -q '/tired/' "$T/requests.log" && pass "4 control: the first backup was really tried" || fail "4 first backup never tried"
 
-# a paid-looking entry is never used: an OpenRouter model without :free must be ignored by the add-on
-grep -q 'endsWith(":free")' "$ROOT/course-kit/.opencode/plugins/free-ai-switch.js" && pass "guard: OpenRouter entries must end in :free" || fail "guard missing"
+# --- case 5: after the wait (shortened to 20 s here; 3 hours for students) the chat goes back to the free models,
+# also when OpenCode was restarted in between (a chat keeps its model across restarts, so the add-on must remember it)
+printf '[{"providerID":"backup","modelID":"backup-free","name":"Backup Free","free":true}]' > "$MS_FREE_AI_FALLBACK"
+export MS_FREE_AI_RECHECK_MS=20000
+start
+S="$(newsession)"
+ask "$S" "hello" && moved5=1 || moved5=0 # the chat must really have moved to the backup first, else "went back" proves nothing
+start keep
+sleep 20
+ask "$S" "THIRD-MSG-5R" 2 && pass "5 the third message was answered" || fail "5 no answer to the third message"
+[ "$moved5" = 1 ] && grep '/zen/' "$T/requests.log" | grep -q '"third": true' && pass "5 after the wait and a restart the chat went back to the built-in free models"   || fail "5 after the wait the chat did not go back (moved to the backup first: $moved5)"
+unset MS_FREE_AI_RECHECK_MS
 
-[ "$FAIL" = 0 ] && echo "ALL PASS" || { echo "--- state"; cat "$MS_FREE_AI_STATE" 2>/dev/null; echo "--- requests"; cat "$T/requests.log"; echo "--- serve log tail"; tail -30 "$T/serve.log"; }
+# the add-on loaded without an error (OpenCode 2 logs a plugin that fails to load)
+if grep -i 'free-ai-switch' "$T/serve.log" | grep -qi 'level=\(error\|warn\)'; then
+  fail "the add-on logged an error: $(grep -i 'free-ai-switch' "$T/serve.log" | grep -i 'level=\(error\|warn\)' | head -1 | cut -c1-300)"
+else pass "the add-on loaded without an error or warning"; fi
+
+# a paid-looking entry is never used: an OpenRouter model without :free must be ignored by the add-on
+grep -q 'endsWith(":free")' "$PLUGIN" && pass "guard: OpenRouter entries must end in :free" || fail "guard missing"
+
+[ "$FAIL" = 0 ] && echo "ALL PASS" || { echo "--- state"; cat "$MS_FREE_AI_STATE" 2>/dev/null; echo "--- requests"; cat "$T/requests.log"; echo "--- serve log (errors)"; grep -i 'level=\(error\|warn\)' "$T/serve.log" | cut -c1-400 | tail -15; }
 exit $FAIL

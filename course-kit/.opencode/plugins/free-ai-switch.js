@@ -2,9 +2,13 @@
 //
 // OpenCode's built-in free models count usage per internet address (one shared count for all of them, per day).
 // On a shared address (a GitHub Codespace, a big office network) that count is often used up early, and OpenCode then
-// keeps retrying and offers a paid subscription. This add-on notices that refusal, stops the retrying and continues
+// stops with "Free usage limit reached ... subscribe to OpenCode Go". This add-on notices that refusal and continues
 // the same request with a free model from the student's own free account (OpenRouter, Groq, ...), saying so in the chat.
 // When the free models are likely available again, new messages go back to them by themselves.
+//
+// Written for the OpenCode 2 plugin API (a default export with an id and setup(ctx)); OpenCode 1 plugins do not run in 2.
+// OpenCode 2 has no setting that moves a chat to another provider when one refuses (its model-resolve hook stays inside
+// the same provider), so this add-on is still needed.
 //
 // Reads:  ~/.config/metascience/free-ai-fallback.json  (written by the course setup: free models that answered its test)
 // Writes: ~/.local/state/metascience/free-ai-state.json (what happened, read by the Codespace start page)
@@ -19,7 +23,8 @@ const STATE_FILE = process.env.MS_FREE_AI_STATE || path.join(HOME, ".local", "st
 const FREE_LIMIT = /free usage (exceeded|limit)|FreeUsageLimitError/i
 // a backup account that is itself out of free requests (OpenRouter: "free-models-per-day", 429 rate limits)
 const BACKUP_LIMIT = /rate.?limit|free-models-per|quota|too many requests|429/i
-const RECHECK_MS = 3 * 3600_000 // try the built-in free models again after at most 3 hours (some limits are hourly)
+// try the built-in free models again after at most 3 hours (some limits are hourly); the test shortens it
+const RECHECK_MS = Number(process.env.MS_FREE_AI_RECHECK_MS) > 0 ? Number(process.env.MS_FREE_AI_RECHECK_MS) : 3 * 3600_000
 
 function readJSON(file, fallback) {
   try {
@@ -55,89 +60,155 @@ function fallbacks() {
   )
 }
 
-export const FreeAiSwitch = async ({ client }) => {
-  let state = readJSON(STATE_FILE, {})
-  const switching = new Set() // sessions being moved right now (the abort itself raises events)
+const key = (providerID, modelID) => `${providerID}/${modelID}`
+const errorText = (error) => {
+  if (!error) return ""
+  const body = error.response && typeof error.response.body === "string" ? error.response.body : ""
+  return `${error.type || ""} ${error.message || ""} ${body}`
+}
 
-  const limited = () => (state.limitedUntil || 0) > Date.now()
-  const exhausted = (m) => (state.exhausted || {})[`${m.providerID}/${m.modelID}`] > Date.now()
-  const pick = () => fallbacks().find((m) => !exhausted(m))
-
-  function save(patch) {
-    state = { ...state, ...patch, updated: new Date().toISOString() }
-    writeState(state)
-  }
-
-  const moves = new Map() // session -> times it was moved recently: never an endless abort / re-prompt loop
-  async function moveOn(sessionID, reason) {
-    if (switching.has(sessionID)) return
-    const now = Date.now()
-    const recent = (moves.get(sessionID) || []).filter((t) => now - t < 600_000)
-    if (recent.length >= 4) {
-      save({ lastEvent: `${reason}; stopped switching this chat (4 switches in 10 minutes)` })
-      return
-    }
-    moves.set(sessionID, [...recent, now])
-    switching.add(sessionID)
+export default {
+  id: "metascience.free-ai-switch",
+  async setup(ctx) {
+    let state = readJSON(STATE_FILE, {})
+    const switching = new Set() // sessions being moved right now
+    // session -> the built-in free model it was moved away from (to move it back later). Kept in the add-on's own
+    // OpenCode storage: a chat keeps its model across restarts, so the list must survive them too
+    const moved = new Map()
     try {
-      const to = pick()
-      try {
-        await client.session.abort({ path: { id: sessionID } })
-      } catch {}
-      if (!to) {
-        save({ lastEvent: `${reason}; no free backup account is connected or all are used up` })
+      const saved = await ctx.storage.get("moved")
+      if (saved && typeof saved === "object") for (const [id, ref] of Object.entries(saved)) moved.set(id, ref)
+    } catch {}
+    const rememberMoved = () => ctx.storage.set("moved", Object.fromEntries(moved)).catch(() => {})
+
+    const limited = () => (state.limitedUntil || 0) > Date.now()
+    const exhausted = (providerID, modelID) => (state.exhausted || {})[key(providerID, modelID)] > Date.now()
+    const pick = () => fallbacks().find((m) => !exhausted(m.providerID, m.modelID))
+    const isBackup = (ref) => fallbacks().some((m) => m.providerID === ref.providerID && m.modelID === ref.id)
+
+    function save(patch) {
+      state = { ...state, ...patch, updated: new Date().toISOString() }
+      writeState(state)
+    }
+
+    async function switchTo(sessionID, providerID, modelID) {
+      await ctx.session.switchModel({ sessionID, model: { providerID, id: modelID } })
+    }
+
+    // the model a chat will use for its next message
+    async function currentModel(sessionID) {
+      const info = await ctx.session.get({ sessionID })
+      if (info && info.model) return info.model
+      // a chat that never picked a model uses the configured default
+      const def = await ctx.model.default(info && info.location ? { location: { directory: info.location.directory } } : undefined)
+      const d = def && def.data
+      return d ? { providerID: d.providerID, id: d.id } : undefined
+    }
+
+    const moves = new Map() // session -> times it was moved recently: never an endless switch / re-prompt loop
+    async function moveOn(sessionID, reason, from) {
+      if (switching.has(sessionID)) return
+      const now = Date.now()
+      const recent = (moves.get(sessionID) || []).filter((t) => now - t < 600_000)
+      if (recent.length >= 4) {
+        save({ lastEvent: `${reason}; stopped switching this chat (4 switches in 10 minutes)` })
         return
       }
-      save({ lastEvent: `${reason}; switched to ${to.name || to.modelID}`, using: to })
-      const until = new Date(state.limitedUntil || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-      const text =
-        `[Automatic note from the course setup] ${reason}. ` +
-        `Continuing with ${to.name || to.providerID + "/" + to.modelID} from your own free account ` +
-        `(free, no payment). The built-in free models are tried again after ${until}. ` +
-        `Never press "Subscribe": the course needs no payment. Please continue with my last request.`
-      await client.session.promptAsync({
-        path: { id: sessionID },
-        body: { model: { providerID: to.providerID, modelID: to.modelID }, parts: [{ type: "text", text }] },
-      })
-    } catch (e) {
-      save({ lastEvent: `switch failed: ${String(e && e.message ? e.message : e).slice(0, 200)}` })
-    } finally {
-      setTimeout(() => switching.delete(sessionID), 5000)
-    }
-  }
-
-  return {
-    // every new message: while the built-in free models are used up, send it to the backup instead
-    "chat.message": async (_input, output) => {
-      const m = output.message && output.message.model
-      if (!m) return
-      if (m.providerID === "opencode" && limited()) {
+      moves.set(sessionID, [...recent, now])
+      switching.add(sessionID)
+      try {
         const to = pick()
-        if (to) output.message.model = { ...m, providerID: to.providerID, modelID: to.modelID }
-      } else if (m.providerID !== "opencode" && exhausted(m)) {
-        const to = pick()
-        if (to) output.message.model = { ...m, providerID: to.providerID, modelID: to.modelID }
+        if (!to) {
+          save({ lastEvent: `${reason}; no free backup account is connected or all are used up` })
+          return
+        }
+        if (from && from.providerID === "opencode" && !moved.has(sessionID)) {
+          moved.set(sessionID, { providerID: from.providerID, id: from.id })
+          await rememberMoved()
+        }
+        await switchTo(sessionID, to.providerID, to.modelID)
+        save({ lastEvent: `${reason}; switched to ${to.name || to.modelID}`, using: to })
+        const until = new Date(state.limitedUntil || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+        const text =
+          `[Automatic note from the course setup] ${reason}. ` +
+          `Continuing with ${to.name || to.providerID + "/" + to.modelID} from your own free account ` +
+          `(free, no payment). The built-in free models are tried again after ${until}. ` +
+          `Never press "Subscribe": the course needs no payment. Please continue with my last request.`
+        // "queue": delivered once the refused turn has ended, and it starts the next turn on the backup
+        await ctx.session.prompt({ sessionID, text, delivery: "queue" })
+      } catch (e) {
+        save({ lastEvent: `switch failed: ${String(e && e.message ? e.message : e).slice(0, 200)}` })
+      } finally {
+        // only blocks a second move while this one runs: a backup that refuses right after the move must be able to
+        // move the chat on again at once (OpenCode 2 retries a rate limit within seconds)
+        switching.delete(sessionID)
       }
-    },
-    event: async ({ event }) => {
-      if (!event || event.type !== "session.status") return
-      const p = event.properties || {}
-      const st = p.status || {}
-      if (st.type !== "retry" || !p.sessionID) return
-      const msg = String(st.message || "")
-      if (FREE_LIMIT.test(msg) || (st.action && st.action.reason === "free_tier_limit")) {
+    }
+
+    // a refused model call: OpenCode 2 does not retry a free-usage refusal; the retry hook still sees every failure
+    await ctx.session.hook("retry", (event) => {
+      const text = errorText(event.error)
+      const model = event.model || {}
+      if (event.error && (event.error.type === "provider.free-limit" || FREE_LIMIT.test(text))) {
+        event.decision = { retry: false }
         const now = Date.now()
         save({ limitedUntil: Math.min(nextUtcMidnight(now), now + RECHECK_MS), limitedSince: new Date(now).toISOString() })
-        await moveOn(p.sessionID, "OpenCode's built-in free models are used up on this internet connection")
+        // after the hook returns: the refused turn must end before the chat can switch and continue
+        setTimeout(() => moveOn(event.sessionID, "OpenCode's built-in free models are used up on this internet connection", model), 0)
         return
       }
       // the backup itself is out of free requests: mark it used up until tomorrow and take the next one
-      const using = state.using
-      if (using && BACKUP_LIMIT.test(msg) && (st.attempt || 0) >= 2) {
+      if (model.providerID && isBackup(model) && BACKUP_LIMIT.test(text) && (event.attempt || 0) >= 2) {
+        event.decision = { retry: false }
         const now = Date.now()
-        save({ exhausted: { ...(state.exhausted || {}), [`${using.providerID}/${using.modelID}`]: nextUtcMidnight(now) } })
-        await moveOn(p.sessionID, `${using.name || using.modelID} has no free requests left today`)
+        save({ exhausted: { ...(state.exhausted || {}), [key(model.providerID, model.id)]: nextUtcMidnight(now) } })
+        const used = fallbacks().find((m) => m.providerID === model.providerID && m.modelID === model.id) || {}
+        setTimeout(() => moveOn(event.sessionID, `${used.name || model.id} has no free requests left today`, model), 0)
       }
-    },
-  }
+    })
+
+    // a new chat's title: OpenCode asks the small model (a built-in free one) for it; while those are used up the
+    // request would only be refused, so the title is made from the first words of the message instead
+    await ctx.session.hook("title", (event) => {
+      if (!event.model || event.model.providerID !== "opencode" || !limited()) return
+      const user = (event.messages || []).find((m) => m && m.role === "user")
+      const content = user ? user.content : ""
+      const text = typeof content === "string" ? content
+        : Array.isArray(content) ? content.map((p) => (p && typeof p.text === "string" ? p.text : "")).join(" ") : ""
+      const words = text.replace(/\s+/g, " ").trim().split(" ").slice(0, 6).join(" ")
+      event.result = words ? words.slice(0, 60) : "New chat"
+    })
+
+    // every new message: while the built-in free models are used up, send it to the backup instead;
+    // once they are likely available again, move a chat this add-on switched back to them
+    await ctx.session.hook("prompt", async (event) => {
+      const sessionID = event.sessionID
+      if (switching.has(sessionID)) return
+      try {
+        const m = await currentModel(sessionID)
+        if (!m) return
+        if (m.providerID === "opencode" && limited()) {
+          const to = pick()
+          if (!to) return
+          if (!moved.has(sessionID)) {
+            moved.set(sessionID, { providerID: m.providerID, id: m.id })
+            await rememberMoved()
+          }
+          await switchTo(sessionID, to.providerID, to.modelID)
+          save({ lastEvent: `new message sent to ${to.name || to.modelID} (built-in free models used up)`, using: to })
+        } else if (m.providerID !== "opencode" && exhausted(m.providerID, m.id)) {
+          const to = pick()
+          if (to) await switchTo(sessionID, to.providerID, to.modelID)
+        } else if (m.providerID !== "opencode" && !limited() && moved.has(sessionID)) {
+          const back = moved.get(sessionID)
+          moved.delete(sessionID)
+          await rememberMoved()
+          await switchTo(sessionID, back.providerID, back.id)
+          save({ lastEvent: "built-in free models tried again" })
+        }
+      } catch (e) {
+        save({ lastEvent: `switch failed: ${String(e && e.message ? e.message : e).slice(0, 200)}` })
+      }
+    })
+  },
 }
