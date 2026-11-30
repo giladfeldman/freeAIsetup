@@ -56,6 +56,7 @@
     # one from 4 (production 2026-11-30: a 3-letter Chinese user name stayed in an uploaded report)
     $t = "$t" -replace [regex]::Escape($env:USERPROFILE), '~'
     $t = $t -replace [regex]::Escape(($env:USERPROFILE -replace '\\', '/')), '~'
+    $t = $t -replace [regex]::Escape(($env:USERPROFILE -replace '\\', '\\')), '~'   # JSON's doubled backslashes (a profile outside C:\Users)
     foreach ($n in @($env:USERNAME, $env:COMPUTERNAME)) {
       if (-not $n) { continue }
       $wide = $n -match '[^\x00-\x7F]'

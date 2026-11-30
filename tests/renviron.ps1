@@ -30,20 +30,22 @@ try {
     Check 'Windows: a backup copy is kept' (Test-Path -LiteralPath "$file.metascience-backup")
     [IO.File]::WriteAllLines($file, [string[]]$own); Remove-RenvironLine $file
     Check 'Windows: a file without the marker is left as it is' (-not (Compare-Object $own @(Get-Content -LiteralPath $file)))
+    [IO.File]::WriteAllLines($file, [string[]]@($mk, ('PATH="{0};${{PATH}}"' -f ((Join-Path $w 'gone2') -replace '\\', '/')))); Remove-RenvironLine $file
+    Check 'Windows: only the setup lines there: the file is left empty, not one blank line' ((Get-Item -LiteralPath $file).Length -eq 0) "$((Get-Item -LiteralPath $file).Length) bytes"
   }
   # ---- Mac uninstaller (its function, run by bash)
   $bash = (Get-Command bash -ErrorAction SilentlyContinue).Source
   if (-not $bash) { Check 'bash found for the Mac part' $false 'no bash on PATH' } else {
     $sh = @'
 set -u
-R="$1"; W="$(cygpath -u "$2" 2>/dev/null || printf %s "$2")"; DRY_RUN=0; ok() { :; }; say() { :; }
+R="$1"; WD="$(cygpath -u "$2" 2>/dev/null || printf %s "$2")"; DRY_RUN=0; ok() { :; }; say() { :; }
 eval "$(sed -n '/^renviron_cleanup() {/,/^}/p' "$R/lib/uninstall-mac.sh")"
 type renviron_cleanup >/dev/null 2>&1 || { echo "NOFUNC"; exit 0; }
 mk="# MetaScience setup: R uses Quarto's pandoc (the first pandoc on PATH is broken for this account)"
-mkdir -p "$W/m/pandoc"; f="$W/m/.Renviron"
-printf 'R_LIBS_USER=~/myR\n\n%s\nPATH="%s:${PATH}"\n' "$mk" "$W/m/pandoc" > "$f"; renviron_cleanup "$f"
+mkdir -p "$WD/m/pandoc"; f="$WD/m/.Renviron"
+printf 'R_LIBS_USER=~/myR\n\n%s\nPATH="%s:${PATH}"\n' "$mk" "$WD/m/pandoc" > "$f"; renviron_cleanup "$f"
 grep -qxF "$mk" "$f" && echo KEPT-WHILE-THERE
-printf 'R_LIBS_USER=~/myR\n\n%s\nPATH="%s:${PATH}"\n' "$mk" "$W/m/gone" > "$f"; renviron_cleanup "$f"
+printf 'R_LIBS_USER=~/myR\n\n%s\nPATH="%s:${PATH}"\n' "$mk" "$WD/m/gone" > "$f"; renviron_cleanup "$f"
 grep -qxF "$mk" "$f" || grep -q '^PATH=' "$f" || echo REMOVED-WHEN-GONE
 grep -qx 'R_LIBS_USER=~/myR' "$f" && echo OWN-KEPT
 '@

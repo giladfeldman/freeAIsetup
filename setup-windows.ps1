@@ -1539,6 +1539,7 @@ function Scrub-Text($t) {   # names out of anything sent: the whole report (Send
   # letters is no ordinary English word); an English one from 4 (shorter would hit ordinary words).
   $t = "$t" -replace [regex]::Escape($env:USERPROFILE), '~'
   $t = $t -replace [regex]::Escape(($env:USERPROFILE -replace '\\', '/')), '~'
+  $t = $t -replace [regex]::Escape(($env:USERPROFILE -replace '\\', '\\')), '~'   # JSON's doubled backslashes (a profile outside C:\Users)
   foreach ($w in @($env:USERNAME, $env:COMPUTERNAME)) {
     if (-not $w) { continue }
     $wide = $w -match '[^\x00-\x7F]'

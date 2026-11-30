@@ -22,8 +22,8 @@ function global:Get-ItemProperty { return $global:Reg }   # the Windows proxy se
 $saved = @{ hs = $env:HTTPS_PROXY; h = $env:HTTP_PROXY; n = $env:NO_PROXY }
 $l = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 0); $l.Start(); $live = $l.LocalEndpoint.Port
 $d = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 0); $d.Start(); $dead = $d.LocalEndpoint.Port; $d.Stop()
-function Run($hs, $h, $reg) {
-  $global:Rows.Clear(); $env:HTTPS_PROXY = $hs; $env:HTTP_PROXY = $h; $global:Reg = $reg; $script:DeadProxy = $null
+function Run($hs, $h, $regval) {
+  $global:Rows.Clear(); $env:HTTPS_PROXY = $hs; $env:HTTP_PROXY = $h; $global:Reg = $regval; $script:DeadProxy = $null
   Setup-Proxy
   return ($global:Rows -join "`n")
 }

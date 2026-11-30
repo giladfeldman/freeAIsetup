@@ -154,6 +154,8 @@ To re-run only the check:
 | *"Free usage limit reached"* (in the check, or later in OpenCode) | The built-in free models allow only a limited number of requests from one internet address. On shared class Wi-Fi, many students share one address. | See *"When the free models are busy"* in Part 2. Everything else is installed and works. |
 | *"Blocked site — github.com cannot be reached from this network"* (or another site) | Your network blocks that site. This is common in China and on some school or hotel Wi-Fi. | The setup switches to mirror sites where it can (Python, R packages, OpenCode), and takes Quarto from inside RStudio (a large download from RStudio's maker). For the rest, connect to a phone hotspot or your VPN and run the setup again. |
 | *"Proxy — Windows is set to send internet traffic through …, but nothing answers there"* | Windows/Mac is told to use a VPN or proxy app that is not running. | Start your VPN app (for example Clash or v2rayN) and run the setup again, or switch off *"Use a proxy server"* in the Windows proxy settings. |
+| *"Proxy — the setting HTTPS_PROXY (or HTTP_PROXY) of this account sends internet traffic through …, but nothing answers there"* (or, in the check, *"OpenCode follows the setting HTTPS_PROXY=…, but nothing answers there"*) | A leftover VPN or proxy setting (an environment variable) points at an app that is not running. Websites may still open, but OpenCode follows the setting and cannot reach the AI. | Start your VPN or proxy app, or remove the setting: Windows: Start menu > type *"environment variables"* > *Edit environment variables for your account* > select the setting > *Delete*; Mac: remove the line that sets it from `~/.zshrc` or `~/.bash_profile`. Then open a new window and run the setup or the check again. |
+| *"Homebrew — its installer could not be downloaded from raw.githubusercontent.com"* (Mac) | Your network blocks the site Homebrew's installer comes from. | Try another network, a phone hotspot or a VPN, then run the setup again. |
 | *"Internet access — no download site can be reached"* | No site could be reached. | Check the Wi-Fi. On a café, hotel or university network, open a web page first; you may need to log in there. |
 | *"AI step … the free models refuse this network or region"* | The free AI is not offered from where you are. | Turn on your VPN and run the check again. Everything else is installed and works. |
 
@@ -279,6 +281,8 @@ and its add-ons, the website tools, Codex, Claude Code, and the AI assistant wit
   update check they added can be removed this way. Remove other programs yourself (Windows: **Settings > Apps > Installed apps**;
   Mac: drag them from **Applications** to the **Bin**).
 - On a Mac, Homebrew stays in place, because other programs may use it.
+- If the setup added a line to R's `.Renviron` file so that R uses Quarto's pandoc, the uninstall takes those two lines
+  out again once Quarto's folder is gone (a copy of the file is kept next to it, ending `.metascience-backup`).
 
 # Part 6 — Optional: publish a tool as a website
 
@@ -326,13 +330,14 @@ These use your plan's own limits. Never choose "extra usage", "buy credits" or a
   computer (Windows, Mac, Linux or Codespace), the setup's version, the system's name and version (for example
   "Windows 11 Home 26100"), the processor type, whether it worked and how far it got, whether it was a first
   install, a re-run or an update, which optional parts you chose, how many minutes it took, and the name of each
-  step that failed or warned with its short reason. Your user name, computer name, home folder, e-mail addresses
-  and other accounts' folder names are removed from those reasons. No name, no files, no log, no internet address
+  step that failed or warned with its short reason. Your user name, computer name, home folder (in every way a path can be written), e-mail addresses
+  and other accounts' folder names are removed from those reasons; a name with letters outside English (for example a
+  short Chinese name) is removed from two letters on, also when it is written as `\u` codes. No name, no files, no log, no internet address
   or country, and nothing that links two runs of the same computer is kept. These messages are kept for 400 days
   and tell the teacher which parts work on which computers. To switch them off, set `MS_NO_COUNT=1` before running
   the setup (ask your teacher how).
 - **Error reports, only if you say yes:** when something fails, the setup asks before sending its report. Your user
-  name, computer name and home folder are removed first. Of your VS Code add-ons, only the course's are named. The reports are used only to fix setup problems and are
+  name, computer name and home folder are removed first (the same rules as above, for the whole report and log). Of your VS Code add-ons, only the course's are named. The reports are used only to fix setup problems and are
   deleted after 180 days.
 
 Both kinds of message are stored only in the EU (a Cloudflare store restricted to the EU). The alert e-mails to the teacher go through Amazon's e-mail service in Ireland.

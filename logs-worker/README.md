@@ -9,7 +9,9 @@ Installer reports carry the version `installer` when no release could be read, a
 `install-windows.cmd`.
 
 - Address: `https://freeaisetup-logs.giladfel.workers.dev/upload` (POST only, write-only; nothing can be read through it).
-- Before sending, the setup replaces the home folder with `~`, and the user name and computer name with `<name>`.
+- Before sending, the setup replaces the home folder (in every form: backslashes, slashes, doubled backslashes) with `~`,
+  and the user name and computer name with `<name>` (4+ letters; 2+ when a letter is outside English, also in its
+  `\uXXXX` escaped form). The worker's own `redact` is a second pass, not the first.
   The check step logs only the course's VS Code add-ons; the student's own are a count.
 - Each log is deleted automatically after 180 days. Up to 1.5 MB per log.
 - Stored in the EU only: the KV namespace `freeaisetup-logs-eu` was created with the EU jurisdiction (it can only

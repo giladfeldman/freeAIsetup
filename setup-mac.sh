@@ -1232,7 +1232,7 @@ upload_log() { # with the student's yes: send the log to the teacher's private l
   body="$( { echo "== setup-report.txt =="; cat "$COURSE_DIR/setup-report.txt" 2>/dev/null; echo; echo "== setup log =="; cat "$LOG_FILE" 2>&1; } )"
   # an empty log says so, with its size, instead of arriving as two bare headings (production report 54WEXP, 2026-11-30)
   [ -s "$LOG_FILE" ] || body="$body
-(the setup log is empty or missing: $LOG_FILE, $(wc -c < "$LOG_FILE" 2>/dev/null || echo 'no file') bytes)"
+(the setup log is empty or missing: $LOG_FILE, $({ wc -c < "$LOG_FILE"; } 2>/dev/null || echo 'no file') bytes)"
   # names out with the same rules as the result message (scrub): bash's own text replacement, which works for any
   # letters; the old sed loop skipped a name with letters like ü or Chinese ones (d-0a67b9)
   body="$(scrub "$body")"
