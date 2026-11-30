@@ -100,7 +100,8 @@ if ! vercmp_gt "$LATEST" "$CURRENT"; then
   note "up to date ($CURRENT)"; exit 0
 fi
 [ "$CHECK_ONLY" = 1 ] && { note "update available: $CURRENT -> $LATEST"; exit 0; }
-if [ "$AUTO" = 1 ] && pgrep -if "opencode|rstudio" >/dev/null 2>&1; then note "update $LATEST waits: OpenCode or RStudio is open"; exit 0; fi
+# MS_START_UPGRADE: start.sh found OpenCode 1.x, which no longer gets the free models, and stopped it for this update
+if [ "$AUTO" = 1 ] && [ -z "${MS_START_UPGRADE:-}" ] && pgrep -if "opencode|rstudio" >/dev/null 2>&1; then note "update $LATEST waits: OpenCode or RStudio is open"; exit 0; fi
 
 # files block: lines like   "path": "sha256",
 sed -n '/"files": {/,/}/p' "$MANIFEST" | sed -n 's/^ *"\([^"]*\)": *"\([0-9a-f]\{64\}\)",\{0,1\}$/\1 \2/p' > "$WORK/files.txt"

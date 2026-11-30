@@ -235,13 +235,13 @@ done <<EOF
 $ITEMS
 EOF
 if [ -n "$(printf '%s' "$gone" | tr -d '\n')" ] && [ "$DRY_RUN" = 0 ]; then
-  for f in "$HOME/.zprofile" "$HOME/.bash_profile"; do
+  for f in "$HOME/.zprofile" "$HOME/.bash_profile" "$HOME/.bashrc"; do
     [ -f "$f" ] || continue
     cp "$f" "$f.metascience-backup"
     printf '%s\n' "$gone" | awk -v F="$f" 'NF { want["export PATH=\"" $0 ":$PATH\"  # added by MetaScience setup"] = 1 }
       END { while ((getline line < F) > 0) if (!(line in want)) print line }' > "$f.tmp" && mv "$f.tmp" "$f"
   done
-  ok "PATH" "the lines the setup had added for removed folders were taken out of ~/.zprofile and ~/.bash_profile"
+  ok "PATH" "the lines the setup had added for removed folders were taken out of the shell start-up files"
 fi
 [ -n "$HOMEBREW_NOTE" ] && say "  Homebrew ($HOMEBREW_NOTE) was installed by the setup and is left in place: other programs may use it. To remove it, see https://docs.brew.sh/FAQ#how-do-i-uninstall-homebrew"
 

@@ -168,7 +168,9 @@ QUARTO_VERSION="1.8.25"
 add_path() { # add a directory to PATH now and in the shell start-up files (once); $2 = the part it belongs to
   case ":$PATH:" in *":$1:"*) ;; *) export PATH="$1:$PATH" ;; esac
   [ "$DRY_RUN" = 1 ] && return 0
-  local f; for f in "$HOME/.zprofile" "$HOME/.bash_profile"; do
+  # Linux (a Codespace) also ~/.bashrc: its terminals are not login shells, so they never read ~/.bash_profile
+  local f rc=""; [ "$PLATFORM" = linux ] && rc="$HOME/.bashrc"
+  for f in "$HOME/.zprofile" "$HOME/.bash_profile" $rc; do
     touch "$f"; grep -qF "$1" "$f" 2>/dev/null || { printf '\nexport PATH="%s:$PATH"  # added by MetaScience setup\n' "$1" >> "$f"; record_install "${2:-core}" path "$1"; }
   done
   # made by this run: the uninstall may remove it once empty (a folder the student already had is never removed).

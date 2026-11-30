@@ -10,7 +10,7 @@ It installs, on Windows, Mac and Linux:
 - optionally: the website tools (GitHub CLI, Vercel, Neon, Railway) so the AI can publish a tool as a website on
   free plans, and Codex or Claude Code for students who already pay for ChatGPT or Claude
 
-The setup never upgrades or removes software you already have (one exception: a VS Code add-on the course uses that is older than the tested version is updated), and never changes security settings.
+The setup never upgrades or removes software you already have, with two exceptions: a VS Code add-on the course uses that is older than the tested version is updated, and OpenCode itself is brought up to the course minimum (2.4.2) and then updates itself (OpenCode's own `"update": "auto"` setting), because OpenCode's server stops serving the free models to older versions (OpenCode 1.x lost them in November 2026). The setup never changes security settings.
 (Next to an R older than 4.5, which the course packages no longer support, it installs the current R (on
 Windows for the student's account only) and keeps the old one. On a Mac the new R becomes the one that starts; the old one stays
 in the R framework and can still be chosen.)
@@ -19,6 +19,16 @@ setup asks once, and installs all of them when you press Enter). Then it explain
 about each one, accepting only a typed yes or no: the website tools (recommended yes), Codex and Claude Code
 (recommended no, unless the student already has a ChatGPT or paid Claude plan). Unattended runs (`-Yes`, a new
 Codespace) install the website tools and not Codex or Claude Code.
+
+## Students who installed before 30 November 2026
+
+OpenCode 1.x no longer gets the free models (the desktop app says *"This version of OpenCode Desktop no longer supports free models"*). Run the course update once; it installs OpenCode 2 and keeps it updated from then on:
+
+- **Windows:** in PowerShell, paste: `& "$env:LOCALAPPDATA\MetaScience\pack\install-windows.cmd" -Update`
+- **Mac:** in Terminal, paste: `bash "$HOME/Library/Application Support/MetaScience/pack/setup-mac.sh" --update`
+- **Codespace:** stop and start the Codespace; it updates itself on start.
+
+Then **start a new chat**: chats made with OpenCode 1.x cannot use the free models in OpenCode 2.
 
 ## Quick start
 

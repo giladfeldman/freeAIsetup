@@ -28,7 +28,9 @@ if [ -z "${MS_START_UPDATED:-}" ] && command -v git >/dev/null && git -C "$REPO"
 elif [ -z "${MS_START_UPDATED:-}" ]; then
   echo "this Codespace's copy of the setup was not updated (no git, or files in it were changed here)"
 fi
-export PATH="$HOME/.local/bin:$PATH"
+# ~/.opencode/bin: where the setup puts OpenCode 2 (the only place its own updater recognises); start.sh reads no
+# shell start-up file, so the setup's PATH line does not reach it
+export PATH="$HOME/.opencode/bin:$HOME/.local/bin:$PATH"
 COURSE="${METASCIENCE_DIR:-/workspaces/MetaScience}"
 PACK="${XDG_DATA_HOME:-$HOME/.local/share}/metascience/pack"
 mkdir -p "$COURSE"
@@ -59,6 +61,18 @@ if command -v rserver >/dev/null && ! pgrep -x rserver >/dev/null; then
 else
   echo "rserver: $(command -v rserver || echo 'not installed'), already running: $(pgrep -x rserver | tr '\n' ' ')"
 fi
+# A Codespace made before 2026-11-30 has OpenCode 1.x, which no longer gets the free models. Its course-pack update
+# (which installs OpenCode 2) would wait for ever, because the OpenCode and RStudio this script starts count as
+# "open". So with an OpenCode older than 2 the update runs first, in the foreground (the start page is already up),
+# at most 20 minutes, and OpenCode starts after it.
+oc_major="$(opencode --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 | cut -d. -f1)"
+UPDATED_FIRST=0
+if command -v opencode >/dev/null && [ "${oc_major:-0}" -lt 2 ] && [ -x "$PACK/update/update.sh" ]; then
+  echo "OpenCode $(opencode --version 2>/dev/null | head -1) is older than 2: updating the course pack before starting it"
+  pkill -f "^opencode (web|serve)" 2>/dev/null
+  MS_START_UPGRADE=1 timeout 1200 bash "$PACK/update/update.sh" --auto > /tmp/update.log 2>&1
+  echo "update finished ($?): OpenCode now $(opencode --version 2>/dev/null | head -1)"; hash -r; UPDATED_FIRST=1
+fi
 # OpenCode's web interface (the same assistant as the desktop app), working in the course folder.
 # OpenCode 2 has no "opencode web": "opencode serve" runs its server and web page together, and every request needs
 # its password. Without one it makes a new password at each start, which would sign the student out at every
@@ -74,7 +88,7 @@ if command -v opencode >/dev/null && ! pgrep -f "^opencode serve" >/dev/null; th
   echo "opencode serve started on 4096"
 fi
 # Course-pack update check, in the background
-if [ -x "$PACK/update/update.sh" ]; then
+if [ -x "$PACK/update/update.sh" ] && [ "$UPDATED_FIRST" = 0 ]; then
   setsid -f bash "$PACK/update/update.sh" --auto > /tmp/update.log 2>&1
   echo "update check started"
 fi

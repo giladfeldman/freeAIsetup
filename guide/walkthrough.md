@@ -134,7 +134,7 @@ To start the AI helper again later:
 - **Windows:** in PowerShell, paste: `& "$env:LOCALAPPDATA\MetaScience\pack\install-windows.cmd" -Fix`
 - **Mac:** in Terminal, paste: `bash "$HOME/Library/Application Support/MetaScience/pack/setup-mac.sh" --fix`
 
-**Software you already have is safe.** If R, Git or another tool is already on the computer (also when another user account installed it), the setup uses it as it is. It never upgrades or removes it. Two exceptions: VS Code add-ons the course uses (OpenCode, Python, R) are added if missing and updated if older than the course needs; and the course packages need R 4.5 or newer, so next to an older R the setup installs the current R (on Windows just for your account; on a Mac it asks for your password). Your old R stays.
+**Software you already have is safe.** If R, Git or another tool is already on the computer (also when another user account installed it), the setup uses it as it is. It never upgrades or removes it. Three exceptions: VS Code add-ons the course uses (OpenCode, Python, R) are added if missing and updated if older than the course needs; OpenCode is brought up to the version the free models need and then keeps itself up to date; and the course packages need R 4.5 or newer, so next to an older R the setup installs the current R (on Windows just for your account; on a Mac it asks for your password). Your old R stays.
 
 To re-run only the check:
 

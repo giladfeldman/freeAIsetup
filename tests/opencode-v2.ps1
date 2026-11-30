@@ -24,6 +24,10 @@ $names = 'Have', 'OpenCode-Version', 'OpenCode-AtLeast', 'OpenCode-BinDir', 'Ope
 $defs = @($ast.FindAll({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $names -contains $a.Name }, $true))
 $assign = @($ast.FindAll({ param($a) $a -is [Management.Automation.Language.AssignmentStatementAst] -and $a.Left.Extent.Text -in '$OpenCodeMin', '$OpenCodeVersion' -and $a.Parent.Parent -is [Management.Automation.Language.ScriptBlockAst] }, $true))
 $lib = (@($assign | ForEach-Object { $_.Extent.Text }) + @($defs | ForEach-Object { $_.Extent.Text })) -join "`n"
+# for case C only: the real download and signature check (defined after the stand-ins, so they replace them)
+$realNames = 'Download', 'Signed-By', 'Not-Signed'
+$realLib = (@($ast.FindAll({ param($a) $a -is [Management.Automation.Language.AssignmentStatementAst] -and $a.Left.Extent.Text -eq '$Signers' -and $a.Parent.Parent -is [Management.Automation.Language.ScriptBlockAst] }, $true) | ForEach-Object { $_.Extent.Text }) +
+            @($ast.FindAll({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $realNames -contains $a.Name }, $true) | ForEach-Object { $_.Extent.Text })) -join "`n"
 "tested: $Setup ($($defs.Count) of $($names.Count) functions found)"
 
 try {
@@ -70,7 +74,7 @@ try {
   $zip = Join-Path $work 'opencode-windows-x64-baseline.zip'
   Compress-Archive -Path (Join-Path $zipDir 'opencode.exe') -DestinationPath $zip
 
-  function Run-Case($case, [string[]]$userPath, $desktop = '@()', [switch]$NoGui, [string[]]$records = @()) {
+  function Run-Case($case, [string[]]$userPath, $desktop = '@()', [switch]$NoGui, [string[]]$records = @(), [switch]$Real, [string]$After = '') {
     $c = Join-Path $work $case; New-Item -ItemType Directory -Force -Path (Join-Path $c 'profile'), (Join-Path $c 'local'), (Join-Path $c 'state'), (Join-Path $c 'temp') | Out-Null
     $up = ($userPath | ForEach-Object { $_.Replace('<c>', $c) }) -join ';'
     Set-Content -LiteralPath (Join-Path $c 'userpath.txt') -Value $up -Encoding UTF8 -NoNewline
@@ -96,8 +100,10 @@ function Not-Signed(`$name, `$file, `$label = `$name) { Log "NOT SIGNED `$file" 
 function Run-Native(`$exe, [string[]]`$argList, `$timeoutSec = 1800) { Add-Content -LiteralPath '$c\runs.txt' -Value ("`$exe " + (`$argList -join ' ')); 0 }
 function OpenCode-DesktopEntries { $desktop }
 $lib
+$(if ($Real) { $realLib })
 Install-OpenCode
 "resolved=`$((Get-Command opencode -ErrorAction SilentlyContinue | Select-Object -First 1).Source)"
+$After
 "@
     $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $s 2>&1 | Out-String
     $r = @{ dir = $c; out = $out }
@@ -160,6 +166,33 @@ Install-OpenCode
   Plant 'b7' 'profile\.opencode\bin' 'v2'
   $r = Run-Case 'b7' @('<c>\profile\.opencode\bin') "@($v1app)"
   Check 'B7 the student''s own 1.x app: updated, not recorded as the setup''s' (($r.runs -match '/S$').Count -eq 2 -and ($r.rec -notcontains "core`tapp`tOpenCode*")) "$($r.runs -join ' | ') / $($r.rec -join ' | ')"
+
+  # ---------- C (MS_TEST_REAL_OPENCODE=1): the real thing in a scratch profile ----------
+  # The real OpenCode 1.19.6 where older setups put it, then the setup's real download from GitHub, its real signature
+  # check, and the installed OpenCode really answering on a free model (its settings and chats stay in the scratch profile).
+  $v1real = Join-Path (Split-Path -Parent $PSScriptRoot) 'tmp\oc-v1\bin\opencode.exe'
+  if ($env:MS_TEST_REAL_OPENCODE -ne '1') { 'SKIP C real download and free model (set MS_TEST_REAL_OPENCODE=1)' }
+  elseif (-not (Test-Path -LiteralPath $v1real)) { Check 'C a real OpenCode 1.19.6 is in tmp\oc-v1\bin' $false $v1real }
+  else {
+    $d = Join-Path $work 'c1\local\Programs\opencode-cli'; New-Item -ItemType Directory -Force -Path $d | Out-Null
+    Copy-Item -LiteralPath $v1real -Destination (Join-Path $d 'opencode.exe')
+    $after = @'
+$w = Join-Path $env:USERPROFILE 'course'; New-Item -ItemType Directory -Force $w | Out-Null; Set-Location $w
+"version=$(& opencode --version 2>&1 | Select-Object -First 1)"
+foreach ($m in 'opencode/deepseek-v4.1-flash-free', 'opencode/mimo-v2.6-flash-free') {
+  $o = (& opencode run --standalone -m $m 'Reply with exactly the word PONG' 2>&1 | Out-String)
+  if ($o -match '(?m)^\s*PONG\s*$') { "answered=$m"; break } else { "noanswer=$m $(($o -split "`n" | Select-Object -Last 2) -join ' ')" }
+}
+"leftover=$(@(Get-CimInstance Win32_Process -Filter "Name='opencode.exe'" | Where-Object { $_.ExecutablePath -like "$env:USERPROFILE*" }).Count)"
+'@
+    $r = Run-Case 'c1' @('<c>\local\Programs\opencode-cli') -NoGui -Real -After $after -records @("core`tdir`t<c>\local\Programs\opencode-cli", "core`tpath`t<c>\local\Programs\opencode-cli")
+    $new = Join-Path $r.dir 'profile\.opencode\bin\opencode.exe'
+    Check 'C real: the download from GitHub passed the signature check (Anomaly Innovations)' ($r.log -match "signed by 'Anomaly Innovations, Inc https://anoma.ly/'" -and $r.log -notmatch 'NOT SIGNED|is not signed') $r.log
+    Check 'C real: OpenCode 2.4.2 installed in .opencode\bin, the real 1.19.6 removed' ((Test-Path $new) -and -not (Test-Path (Join-Path $d 'opencode.exe')) -and $r.log -match 'OK OpenCode command line installed 2\.4\.2') $r.log
+    Check 'C real: typing opencode starts OpenCode 2' ($r.resolved -eq $new -and $r.out -match 'version=opencode v2\.') "$($r.resolved) / $($r.out)"
+    Check 'C real: a free model answers through the installed OpenCode' ($r.out -match 'answered=opencode/') $r.out
+    Check 'C real: no OpenCode process left running' ($r.out -match 'leftover=0') $r.out
+  }
 } finally {
   if ($env:USERPROFILE0) { $env:USERPROFILE = $env:USERPROFILE0; Remove-Item Env:\USERPROFILE0 }
   Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue

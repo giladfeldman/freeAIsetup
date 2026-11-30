@@ -51,5 +51,38 @@ g -C "$T/cs" checkout -- README.md; mv "$T/origin.git" "$T/gone.git"
 run
 check "offline: the old copy stays and the start continues" '[ "$(git -C "$T/cs" rev-parse HEAD)" = "$old" ] && ! grep -q NEW-START-MARKER "$T/log" && grep -q "^port 4000" "$T/log"'
 
+# 5. a Codespace made before 2026-11-30: OpenCode 1.x in ~/.local/bin, and the setup puts OpenCode 2 in ~/.opencode/bin.
+#    The course-pack update (which installs OpenCode 2) runs BEFORE OpenCode starts, told that the OpenCode it would
+#    count as "open" was stopped for it; then OpenCode 2 starts from ~/.opencode/bin. Real start.sh of this checkout.
+O="$T/old"; mkdir -p "$O/stubs" "$O/home/.local/bin" "$O/home/data/metascience/pack/update" "$O/course" "$O/repo/.devcontainer"
+cp "$ROOT/.devcontainer/start.sh" "$O/repo/.devcontainer/"
+printf '#!/bin/bash\nexit 0\n' > "$O/stubs/sleep"; printf '#!/bin/bash\necho 000\n' > "$O/stubs/curl"
+printf '#!/bin/bash\nexit 1\n' > "$O/stubs/pgrep"                         # nothing running yet
+printf '#!/bin/bash\necho "pkill $*" >> "%s/calls"\n' "$O" > "$O/stubs/pkill"
+printf '#!/bin/bash\necho "setsid $* (opencode=$(command -v opencode))" >> "%s/calls"\n' "$O" > "$O/stubs/setsid"
+printf '#!/bin/bash\necho 1.19.5\n' > "$O/home/.local/bin/opencode"
+cat > "$O/home/data/metascience/pack/update/update.sh" <<EOF
+#!/bin/bash
+echo "update \$* MS_START_UPGRADE=\${MS_START_UPGRADE:-}" >> "$O/calls"
+mkdir -p "\$HOME/.opencode/bin"; printf '#!/bin/bash\necho "opencode v2.4.2"\n' > "\$HOME/.opencode/bin/opencode"; chmod +x "\$HOME/.opencode/bin/opencode"
+EOF
+chmod +x "$O/stubs/"* "$O/home/.local/bin/opencode" "$O/home/data/metascience/pack/update/update.sh"
+: > "$O/calls"; : > "$O/log"
+env -u MS_START_UPDATED PATH="$O/stubs:$PATH" HOME="$O/home" METASCIENCE_DIR="$O/course" XDG_DATA_HOME="$O/home/data" \
+  MS_START_LOG="$O/log" bash "$O/repo/.devcontainer/start.sh"
+check "old OpenCode: the old web server is stopped before the update" 'grep -q "^pkill -f ^opencode (web|serve)" "$O/calls"'
+check "old OpenCode: the update runs first, in the foreground, told OpenCode was stopped for it" \
+  '[ "$(grep -n "^update --auto MS_START_UPGRADE=1" "$O/calls" | cut -d: -f1)" -lt "$(grep -n "opencode serve" "$O/calls" | cut -d: -f1)" ]'
+check "old OpenCode: OpenCode 2 from ~/.opencode/bin is the one started" 'grep -q "opencode serve --port 4096.*(opencode=$O/home/.opencode/bin/opencode)" "$O/calls"'
+check "old OpenCode: no second background update" '[ "$(grep -c "^update " "$O/calls")" = 1 ] && ! grep -q "setsid -f bash .*update.sh" "$O/calls"'
+check "old OpenCode: the log says what happened" 'grep -q "older than 2: updating the course pack" "$O/log" && grep -q "OpenCode now opencode v2.4.2" "$O/log"'
+# 6. OpenCode 2 already there: no update in the foreground, the usual background check
+: > "$O/calls"; : > "$O/log"
+env -u MS_START_UPDATED PATH="$O/stubs:$PATH" HOME="$O/home" METASCIENCE_DIR="$O/course" XDG_DATA_HOME="$O/home/data" \
+  MS_START_LOG="$O/log" bash "$O/repo/.devcontainer/start.sh"
+check "OpenCode 2: no foreground update, the background check as before" '! grep -q "^update " "$O/calls" && grep -q "setsid -f bash .*update.sh --auto" "$O/calls"'
+# the updater lets that one run through: it would otherwise wait for ever for "OpenCode or RStudio is open"
+check "updater: MS_START_UPGRADE skips the wait for open programs" 'grep -q "\[ -z \"\${MS_START_UPGRADE:-}\" \] && pgrep -if \"opencode|rstudio\"" "$ROOT/update/update.sh"'
+
 echo "RESULT pass=$pass fail=$fail"
 exit $fail
