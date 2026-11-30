@@ -48,30 +48,77 @@ def forwarded(port: int) -> str:
 
 
 OPENCODE_LOCAL = os.environ.get("MS_OPENCODE_LOCAL", "http://127.0.0.1:4096")
+# the password start.sh gives "opencode serve" (OpenCode 2 refuses every request without it)
+OPENCODE_PASSWORD = pathlib.Path(os.environ.get("MS_OPENCODE_PASSWORD",
+                                                pathlib.Path.home() / ".local/state/metascience/opencode-password"))
 
 
-def opencode_url() -> str | None:
-    """The newest chat in the course folder (a new one if there is none), as an address the browser opens directly
-    in that folder. OpenCode 1.19's web page cannot be sent to a folder by address alone (checked 2026-11-12: it goes
-    to a blank 'New project' page), but an address with a chat id in that folder opens it. None: OpenCode not running.
+def b64(s: str) -> str:
+    """URL-safe base64 without padding: how OpenCode 2's web page writes and reads names in its addresses."""
+    return base64.urlsafe_b64encode(s.encode()).decode().rstrip("=")
+
+
+def opencode_password() -> str | None:
+    try:
+        return OPENCODE_PASSWORD.read_text(encoding="utf-8").strip() or None
+    except OSError:
+        return None
+
+
+def paired_mark(password: str) -> str:
+    """What the start page's own cookie holds once this browser has signed in to OpenCode: changes with the password
+    (a new password signs every browser out of OpenCode, so it must pair again), and does not reveal it."""
+    return hashlib.sha256(("metascience-paired:" + password).encode()).hexdigest()[:24]
+
+
+def opencode_url(paired: bool = True) -> str | None:
+    """Where "Open OpenCode" sends the browser. None: OpenCode not running (or its password file is missing).
+
+    paired=False (this browser never signed in to OpenCode): its one-time sign-in link. OpenCode then keeps the
+    browser signed in with its own cookie for 30 days, so a reload, or a tablet reopening the tab, still works; it
+    always lands on OpenCode's home list, where the course chat made here is at the top.
+    paired=True: the newest chat in the course folder (a new one if there is none), opened directly and signed in
+    by the address itself (needed when the cookie was lost; OpenCode removes the token from the address bar).
+
+    OpenCode 2.4 (read in its source, tag v2.4.2, and tried on 2.4.2 in Linux, 2026-11-29):
+      - its API is under /api and needs the password (user "opencode"); chats: GET /api/session?directory=<folder>
+        and POST /api/session {"location": {"directory": <folder>}}, both answering {"data": ...};
+      - POST /api/pair gives a one-time code (5 minutes). A browser opening /auth/connect/<code> gets a 30-day sign-in
+        cookie and is sent to "/" (never anywhere else); asked for JSON, the same link gives a 30-day sign-in token
+        that works wherever the password does. Either way the password itself never leaves the Codespace. Without
+        the cookie a reloaded page asks "Connect to a server" (seen on 2.4.2 in a browser, 2026-11-29);
+      - the web page reads ?auth_token=<base64 "opencode:<token>"> from any address, signs in with it and removes it
+        from the address bar; a chat's address is /server/<base64 of the page's own origin>/session/<chat id>.
     Generous time limits: the first request after OpenCode starts loads the folder and its add-on, which took over
     10 s in a test run (2026-11-13); a short limit showed "not running" for an OpenCode that was only starting."""
     import urllib.request
-    d = urllib.parse.quote(str(COURSE))
+    password = opencode_password()
+    if not password:
+        return None
+    auth = {"Authorization": "Basic " + base64.b64encode(f"opencode:{password}".encode()).decode()}
+
+    def call(path: str, body: dict | None = None, accept: str = "application/json"):
+        req = urllib.request.Request(f"{OPENCODE_LOCAL}{path}", method="GET" if body is None else "POST",
+                                     data=None if body is None else json.dumps(body).encode(),
+                                     headers={**auth, "Accept": accept, "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.load(r)
+
     try:
-        with urllib.request.urlopen(f"{OPENCODE_LOCAL}/session?directory={d}", timeout=60) as r:
-            chats = [c for c in json.load(r) if not c.get("parentID")]
+        chats = [c for c in call(f"/api/session?directory={urllib.parse.quote(str(COURSE))}")["data"]
+                 if not c.get("parentID")]
         if chats:
             sid = max(chats, key=lambda c: (c.get("time") or {}).get("updated", 0))["id"]
         else:
-            req = urllib.request.Request(f"{OPENCODE_LOCAL}/session?directory={d}", data=b"{}", method="POST",
-                                         headers={"Content-Type": "application/json"})
-            with urllib.request.urlopen(req, timeout=60) as r:
-                sid = json.load(r)["id"]
+            sid = call("/api/session", {"location": {"directory": str(COURSE)}})["data"]["id"]
+        code = urllib.parse.quote(call("/api/pair", {})["code"])
+        if not paired:
+            return f"{forwarded(4096)}/auth/connect/{code}"
+        token = call(f"/auth/connect/{code}")["token"]
     except Exception:
         return None
-    slug = base64.urlsafe_b64encode(str(COURSE).encode()).decode().rstrip("=")
-    return f"{forwarded(4096)}/{slug}/session/{sid}"
+    origin = forwarded(4096)
+    return f"{origin}/server/{b64(origin)}/session/{sid}?auth_token={b64('opencode:' + token)}"
 
 
 def read_json(p: pathlib.Path, default):
@@ -119,7 +166,7 @@ def run_job(title: str, steps: list[list[str]]) -> None:
 
 
 def restart_opencode_steps() -> list[list[str]]:
-    return [["bash", "-c", 'pkill -f "^opencode web" ; sleep 1; bash "$0"', str(REPO / ".devcontainer/start.sh")]]
+    return [["bash", "-c", 'pkill -f "^opencode serve" ; sleep 1; bash "$0"', str(REPO / ".devcontainer/start.sh")]]
 
 
 def after_new_key_steps() -> list[list[str]]:
@@ -217,9 +264,12 @@ class H(BaseHTTPRequestHandler):
         if u.path == "/open/opencode":
             if setup_minutes() is not None:
                 return self.send(503, DONE.format(title="Still setting up", text=SETTING_UP))
-            url = opencode_url()
+            password = opencode_password()
+            mark = paired_mark(password) if password else ""
+            url = opencode_url(paired=bool(mark) and self.cookie("ms_oc") == mark)
             if url:
-                return self.send(302, "", headers={"Location": url})
+                return self.send(302, "", headers={"Location": url,
+                    "Set-Cookie": f"ms_oc={mark}; Path=/open; Max-Age={29 * 86400}; HttpOnly; Secure; SameSite=Lax"})
             return self.send(503, DONE.format(title="OpenCode is not running yet",
                 text="Right after the Codespace starts this takes up to a minute. Go back to the start page and tap "
                      "Open OpenCode again; if it still does not open, tap Restart OpenCode there."))

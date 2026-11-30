@@ -59,10 +59,19 @@ if command -v rserver >/dev/null && ! pgrep -x rserver >/dev/null; then
 else
   echo "rserver: $(command -v rserver || echo 'not installed'), already running: $(pgrep -x rserver | tr '\n' ' ')"
 fi
-# OpenCode's web interface (the same assistant as the desktop app), working in the course folder
-if command -v opencode >/dev/null && ! pgrep -f "^opencode web" >/dev/null; then
-  (cd "$COURSE" && setsid -f opencode web --port 4096 --hostname 0.0.0.0 > /tmp/opencode-web.log 2>&1)
-  echo "opencode web started"
+# OpenCode's web interface (the same assistant as the desktop app), working in the course folder.
+# OpenCode 2 has no "opencode web": "opencode serve" runs its server and web page together, and every request needs
+# its password. Without one it makes a new password at each start, which would sign the student out at every
+# restart, so this Codespace keeps one password in a private file. The start page reads it to open the student's
+# browser straight into a chat (server.py: opencode_url); nobody types it.
+OC_PASS="$HOME/.local/state/metascience/opencode-password"
+if command -v opencode >/dev/null && ! pgrep -f "^opencode serve" >/dev/null; then
+  if [ ! -s "$OC_PASS" ]; then
+    mkdir -p "$(dirname "$OC_PASS")"
+    (umask 077; python3 -c 'import secrets; print(secrets.token_urlsafe(32))' > "$OC_PASS")
+  fi
+  (cd "$COURSE" && OPENCODE_PASSWORD="$(cat "$OC_PASS")" setsid -f opencode serve --port 4096 --hostname 0.0.0.0 > /tmp/opencode-web.log 2>&1)
+  echo "opencode serve started on 4096"
 fi
 # Course-pack update check, in the background
 if [ -x "$PACK/update/update.sh" ]; then

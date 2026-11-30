@@ -1283,7 +1283,7 @@ case "$MODE" in
   keys)  add_path "$HOME/.local/bin"; recorded_paths; load_parts; key_wizard; run_check
          # a Codespace runs OpenCode as a web server that read its settings at start: restart it so it sees the new key
          if [ -n "${CODESPACES:-}" ] && [ -f "$SCRIPT_DIR/.devcontainer/start.sh" ]; then
-           pkill -f "^opencode web" 2>/dev/null; sleep 1; bash "$SCRIPT_DIR/.devcontainer/start.sh"
+           pkill -f "^opencode serve" 2>/dev/null; sleep 1; bash "$SCRIPT_DIR/.devcontainer/start.sh"
            ok "OpenCode restarted" "reload the OpenCode tab to use the new key"
          fi
          summary ;;

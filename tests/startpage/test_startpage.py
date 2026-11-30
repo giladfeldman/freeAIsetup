@@ -64,32 +64,90 @@ check(sp.Server.request_queue_size >= 128 and srv.request_queue_size >= 128,
       "the server's waiting line holds 128 connections, not Python's default 5 (d-3dd775)")
 code, page, _ = get("/")
 check(code == 200 and 'href="/open/opencode"' in page, "page has the Open OpenCode button")
-# Open OpenCode: a fake OpenCode server; the newest top-level chat in the course folder is reused, else one is made
+# Open OpenCode: a fake OpenCode 2.4 server, shaped like the real one (read in its v2.4.2 source and tried on 2.4.2 in
+# Linux, 2026-11-29): everything under /api, every request needs the password (user "opencode"), answers wrapped in
+# {"data": ...}, chats made with {"location": {"directory": ...}}, sign-in through POST /api/pair + /auth/connect/<code>.
+# The newest top-level chat in the course folder is reused, else one is made.
 from http.server import BaseHTTPRequestHandler as BH
-made = []
+PW = "pw-test-123"
+(TMP / "oc-password").write_text(PW + "\n")
+sp.OPENCODE_PASSWORD = TMP / "oc-password"
+made, codes = [], []
+def b64u(s): return base64.urlsafe_b64encode(s.encode()).decode().rstrip("=")
 class FakeOC(BH):
     chats = []
     def log_message(self, *a): pass
+    def reply(self, code, obj):
+        data = json.dumps(obj).encode(); self.send_response(code); self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
+    def authed(self):
+        if self.headers.get("Authorization") == "Basic " + base64.b64encode(f"opencode:{PW}".encode()).decode():
+            return True
+        self.reply(401, {"_tag": "UnauthorizedError", "message": "Authentication required"})
     def do_GET(self):
-        q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-        assert q["directory"] == [str(sp.COURSE)]
-        data = json.dumps(FakeOC.chats).encode(); self.send_response(200); self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
+        u = urllib.parse.urlparse(self.path)
+        if u.path.startswith("/auth/connect/") and "application/json" in (self.headers.get("Accept") or ""):
+            c = u.path.rsplit("/", 1)[1]
+            return self.reply(200, {"token": "1799999999.sig"}) if c in codes and not codes.remove(c) else self.reply(401, {})
+        if not self.authed(): return
+        if u.path != "/api/session": return self.reply(404, {})
+        assert urllib.parse.parse_qs(u.query)["directory"] == [str(sp.COURSE)]
+        self.reply(200, {"data": FakeOC.chats, "cursor": {}})
     def do_POST(self):
-        made.append(self.path); data = b'{"id":"ses_new"}'
-        self.send_response(200); self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
+        if not self.authed(): return
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        if self.path == "/api/session":
+            made.append(body); return self.reply(200, {"data": {"id": "ses_new", "location": body.get("location")}})
+        if self.path == "/api/pair":
+            codes.append(f"code{len(codes)}"); return self.reply(200, {"code": codes[-1], "expires_in": 300})
+        self.reply(404, {})
 oc = sp.ThreadingHTTPServer(("127.0.0.1", 18601), FakeOC); threading.Thread(target=oc.serve_forever, daemon=True).start()
 sp.OPENCODE_LOCAL = "http://127.0.0.1:18601"
-slug = base64.urlsafe_b64encode(str(sp.COURSE).encode()).decode().rstrip("=")
+OC = "https://test-space-4096.app.github.dev"
 code, _, h = get("/open/opencode")
-check(code == 302 and h.get("Location") == f"https://test-space-4096.app.github.dev/{slug}/session/ses_new" and made,
-      "Open OpenCode: no chat yet -> makes one in the course folder and opens it")
+mark_cookie = (h.get("Set-Cookie") or "").split(";")[0]
+check(code == 302 and h.get("Location") == f"{OC}/auth/connect/code0",
+      "Open OpenCode, first tap: OpenCode 2's one-time sign-in link (its 30-day cookie survives a reload)")
+check(made == [{"location": {"directory": str(sp.COURSE)}}],
+      "Open OpenCode, first tap: makes a chat in the course folder first (top of OpenCode's home list)")
+check(mark_cookie.startswith("ms_oc=") and PW not in h.get("Set-Cookie", "") and "HttpOnly" in h.get("Set-Cookie", ""),
+      "Open OpenCode, first tap: remembers this browser signed in (private cookie, never the password)")
+made.clear(); code, _, h = get("/open/opencode", cookie=mark_cookie)
+tok = b64u("opencode:1799999999.sig")
+check(code == 302 and h.get("Location") == f"{OC}/server/{b64u(OC)}/session/ses_new?auth_token={tok}" and codes == ["code0"],
+      "Open OpenCode, later taps: straight into the chat, signed in by a one-time token (the code is used up)")
+check(PW not in h.get("Location", "") and b64u("opencode:" + PW) not in h.get("Location", ""),
+      "Open OpenCode: the password itself never goes to the browser")
 FakeOC.chats = [{"id": "ses_old", "time": {"updated": 1}}, {"id": "ses_recent", "time": {"updated": 9}},
                 {"id": "ses_sub", "parentID": "ses_recent", "time": {"updated": 99}}]
-made.clear(); code, _, h = get("/open/opencode")
-check(code == 302 and h["Location"].endswith("/session/ses_recent") and not made, "Open OpenCode: reuses the newest chat (not a sub-task)")
+made.clear(); code, _, h = get("/open/opencode", cookie=mark_cookie)
+check(code == 302 and f"/session/ses_recent?" in h["Location"] and not made, "Open OpenCode: reuses the newest chat (not a sub-task)")
+(TMP / "oc-password").write_text("a-new-password")
+PW_OLD, PW = PW, "a-new-password"
+code, _, h = get("/open/opencode", cookie=mark_cookie)
+check(code == 302 and "/auth/connect/" in h.get("Location", ""), "Open OpenCode: after a new password the browser signs in again")
+PW = "not-what-the-file-says"
+code, body, _ = get("/open/opencode", cookie=mark_cookie)
+check(code == 503, "Open OpenCode: OpenCode refuses the password -> plain advice, no broken tab")
+PW = "a-new-password"; (TMP / "oc-password").unlink()
+code, body, _ = get("/open/opencode")
+check(code == 503, "Open OpenCode: no password file -> plain advice")
+(TMP / "oc-password").write_text(PW)
 oc.shutdown(); sp.OPENCODE_LOCAL = "http://127.0.0.1:1"
 code, body, _ = get("/open/opencode")
 check(code == 503 and "Restart OpenCode" in body, "Open OpenCode: OpenCode not running -> plain advice, no broken tab")
+# OpenCode 2 has no "opencode web" (2.4.2: "opencode serve" = "Start the v2 API and web server"); every stop and start
+# names the command that really runs, or a restart leaves the old server running and starts none
+start_sh = (ROOT / ".devcontainer/start.sh").read_text(encoding="utf-8")
+restart = " ".join(sum(sp.restart_opencode_steps(), []))
+start_cmds = "\n".join(l for l in start_sh.splitlines() if not l.lstrip().startswith("#"))
+check("opencode web" not in start_cmds and "opencode serve --port 4096 --hostname 0.0.0.0" in start_cmds
+      and 'pgrep -f "^opencode serve"' in start_sh, "start.sh starts OpenCode 2's 'opencode serve' on 4096, open to the Codespace")
+check('OPENCODE_PASSWORD="$(cat "$OC_PASS")"' in start_sh and "umask 077" in start_sh
+      and ".local/state/metascience/opencode-password" in start_sh,
+      "start.sh gives OpenCode the Codespace's own password from a private file (kept across restarts)")
+check('pkill -f "^opencode serve"' in restart and "opencode web" not in restart, "Restart OpenCode stops 'opencode serve'")
+mac = (ROOT / "setup-mac.sh").read_text(encoding="utf-8")
+check('pkill -f "^opencode serve"' in mac and '"^opencode web"' not in mac, "setup-mac.sh --keys in a Codespace stops 'opencode serve'")
 check("https://test-space-8787.app.github.dev/" in page, "page links RStudio")
 check(page.count('target="_blank"') >= 3, "buttons open new tabs (a tap, so no pop-up blocker)")
 
