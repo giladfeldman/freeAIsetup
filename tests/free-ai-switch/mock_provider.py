@@ -1,8 +1,9 @@
 """Fake AI providers for testing the free-AI switch without any real AI service.
 
   /zen/v1/...     acts like OpenCode's free models after the free usage is used up: HTTP 429 FreeUsageLimitError
+                  (OpenCode 2 reads this body as error type "provider.free-limit" and does not retry it)
   /backup/v1/...  acts like a working free backup account: streams a short answer
-  /tired/v1/...   acts like a backup that is out of free requests: HTTP 429 rate limit
+  /tired/v1/...   acts like a backup that is out of free requests: HTTP 429 rate limit (OpenCode 2 retries it)
 Every request is appended to the log file given as the second argument (path, model), so a test can see
 which provider each message went to.
 """
@@ -44,9 +45,12 @@ class H(BaseHTTPRequestHandler):
         except Exception:
             body = {}
         if LOG:  # "second": the request carries the test's second message (case 2 counts only those)
-            with open(LOG, "a", encoding="utf-8") as f:
+            msgs = body.get("messages") if isinstance(body.get("messages"), list) else []
+            system = " ".join(str(m.get("content")) for m in msgs if isinstance(m, dict) and m.get("role") == "system")
+            with open(LOG, "a", encoding="utf-8") as f:  # "title": OpenCode asking for a chat title, not an answer
                 f.write(json.dumps({"path": self.path, "model": body.get("model"),
-                                    "second": b"SECOND-MSG-7Q" in raw}) + "\n")
+                                    "second": b"SECOND-MSG-7Q" in raw, "third": b"THIRD-MSG-5R" in raw, "title": "title" in system[:400].lower(),
+                                    "system": system[:120]}) + "\n")
         if self.path.startswith("/zen/"):
             return self._send(429, json.dumps({"type": "error", "error": {"type": "FreeUsageLimitError",
                               "message": "Free usage limit reached."}}), extra={"retry-after": "22583"})
