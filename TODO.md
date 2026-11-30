@@ -126,6 +126,7 @@ Open work for this project, one line per item: severity, urgency, value, size, t
 - [x] [MED · soon · val:med · M · sonnet-medium] Rewrite the VM update test for by-hand updates: tests/vm/runner.ps1 and run-case.ps1 -UpdateTest still fire the daily task 'MetaScience pack update', which setups no longer create (2026-11-24); test instead that a fresh setup leaves no task and that install-windows.cmd -Update updates and rolls back (src: tests/vm/runner.ps1:26-41, tests/vm/run-case.ps1:17) ^d-3fc385 (fixed 2026-11-25: bd7902d: tests/vm/runner.ps1 now FAILs if any MetaScience* task exists and runs update.ps1 by hand; run-case.ps1 -UpdateTest comment updated. Not yet run on a VM (the VM suite was NOT RUN this release).)
 - [ ] [LOW · later · val:med · S · sonnet-medium] free-ai-switch test: when the machine is busy every case times out and prints as an add-on FAIL; detect a slow server and report TIMEOUT/INCONCLUSIVE instead (src: tests/free-ai-switch/run.sh (ship 2026-11-24: all FAIL under load, ALL PASS alone)) ^d-c4d18c
 - [ ] [LOW · later · val:low · S · sonnet-medium] QA 3b Linux run: build a small test image with python3+curl once instead of apt-get in ubuntu:24.04 each run (hung 15 min on a slow network) (src: .claude/skills/freeaisetup-qa/SKILL.md Phase 2 step 3b (ship 2026-11-24)) ^d-a907cb
+- [ ] [LOW · later · val:low · S · sonnet-medium] Find why the first run of tests/mac-stub.sh and mac-stub-intel.sh prints exit=1 on both old and new code (src: helper report 2026-11-30, tests/mac-stub.sh) ^d-67cb63
 
 ## Windows install
 
@@ -175,6 +176,7 @@ Open work for this project, one line per item: severity, urgency, value, size, t
 
 - [ ] [MED · soon · val:med · S · sonnet-medium] Sync logs-worker/src/admin-email.ts from the shared admin-email renderer (its version of 2026-11-20): an emoji across char 300 of an error message makes encodeURIComponent throw and the alert email fail; digest dates print ICU 'Sept' (src: the shared admin-email renderer, functions headChars and dayMonth; review 2026-11-20) ^d-22f652
 - [ ] [LOW · soon · val:med · S · sonnet-medium] Keep the local weekly-digest changes when syncing admin-email.ts from the shared renderer (d-22f652): DigestInput.period/tables/promptLines and the 'next digest' footer are local (2026-11-24); upstream them or re-apply, and re-run test/results.test.js (src: logs-worker/src/admin-email.ts header note) ^d-5bfc7a
+- [ ] [HIGH · soon · val:high · M · sonnet-medium] Admin email standard v2: send ONE combined issue mail a day (all due issues, same-summary records merged, atomic daily claim) instead of one mail per issue (src: the owner's admin-email standard v2, 2026-11-29) ^d-c2f311
 
 ## Privacy
 
@@ -193,3 +195,7 @@ Open work for this project, one line per item: severity, urgency, value, size, t
 ## Background windows
 
 - [ ] [HIGH · soon · val:high · S · opus-medium] Find what opened a window 'every few minutes' on the students' Windows computers: the removed update task ran once a day (12:30, plus once at start-up if missed), so ask one affected student for a screenshot or Task Scheduler list and check for any other source (src: owner report 2026-11-24; old task XML in ca38028:setup-windows.ps1) ^d-ab776b
+
+## Course setup
+
+- [ ] [MED · soon · val:med · S · sonnet-medium] Capture OpenCode 2's real error text for an old chat refused after the update, and add opencode_free_withdrawn to the approvals list (src: lib/course_setup.py ai_hint OLD_CHAT_SAYS; tools/sync_free_ai.py KEEP) ^d-6104fc

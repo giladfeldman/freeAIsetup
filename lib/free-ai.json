@@ -1,8 +1,9 @@
 {
  "version": 1,
- "updated": "2026-11-12",
+ "updated": "2026-11-29",
  "source": "seeded by hand from the pack's own list; later written by tools/sync_free_ai.py from the gateway's student-pack approvals",
- "opencode_free": ["glm-5.3-flash-free", "deepseek-v4.1-flash-free"],
+ "opencode_free": ["deepseek-v4.1-flash-free", "mimo-v2.6-flash-free", "nemotron-3.5-super-vl-free"],
+ "opencode_free_withdrawn": ["tidepool-alpha-free", "glm-5.3-flash-free"],
  "opencode_free_eu_unavailable": ["inkling-2-small-free", "crouton-alpha-free"],
  "providers": [
   {"id": "openrouter", "name": "OpenRouter", "key_page": "https://openrouter.ai/keys", "signup": "email",

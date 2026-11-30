@@ -37,7 +37,10 @@ $env:UV_HTTP_TIMEOUT = '300'; $env:UV_CONCURRENT_DOWNLOADS = '4'; $env:UV_HTTP_R
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}
 
-$OpenCodeVersion = '1.19.5'
+# OpenCode: the version this pack downloads (its files are checked against the signer below) is also the lowest it
+# accepts. A newer OpenCode stays as it is: OpenCode updates itself (its own updater; it recognises only a copy in
+# %USERPROFILE%\.opencode\bin, so that is where the pack puts it). OpenCode's server refuses free models to 1.x.
+$OpenCodeMin = '2.4.2'
 $ScriptDir0 = Split-Path -Parent $MyInvocation.MyCommand.Path
 $SetupVersion = if (Test-Path -LiteralPath (Join-Path $ScriptDir0 'VERSION')) { (Get-Content -LiteralPath (Join-Path $ScriptDir0 'VERSION') -TotalCount 1).Trim() } else { 'dev' }
 $PackDir   = Join-Path $env:LOCALAPPDATA 'MetaScience\pack'      # installed copy of this pack (updated by hand: -Update)
@@ -70,6 +73,24 @@ function Warn($i, $d = '') { Write-Host '  WARN  ' -ForegroundColor Yellow -NoNe
 function Fail($i, $d = '') { Write-Host '  FAIL  ' -ForegroundColor Red -NoNewline; Write-Host "$i  $d"; Log "FAIL  $i  $d"; $script:Failed++; Row 'FAIL' $i $d }
 function Skip($i, $d = 'not chosen') { Write-Host '  SKIP  ' -ForegroundColor DarkGray -NoNewline; Write-Host "$i  $d"; Log "SKIP $i $d"; Row 'SKIP' $i $d }
 function Have($n) { [bool](Get-Command $n -ErrorAction SilentlyContinue) }
+function OpenCode-Version($text) {   # 'X.Y.Z' from "1.19.5" (OpenCode 1.x) or "opencode v2.4.2" (2.x); '' for anything else
+  if ("$text".Trim() -match '^(?:opencode\s+)?v?(\d+)\.(\d+)\.(\d+)(?![.\d])') { return "$([int]$Matches[1]).$([int]$Matches[2]).$([int]$Matches[3])" }
+  return ''
+}
+function OpenCode-AtLeast($v) { if (-not $v) { return $false }; return ([version]"$v" -ge [version]$OpenCodeMin) }
+function OpenCode-BinDir { Join-Path $env:USERPROFILE '.opencode\bin' }   # the only place OpenCode's own updater recognises
+function OpenCode-ExeVersion($exe) { try { return (OpenCode-Version ((& $exe --version) 2>$null | Select-Object -First 1)) } catch { return '' } }
+function OpenCode-DesktopEntries {   # the OpenCode entries of Windows' list of programs (this account's and the computer's)
+  @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue |
+    ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object { $_.DisplayName -like 'OpenCode*' })
+}
+function Desktop-IsCurrent($e) {   # one OpenCode entry of Windows' list of programs: is it the desktop app 2.x at the minimum or newer?
+  $v = OpenCode-Version "$($e.DisplayVersion)"
+  if (-not $v -and "$($e.DisplayName)" -match '(\d+\.\d+\.\d+)') { $v = OpenCode-Version $Matches[1] }
+  if ($v) { return (OpenCode-AtLeast $v) }
+  # no version to read: only the 2.x app's own folder counts as current (it updates itself)
+  return ("$($e.QuietUninstallString) $($e.UninstallString) $($e.InstallLocation)" -match '\\ai\.opencode\.desktop\\')
+}
 
 # What this setup itself installed, one line each: part <TAB> kind <TAB> target. The uninstall (lib\uninstall-windows.ps1)
 # removes only what is listed here, so software that was on this computer before the setup is never touched.
@@ -1008,22 +1029,75 @@ function Install-Tools {
 }
 
 # ---------- 4. OpenCode -------------------------------------------------------
+function Remove-OldOpenCode {
+  # Setups before 2026-11-30 put OpenCode 1.x in this folder of their own and on PATH. It would start instead of the
+  # new one, and OpenCode's updater does not recognise it: remove it (the folder only when empty) and its PATH entry.
+  $old = Join-Path $env:LOCALAPPDATA 'Programs\opencode-cli'
+  if (-not (Test-Path -LiteralPath $old)) { return }
+  if ($DryRun) { Say "  [dry-run] remove the older OpenCode in $old"; return }
+  $exe = Join-Path $old 'opencode.exe'
+  try { if (Test-Path -LiteralPath $exe) { Remove-Item -LiteralPath $exe -Force -ErrorAction Stop } }
+  catch { Warn 'OpenCode (older copy)' "could not remove $exe (is OpenCode still open?); close it and run the setup again"; return }
+  try { [IO.Directory]::Delete($old) } catch {}   # refuses a folder that is not empty
+  if (Test-Path -LiteralPath $old) { Log "kept $old (not empty)"; return }
+  $o = $old.TrimEnd('\').ToLowerInvariant()
+  $raw = Get-UserPathRaw
+  $keep = @(Split-PathList $raw | Where-Object { [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\').ToLowerInvariant() -ne $o })
+  if ($keep.Count -lt @(Split-PathList $raw).Count) { Set-UserPathRaw ($keep -join ';') }
+  $env:Path = (@($env:Path.Split(';') | Where-Object { $_ -and $_.TrimEnd('\').ToLowerInvariant() -ne $o })) -join ';'
+  Log "removed the older OpenCode in $old and its PATH entry"
+}
+function OpenCode-First($binDir) {
+  # a new terminal must start this OpenCode: a folder earlier on this account's PATH may hold another one (npm's 1.x)
+  $b = $binDir.TrimEnd('\').ToLowerInvariant()
+  $names = 'opencode.exe', 'opencode.cmd', 'opencode.bat', 'opencode.ps1'
+  $before = $null
+  foreach ($d in @(Split-PathList (Get-UserPathRaw))) {
+    $x = [Environment]::ExpandEnvironmentVariables($d).TrimEnd('\')
+    if ($x.ToLowerInvariant() -eq $b) { break }
+    if (@($names | Where-Object { Test-Path -LiteralPath (Join-Path $x $_) }).Count) { $before = $x; break }
+  }
+  if ($before -and -not $DryRun) {
+    $rest = @(Split-PathList (Get-UserPathRaw) | Where-Object { [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\').ToLowerInvariant() -ne $b })
+    Set-UserPathRaw ((@($binDir) + $rest) -join ';')
+    Log "moved $binDir to the front of the user PATH (another OpenCode is in $before)"
+  }
+  $env:Path = "$binDir;" + ((@($env:Path.Split(';') | Where-Object { $_ -and $_.TrimEnd('\').ToLowerInvariant() -ne $b })) -join ';')
+  # a folder of the computer-wide PATH always comes before this account's own folders
+  foreach ($d in @(Split-PathList ([string][Environment]::GetEnvironmentVariable('Path', 'Machine')))) {
+    $x = [Environment]::ExpandEnvironmentVariables($d).TrimEnd('\')
+    if ($x -and @($names | Where-Object { Test-Path -LiteralPath (Join-Path $x $_) }).Count) {
+      Warn 'OpenCode command line' "another OpenCode (in $x) starts first in a new terminal; remove it, or start $binDir\opencode.exe"
+      return $false
+    }
+  }
+  return $true
+}
 function Install-OpenCode {
-  Step "4/9  OpenCode $OpenCodeVersion (AI assistant)"
-  $base = "https://github.com/anomalyco/opencode/releases/download/v$OpenCodeVersion"
+  Step "4/9  OpenCode $OpenCodeMin or newer (AI assistant)"
+  $base = "https://github.com/anomalyco/opencode/releases/download/v$OpenCodeMin"
   $isArm = ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64')
-  $binDir = Join-Path $env:LOCALAPPDATA 'Programs\opencode-cli'
-  $current = ''
-  if (Have 'opencode') { $current = ((& opencode --version) 2>$null | Select-Object -First 1) }
-  if (-not $current -and -not (Test-Path -LiteralPath $binDir)) {
-    # a first OpenCode on this account: the uninstall may remove it and the settings and chats it keeps
-    Record-Install 'core' 'dir' $binDir
+  $binDir = OpenCode-BinDir
+  $ocHome = Split-Path -Parent $binDir
+  $ours = Join-Path $binDir 'opencode.exe'
+  $oldDir = Join-Path $env:LOCALAPPDATA 'Programs\opencode-cli'   # where setups before 2026-11-30 put OpenCode 1.x
+  $current = ''; $where = ''
+  if (Have 'opencode') { $where = "$((Get-Command opencode | Select-Object -First 1).Source)"; $current = OpenCode-ExeVersion 'opencode' }
+  $oursV = if (Test-Path -LiteralPath $ours) { OpenCode-ExeVersion $ours } else { '' }
+  if (-not $current -and -not (Test-Path -LiteralPath $ocHome) -and -not (Test-Path -LiteralPath $oldDir)) {
+    # a first OpenCode on this account: the uninstall may remove the settings and chats it keeps
     foreach ($d in '.local\share\opencode', '.config\opencode', '.cache\opencode', '.local\state\opencode') {
       if (-not (Test-Path -LiteralPath (Join-Path $env:USERPROFILE $d))) { Record-Install 'core' 'dir' (Join-Path $env:USERPROFILE $d) }
     }
   }
-  if ($current -eq $OpenCodeVersion) { Ok 'OpenCode command line' "version $OpenCodeVersion already installed" }
-  else {
+  $ready = $false
+  if ((OpenCode-AtLeast $current) -and -not $where.StartsWith($oldDir, [StringComparison]::OrdinalIgnoreCase)) {
+    Ok 'OpenCode command line' "version $current already installed"; $ready = $true
+  } elseif (OpenCode-AtLeast $oursV) {
+    Add-UserPath $binDir; $null = OpenCode-First $binDir
+    Ok 'OpenCode command line' "version $oursV already installed"; $ready = $true
+  } else {
+    if ($current) { Log "OpenCode $current found ($where): older than $OpenCodeMin, installing $OpenCodeMin in $binDir" }
     $asset = if ($isArm) { 'opencode-windows-arm64.zip' } else { 'opencode-windows-x64-baseline.zip' }
     $zip = Join-Path $env:TEMP $asset
     $x = Join-Path $env:TEMP 'opencode-x'; Remove-Item -Recurse -Force -LiteralPath $x -ErrorAction SilentlyContinue
@@ -1033,11 +1107,11 @@ function Install-OpenCode {
       try { Expand-Archive -LiteralPath $zip -DestinationPath $x -Force; $got = $true } catch { Log "unzip failed: $_" }
     }
     if (-not $DryRun -and -not $got) {
-      # same program, published as an npm package: npm's own site, then a mirror reachable from China
-      $pkg = if ($isArm) { 'opencode-windows-arm64' } else { 'opencode-windows-x64-baseline' }
+      # same program, published as an npm package: npm's own site, then a mirror reachable from China (it redirects)
+      $pkg = if ($isArm) { 'cli-windows-arm64' } else { 'cli-windows-x64-baseline' }
       $tgz = Join-Path $env:TEMP "$pkg.tgz"
       foreach ($reg in 'https://registry.npmjs.org', 'https://registry.npmmirror.com') {
-        if (Download "$reg/$pkg/-/$pkg-$OpenCodeVersion.tgz" $tgz) {
+        if (Download "$reg/@opencode/$pkg/-/$pkg-$OpenCodeMin.tgz" $tgz) {
           New-Item -ItemType Directory -Force -Path $x | Out-Null
           & tar.exe -xzf $tgz -C $x 2>&1 | ForEach-Object { Log $_ }
           if (Get-ChildItem -LiteralPath $x -Recurse -Filter 'opencode.exe') { $got = $true; Log "OpenCode from $reg"; break }
@@ -1045,29 +1119,46 @@ function Install-OpenCode {
       }
     }
     if ($got) {
-      New-Item -ItemType Directory -Force -Path $binDir | Out-Null
       $exe = Get-ChildItem -LiteralPath $x -Recurse -Filter 'opencode.exe' | Select-Object -First 1
       if ($exe -and -not (Signed-By $exe.FullName 'OpenCode')) { Not-Signed 'OpenCode' $exe.FullName 'OpenCode command line'; $script:Failed++; return }
-      if ($exe) { Copy-Item -LiteralPath $exe.FullName -Destination (Join-Path $binDir 'opencode.exe') -Force }
+      if (-not (Test-Path -LiteralPath $ocHome)) { Record-Install 'core' 'dir' $ocHome }   # made by this setup: the uninstall removes it
+      New-Item -ItemType Directory -Force -Path $binDir | Out-Null
+      if ($exe) { Copy-Item -LiteralPath $exe.FullName -Destination $ours -Force }
       Add-UserPath $binDir
-      $v = ''; try { $v = ((& (Join-Path $binDir 'opencode.exe') --version) 2>$null | Select-Object -First 1) } catch {}
-      if ($v -eq $OpenCodeVersion) { Ok 'OpenCode command line' "installed $OpenCodeVersion" } else { Fail 'OpenCode command line' 'installed but does not start' }
+      $v = OpenCode-ExeVersion $ours
+      if (OpenCode-AtLeast $v) { Ok 'OpenCode command line' "installed $v"; $ready = $true; $null = OpenCode-First $binDir }
+      else { Fail 'OpenCode command line' "installed but does not start (it answered '$v')" }
     } elseif (-not $DryRun) { Fail 'OpenCode command line' "download failed from GitHub and from npm; see $LogFile" }
   }
+  if ($ready) { Remove-OldOpenCode }
   if ($NoGui) { return }
-  $installed = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue |
-               ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object { $_.DisplayName -like 'OpenCode*' }
-  if ($installed) { Ok 'OpenCode desktop app' 'already installed'; return }
+  $entries = @(OpenCode-DesktopEntries)
+  $now =@($entries | Where-Object { Desktop-IsCurrent $_ })
+  if ($now.Count) { Ok 'OpenCode desktop app' $(if ($now[0].DisplayVersion) { "version $($now[0].DisplayVersion) already installed" } else { 'already installed' }); return }
   $app = if ($isArm) { 'opencode-desktop-win-arm64.exe' } else { 'opencode-desktop-win-x64.exe' }
   $setup = Join-Path $env:TEMP $app
   if ($DryRun) { Say "  [dry-run] install $app"; return }
   if ($script:Blocked -contains 'github.com') { Warn 'OpenCode desktop app' 'GitHub is blocked here, so only the command-line OpenCode is installed (type opencode in a terminal). Run this again on another network to add the app.'; return }
+  # an older app the setup installed itself is the setup's again after the update; the student's own stays unrecorded
+  $f = Join-Path $StateDir 'installed.tsv'
+  $theirs = $entries.Count -and -not ((Test-Path -LiteralPath $f) -and (@(Get-Content -LiteralPath $f -Encoding UTF8) -contains "core`tapp`tOpenCode*"))
   $got = Download "$base/$app" $setup
-  if ($got -and -not (Signed-By $setup 'OpenCode')) { Not-Signed 'OpenCode' $setup 'OpenCode desktop app'; $script:Failed++ }
-  elseif ($got) {
-    $code = Run-Native $setup @('/S') 600     # per-user silent install, no administrator needed
-    if ($code -eq 0) { Record-Install 'core' 'app' 'OpenCode*'; Ok 'OpenCode desktop app' 'installed (Start menu: OpenCode)' } else { Fail 'OpenCode desktop app' "installer exit code $code" }
-  } else { Fail 'OpenCode desktop app' 'download failed' }
+  if ($got -and -not (Signed-By $setup 'OpenCode')) { Not-Signed 'OpenCode' $setup 'OpenCode desktop app'; $script:Failed++; return }
+  if (-not $got) { Fail 'OpenCode desktop app' 'download failed'; return }
+  # an older app (1.x) in another folder than the 2.x app's: its own uninstaller first, so two apps are not left
+  foreach ($e in $entries) {
+    $cmd = "$($e.QuietUninstallString)"
+    if (-not $cmd -or $cmd -match '\\ai\.opencode\.desktop\\') { continue }
+    if ("$($e.PSPath)" -like '*HKEY_LOCAL_MACHINE*') { Log "older OpenCode app for all accounts kept (needs administrator): $($e.DisplayName)"; continue }
+    if ($cmd -match '^\s*"([^"]+)"\s*(.*)$') { $uexe = $Matches[1]; $rest = $Matches[2] } else { $uexe = ($cmd -split ' ', 2)[0]; $rest = "$(($cmd -split ' ', 2)[1])" }
+    $uc = Run-Native $uexe @($rest -split '\s+' | Where-Object { $_ }) 600
+    Log "older OpenCode app $($e.DisplayName) $($e.DisplayVersion): its uninstaller returned $uc"
+  }
+  $code = Run-Native $setup @('/S') 600     # per-user silent install, no administrator needed
+  if ($code -eq 0) {
+    if (-not $theirs) { Record-Install 'core' 'app' 'OpenCode*' }
+    Ok 'OpenCode desktop app' $(if ($entries.Count) { "updated to $OpenCodeMin (it updates itself from now on)" } else { 'installed (Start menu: OpenCode)' })
+  } else { Fail 'OpenCode desktop app' "installer exit code $code" }
 }
 
 # ---------- 4b. optional: website tools, Codex, Claude Code (owner request 2026-11-16) -----------------
@@ -1270,6 +1361,26 @@ function Run-Check {
 }
 
 # ---------- AI setup helper ------------------------------------------------------
+function Free-Model {
+  # the free model for the helper: the course helper's pick (lib\course_setup.py free-model prints one id, or nothing)
+  $helper = Join-Path $ScriptDir 'lib\course_setup.py'
+  $m = $null; $rc = -1
+  if (Have 'uv') {
+    Say '  Looking for a free AI model that answers (up to a few minutes) ...'
+    $env:PYTHONIOENCODING = 'utf-8'
+    $m = @((& uv run --no-project --python 3.12 --quiet python $helper free-model --course $CourseDir) 2>$null |
+           ForEach-Object { "$_".Trim() } | Where-Object { $_ -match '^opencode/[A-Za-z0-9._-]+$' }) | Select-Object -Last 1
+    $rc = $LASTEXITCODE
+  }
+  if ($m) { return $m }
+  if ($rc -eq 1) { Log 'no free model answered the test; OpenCode chooses its own'; return $null }   # tested: none answered
+  # no uv, or a helper without that command: the first free OpenCode model, except those that do not answer in the
+  # EU (lib\free-ai.json) and glm-5.3-flash-free (removed by OpenCode)
+  $skip = @('glm-5.3-flash-free')
+  try { $skip += @((Get-Content -LiteralPath (Join-Path $ScriptDir 'lib\free-ai.json') -Raw -Encoding UTF8 | ConvertFrom-Json).opencode_free_eu_unavailable) } catch {}
+  $models = @((& opencode models --standalone) 2>$null | ForEach-Object { "$_".Trim() })
+  return ($models | Where-Object { $_ -like 'opencode/*-free' -and $skip -notcontains $_.Substring(9) } | Select-Object -First 1)
+}
 function Start-Doctor {
   # When something failed, OpenCode itself (free model) reads the log and guides the student.
   # It runs fix commands by itself; deleting files and admin commands are denied (class 2026-11-09: the Allow prompt froze the keyboard).
@@ -1302,10 +1413,8 @@ function Start-Doctor {
     'Both write a new log to %TEMP%\metascience-setup-<date>.log and a new report to the course folder.'
   )
   Set-Content -LiteralPath (Join-Path $help 'SETUP-INFO.txt') -Value $info -Encoding UTF8
-  $models = @((& opencode models opencode) 2>$null)
-  $model = @('opencode/glm-5.3-flash-free', 'opencode/deepseek-v4.1-flash-free') | Where-Object { $models -contains $_ } | Select-Object -First 1
-  if (-not $model) { $model = $models | Where-Object { $_ -like 'opencode/*-free' -and $_ -notmatch 'inkling|crouton' } | Select-Object -First 1 }
-  $cfg = '{ "$schema": "https://opencode.ai/config.json", "share": "disabled", "autoupdate": false, ' +
+  $model = Free-Model
+  $cfg = '{ "$schema": "https://opencode.ai/config.json", "share": "disabled", ' +
          '"permission": { "edit": "allow", "webfetch": "allow", "external_directory": "allow", "bash": { "*": "allow", "rm *": "deny", "*rm -rf*": "deny", "sudo *": "deny", "chmod *": "deny", "chown *": "deny", "dd *": "deny", "mkfs*": "deny", "diskutil *": "deny", "Remove-Item*": "deny", "del *": "deny", "rd *": "deny", "rmdir *": "deny", "format *": "deny", "reg *": "deny", "Set-ExecutionPolicy*": "deny" } }' + $(if ($model) { ", `"model`": `"$model`"" } else { '' }) + ' }'
   [IO.File]::WriteAllText((Join-Path $help 'opencode.json'), $cfg, (New-Object Text.UTF8Encoding($false)))
   Say ''
@@ -1470,7 +1579,8 @@ if ($FromUpdate -and -not $env:MS_UPDATE_BY_HAND) {
 $script:RunMode = if ($FromUpdate) { 'update' } elseif (Test-Path -LiteralPath (Join-Path $StateDir 'installed.tsv')) { 'rerun' } else { 'first' }
 Repair-UserPath
 Refresh-Path
-Add-UserPath (Join-Path $env:LOCALAPPDATA 'Programs\opencode-cli')
+Add-UserPath (Join-Path $env:LOCALAPPDATA 'Programs\opencode-cli')   # OpenCode 1.x of setups before 2026-11-30, until this run replaces it
+Add-UserPath (OpenCode-BinDir)                                        # then OpenCode 2.x, first in this window's PATH
 if ($Fix) { Start-Doctor; exit 0 }
 $updaterHere = Join-Path $PackDir 'update\update.ps1'
 if (-not (Test-Path -LiteralPath $updaterHere)) { $updaterHere = Join-Path $ScriptDir 'update\update.ps1' }

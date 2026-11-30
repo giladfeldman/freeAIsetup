@@ -66,7 +66,7 @@ try {
     Check "B Git (MinGit $gv) is signed by the listed signer" (Signed-By (Join-Path $g 'cmd\git.exe') 'Git') (Get-Content $LogFile -Tail 1)
     $u = Unzip (Get 'https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-pc-windows-msvc.zip' 'uv.zip')
     Check 'B uv (latest) is signed by the listed signer' (Signed-By (Join-Path $u 'uv.exe') 'uv') (Get-Content $LogFile -Tail 1)
-    $ocv = if ($body -match "\`$OpenCodeVersion = '([0-9.]+)'") { $Matches[1] }
+    $ocv = if ($body -match "\`$OpenCodeMin = '([0-9.]+)'") { $Matches[1] }
     $o = Unzip (Get "https://github.com/anomalyco/opencode/releases/download/v$ocv/opencode-windows-x64-baseline.zip" 'oc.zip')
     Check "B OpenCode $ocv (command line) is signed by the listed signer" (Signed-By (Join-Path $o 'opencode.exe') 'OpenCode') (Get-Content $LogFile -Tail 1)
     Check "B OpenCode $ocv (app) is signed by the listed signer" (Signed-By (Get "https://github.com/anomalyco/opencode/releases/download/v$ocv/opencode-desktop-win-x64.exe" 'ocd.exe') 'OpenCode') (Get-Content $LogFile -Tail 1)

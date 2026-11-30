@@ -39,4 +39,11 @@ for name, env_on, want in (("check on its own: no rows file", False, False), ("c
     print(("PASS  " if got == want else "FAIL  ") + name)
     FAILS += got != want
 os.environ.pop("MS_RESULT_ROWS", None)
-sys.exit(FAILS)
+
+
+def test_all_cases_pass():   # pytest entry: the cases above ran when pytest imported this file
+    assert FAILS == 0
+
+
+if __name__ == "__main__":
+    sys.exit(FAILS)

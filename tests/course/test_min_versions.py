@@ -63,4 +63,11 @@ logcase = ("sst-dev.opencode@1.0.0" in got and "MS-Python.Python@2026.10.0" in g
 print(("PASS" if logcase else "FAIL") + " log: only the course add-ons, the student's own as a count")
 fails += 0 if logcase else 1
 print(f"RESULT pass={len(CASES) + len(ADDONS) + 1 - fails} fail={fails}")
-sys.exit(fails)
+
+
+def test_all_cases_pass():   # pytest entry: the cases above ran when pytest imported this file
+    assert fails == 0
+
+
+if __name__ == "__main__":
+    sys.exit(fails)

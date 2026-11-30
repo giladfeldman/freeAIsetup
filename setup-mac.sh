@@ -21,30 +21,58 @@
 # =============================================================================
 set -u
 
-OPENCODE_VERSION="1.19.5"
-# The checksum of each OpenCode $OPENCODE_VERSION download, so a changed file is never used (d-8e46a7). GitHub's own
-# SHA-256 of each release file (read with the GitHub API 2026-11-17; linux-x64 and darwin-arm64 also downloaded and
-# hashed here, both equal) and npm's sha512 of each npm package (the second source). A new OPENCODE_VERSION needs new
-# lines here: without them the download is refused, never used unchecked (tests/opencode-sums.sh checks every line).
+# OpenCode: the version this pack downloads (with the checksums below) is also the lowest it accepts. A newer OpenCode
+# stays as it is: OpenCode updates itself (its own updater recognises only a copy at ~/.opencode/bin/opencode, so that
+# is where the pack puts it). OpenCode's server refuses free models to OpenCode 1.x.
+OPENCODE_MIN="2.4.2"
+# The checksum of each OpenCode $OPENCODE_MIN download, so a changed file is never used (d-8e46a7). GitHub's own
+# SHA-256 of each release file (read with the GitHub API 2026-11-29) and npm's sha512 of each npm package (the second
+# source; read with npm view ... dist.integrity 2026-11-29). A new OPENCODE_MIN needs new lines here: without them
+# the download is refused, never used unchecked (tests/opencode-sums.sh checks every line).
 oc_sum() {
-  case "$OPENCODE_VERSION:$1" in
-    1.19.5:opencode-darwin-arm64.zip)          echo c1c9e62521192192ef4c3ed1355ada2144055bddb61682217e997b03c55203c1 ;;
-    1.19.5:opencode-darwin-x64-baseline.zip)   echo e1235374cb7e712cdc15e21ba915a029a5d22312b460606d0783754739706775 ;;
-    1.19.5:opencode-linux-arm64.tar.gz)        echo fae5be262d693b7c5e562856cc473e59e741772936db0c0600ac0d5ed5bd088b ;;
-    1.19.5:opencode-linux-x64-baseline.tar.gz) echo 17c200fd4b2289954cc01552559f9b6d03ec157b2ddfb5eb54144f491656333d ;;
-    1.19.5:opencode-desktop-mac-arm64.zip)     echo cd9710eece3ab6ee6f39d19f2af837ae6ddbc23089715c021991e791fcf7bb97 ;;
-    1.19.5:opencode-desktop-mac-x64.zip)       echo 5c0ed06b1d29bd780bffdad9ff2aca2816235b5cb1d0f381dd730f1245717b79 ;;
-    1.19.5:opencode-darwin-arm64.tgz)          echo sha512-0MbSbKkmwVHtgP31GJyyECe6QVy4T7W4Wp7s2TsmXHTPPyf01ne3dWSX97X9dkNK28Lc6kt+zMPQUP/9GgDLZg== ;;
-    1.19.5:opencode-darwin-x64-baseline.tgz)   echo sha512-rftvAoHBWPVkvwBLr3SQWRZvcIjyMTN0SlhMzlt+lgvoQBBGNEmZQ/7sS/Ux1oHsJV/++UDuLVso4n5L95YD5Q== ;;
-    1.19.5:opencode-linux-arm64.tgz)           echo sha512-u2HFRI6v1nNMVKiV34An8XrGBxJeZ+RCg2tYu3SqlGODKqKsr5RoEbaX1tnsfGb+rETh9AJVX9kS8dSZXPufsA== ;;
-    1.19.5:opencode-linux-x64-baseline.tgz)    echo sha512-9kA+st3XXtCXMPx5f3Ld1u19uoHTO2u2Btt8a2cqhJ4GIqVbD1mXLevj3LHFEmtuQoFGk+UstGnl38sCqXj5sQ== ;;
+  case "$OPENCODE_MIN:$1" in
+    2.4.2:opencode-darwin-arm64.zip)          echo d5a8c9fb4b121ebd531d9369d7ba6ce8af91c9d4d51d6685dbb4e0c7224fa5f3 ;;
+    2.4.2:opencode-darwin-x64-baseline.zip)   echo a0db4020a7e1195a3a66c6a6a28fb05132d3c407ea73bb7548fbea4121f603f5 ;;
+    2.4.2:opencode-linux-arm64.tar.gz)        echo bf8d18dde87224629341ff398e76c7c17216b9b406affc728b6c1a5c136abf93 ;;
+    2.4.2:opencode-linux-x64-baseline.tar.gz) echo 452912288f934d1771bd5bd0d8611ba3a6adc3db3ac3333c37facf373770ba66 ;;
+    2.4.2:opencode-desktop-mac-arm64.zip)     echo 7823a188dcf89b8e1112c2e8e029dfda84b97938b0e35cb8af591739e357eb6a ;;
+    2.4.2:opencode-desktop-mac-x64.zip)       echo bb0d59b60896624fb360e317fa517d6bf0f23ebded4476a252276d50a21190a5 ;;
+    2.4.2:cli-darwin-arm64.tgz)               echo sha512-vQr0GEmoWTqtd1u0JTmakB9Gy4E1gXGssEPTNc4rJAcXpWhcjnXaDqJ8VgD8cuC/qLz9BTC8aiGhEALMJ32GcA== ;;
+    2.4.2:cli-darwin-x64-baseline.tgz)        echo sha512-A/31ZymVNpAnjxW8uZ3V9WpOKwk9TmPs05HTeDjBIDXyWyA19Rlf8OcXx1fu+KI5H4eTAE4ixMtpG8HzySt3qA== ;;
+    2.4.2:cli-linux-arm64.tgz)                echo sha512-OCK0FwedJUQyY2oafpnSau6Fmd9KkLvkq6f2h2Lh6DFiRSh6FIutbbBicQbgJVlzgWJxG9B33sjmE4TBuw/xYQ== ;;
+    2.4.2:cli-linux-x64-baseline.tgz)         echo sha512-MrvUZ8Utg/kKpsIIRu7NrShw20CLbibw482lprMHwJtTLLJfoRqrq9n12eV4LFe7iTtD35GkA/q4pn4/zIpWzw== ;;
   esac
+}
+oc_version() { # X.Y.Z from "1.19.5" (OpenCode 1.x) or "opencode v2.4.2" (2.x); nothing for anything else
+  printf '%s\n' "$1" | head -1 | sed -nE 's/^[[:space:]]*(opencode[[:space:]]+)?v?([0-9]+)\.([0-9]+)\.([0-9]+)([^.0-9].*)?$/\2.\3.\4/p'
+}
+oc_at_least() { # 0 when version $1 (X.Y.Z) is $OPENCODE_MIN or newer
+  [ -n "$1" ] || return 1
+  local a1 a2 a3 b1 b2 b3
+  IFS=. read -r a1 a2 a3 <<EOF
+$1
+EOF
+  IFS=. read -r b1 b2 b3 <<EOF
+$OPENCODE_MIN
+EOF
+  [ "$((10#$a1))" -ne "$((10#$b1))" ] && { [ "$((10#$a1))" -gt "$((10#$b1))" ]; return; }
+  [ "$((10#$a2))" -ne "$((10#$b2))" ] && { [ "$((10#$a2))" -gt "$((10#$b2))" ]; return; }
+  [ "$((10#$a3))" -ge "$((10#$b3))" ]
+}
+oc_bindir() { echo "$HOME/.opencode/bin"; }   # the only place OpenCode's own updater recognises
+app_version() { # CFBundleShortVersionString of an .app ($1), or nothing
+  local p="$1/Contents/Info.plist" v=""
+  [ -f "$p" ] || return 0
+  have defaults && v="$(defaults read "$1/Contents/Info" CFBundleShortVersionString 2>/dev/null)"
+  [ -z "$v" ] && have plutil && v="$(plutil -extract CFBundleShortVersionString raw -o - "$p" 2>/dev/null)"
+  [ -z "$v" ] && v="$(tr -d '\r' < "$p" | grep -A1 '<key>CFBundleShortVersionString</key>' | sed -nE 's/.*<string>([^<]*)<\/string>.*/\1/p' | head -1)"
+  printf '%s\n' "$v"
 }
 oc_ok() { # $1 = downloaded file, $2 = its name in oc_sum: 0 only when the file has the pinned checksum
   [ "$DRY_RUN" = 1 ] && return 0   # nothing was downloaded
   [ "${MS_TEST_OC_UNCHECKED:-}" = 1 ] && { echo "OpenCode checksum not checked (test stand-in files)" >> "$LOG_FILE"; return 0; }
   local want got; want="$(oc_sum "$2")"
-  [ -n "$want" ] || { echo "no checksum for $2 of OpenCode $OPENCODE_VERSION: refused" >> "$LOG_FILE"; return 1; }
+  [ -n "$want" ] || { echo "no checksum for $2 of OpenCode $OPENCODE_MIN: refused" >> "$LOG_FILE"; return 1; }
   case "$want" in sha512-*) got="sha512-$(openssl dgst -sha512 -binary "$1" 2>/dev/null | openssl base64 -A 2>/dev/null)" ;;
                   *) got="$(sha256_of "$1")" ;; esac
   [ "$got" = "$want" ] && return 0
@@ -780,18 +808,32 @@ install_tools() {
 }
 
 # ---------- 4. OpenCode -------------------------------------------------------
+remove_old_opencode() { # setups before 2026-11-30 put OpenCode 1.x at ~/.local/bin/opencode; OpenCode's updater does not
+  # recognise it there. Removed only when the setup's record names it as its own (a student's own copy stays; the new
+  # one comes first on PATH anyway: its start-up line is added after the older ones).
+  local old="$HOME/.local/bin/opencode"
+  [ -e "$old" ] || return 0
+  grep -qxF "$(printf 'core\tfile\t%s' "$old")" "$STATE_DIR/installed.tsv" 2>/dev/null || { echo "kept $old (not installed by this setup)" >> "$LOG_FILE"; return 0; }
+  run rm -f "$old" && echo "removed the older OpenCode $old" >> "$LOG_FILE"
+  hash -r 2>/dev/null; return 0
+}
 install_opencode() {
-  step "4/9  OpenCode $OPENCODE_VERSION (AI assistant)"
-  local base="https://github.com/anomalyco/opencode/releases/download/v$OPENCODE_VERSION" bindir="$HOME/.local/bin" tmp
+  step "4/9  OpenCode $OPENCODE_MIN or newer (AI assistant)"
+  local base="https://github.com/anomalyco/opencode/releases/download/v$OPENCODE_MIN" bindir ochome tmp
+  local old="$HOME/.local/bin/opencode" current="" where="" oursv="" ready=0 v
+  bindir="$(oc_bindir)"; ochome="$(dirname "$bindir")"
   tmp="$(mktemp -d)"
-  if ! have opencode && [ ! -e "$bindir/opencode" ] && [ "$DRY_RUN" = 0 ]; then
-    # a first OpenCode on this account: the uninstall may remove it and the settings and chats it keeps
-    record_install core file "$bindir/opencode"
+  if have opencode; then where="$(command -v opencode)"; current="$(oc_version "$(opencode --version 2>/dev/null)")"; fi
+  [ -x "$bindir/opencode" ] && oursv="$(oc_version "$("$bindir/opencode" --version 2>/dev/null)")"
+  if [ -z "$current" ] && [ ! -e "$ochome" ] && [ ! -e "$old" ] && [ "$DRY_RUN" = 0 ]; then
+    # a first OpenCode on this account: the uninstall may remove the settings and chats it keeps
     local d; for d in .local/share/opencode .config/opencode .cache/opencode .local/state/opencode; do
       [ -e "$HOME/$d" ] || record_install core dir "$HOME/$d"; done
   fi
-  if have opencode && [ "$(opencode --version 2>/dev/null)" = "$OPENCODE_VERSION" ]; then ok "OpenCode command line" "version $OPENCODE_VERSION already installed"
+  if oc_at_least "$current" && [ "$where" != "$old" ]; then ok "OpenCode command line" "version $current already installed"; ready=1
+  elif oc_at_least "$oursv"; then add_path "$bindir"; ok "OpenCode command line" "version $oursv already installed"; ready=1
   else
+    [ -n "$current" ] && echo "OpenCode $current found ($where): older than $OPENCODE_MIN, installing $OPENCODE_MIN in $bindir" >> "$LOG_FILE"
     local asset
     if [ "$PLATFORM" = mac ]; then [ "$ARCH_ID" = arm64 ] && asset="opencode-darwin-arm64.zip" || asset="opencode-darwin-x64-baseline.zip"
     else [ "$ARCH_ID" = arm64 ] && asset="opencode-linux-arm64.tar.gz" || asset="opencode-linux-x64-baseline.tar.gz"; fi
@@ -803,10 +845,10 @@ install_opencode() {
       fi ;;
     esac
     if [ "$got" = 0 ] && [ "$DRY_RUN" = 0 ]; then
-      # the same program, published as an npm package: npm's own site, then a mirror reachable from China
-      pkg="opencode-$( [ "$PLATFORM" = mac ] && echo darwin || echo linux )-$( [ "$ARCH_ID" = arm64 ] && echo arm64 || echo x64-baseline )"
+      # the same program, published as an npm package: npm's own site, then a mirror reachable from China (it redirects)
+      pkg="cli-$( [ "$PLATFORM" = mac ] && echo darwin || echo linux )-$( [ "$ARCH_ID" = arm64 ] && echo arm64 || echo x64-baseline )"
       for reg in https://registry.npmjs.org https://registry.npmmirror.com; do
-        if curl -fsSL -m 300 -o "$tmp/oc.tgz" "$reg/$pkg/-/$pkg-$OPENCODE_VERSION.tgz" 2>>"$LOG_FILE" && oc_ok "$tmp/oc.tgz" "$pkg.tgz"; then
+        if curl -fsSL -m 300 -o "$tmp/oc.tgz" "$reg/@opencode/$pkg/-/$pkg-$OPENCODE_MIN.tgz" 2>>"$LOG_FILE" && oc_ok "$tmp/oc.tgz" "$pkg.tgz"; then
           mkdir -p "$tmp/x" && tar -xzf "$tmp/oc.tgz" -C "$tmp/x" 2>>"$LOG_FILE"
           bin="$(find "$tmp/x" -type f -name opencode | head -1)"
           if [ -n "$bin" ]; then cp "$bin" "$tmp/x/opencode" 2>/dev/null; got=1; echo "OpenCode from $reg" >> "$LOG_FILE"; break; fi
@@ -814,21 +856,38 @@ install_opencode() {
       done
     fi
     if [ "$got" = 1 ] || [ "$DRY_RUN" = 1 ]; then
+      [ -e "$ochome" ] || record_install core dir "$ochome"   # made by this setup: the uninstall removes it
       run mkdir -p "$bindir"
       run cp "$tmp/x/opencode" "$bindir/opencode"; run chmod +x "$bindir/opencode"
-      add_path "$bindir"
-      [ "$DRY_RUN" = 1 ] || { [ "$(opencode --version 2>/dev/null)" = "$OPENCODE_VERSION" ] && ok "OpenCode command line" "installed $OPENCODE_VERSION" || fail "OpenCode command line" "installed but does not start"; }
+      add_path "$bindir"; hash -r 2>/dev/null
+      if [ "$DRY_RUN" = 0 ]; then
+        v="$(oc_version "$("$bindir/opencode" --version 2>/dev/null)")"
+        if oc_at_least "$v"; then ok "OpenCode command line" "installed $v"; ready=1; else fail "OpenCode command line" "installed but does not start (it answered '$v')"; fi
+      fi
     else fail "OpenCode command line" "download failed (or its checksum did not match) from GitHub and from npm; see $LOG_FILE"; fi
   fi
+  [ "$ready" = 1 ] && remove_old_opencode
   if [ "$PLATFORM" = mac ] && [ "$SKIP_GUI" = 0 ]; then
-    if [ -d "/Applications/OpenCode.app" ] || [ -d "$HOME/Applications/OpenCode.app" ]; then ok "OpenCode desktop app" "already installed"
+    local have_app="" a av
+    for a in "/Applications/OpenCode.app" "$HOME/Applications/OpenCode.app"; do [ -d "$a" ] && { have_app="$a"; break; }; done
+    av=""; [ -n "$have_app" ] && av="$(oc_version "$(app_version "$have_app")")"
+    if [ -n "$have_app" ] && oc_at_least "$av"; then ok "OpenCode desktop app" "version $av already installed"
     else
-      local app="opencode-desktop-mac-$ARCH_ID.zip"
+      # an older app (OpenCode 1.x, or one whose version cannot be read) is replaced by $OPENCODE_MIN, which updates itself
+      local app="opencode-desktop-mac-$ARCH_ID.zip" theirs=0
+      [ -n "$have_app" ] && ! grep -qxF "$(printf 'core\tdir\t%s' "$have_app")" "$STATE_DIR/installed.tsv" 2>/dev/null && theirs=1
       case "$BLOCKED" in *" github.com "*) warn "OpenCode desktop app" "GitHub is blocked here, so only the command-line OpenCode is installed (type opencode in Terminal)"; rm -rf "$tmp"; return 0 ;; esac
       if retry curl -fsSL -o "$tmp/$app" "$base/$app" && oc_ok "$tmp/$app" "$app"; then
         run ditto -x -k "$tmp/$app" "$tmp/app"
-        local found; found="$(find "$tmp/app" -maxdepth 2 -name '*.app' | head -1)"
-        if [ -n "$found" ] && run cp -R "$found" /Applications/; then record_install core dir "/Applications/$(basename "$found")"; ok "OpenCode desktop app" "in Applications"
+        local found dest; found="$(find "$tmp/app" -maxdepth 2 -name '*.app' | head -1)"
+        if [ -n "$found" ] && [ -n "$have_app" ]; then
+          dest="$(dirname "$have_app")"
+          # the new app is copied in first, so a failed copy never leaves the student without one
+          if run cp -R "$found" "$dest/.opencode-new.app" && run rm -rf "$have_app" && run mv "$dest/.opencode-new.app" "$dest/$(basename "$found")"; then
+            [ "$theirs" = 1 ] || record_install core dir "$dest/$(basename "$found")"
+            ok "OpenCode desktop app" "updated to $OPENCODE_MIN (it updates itself from now on)"
+          else [ "$DRY_RUN" = 1 ] || fail "OpenCode desktop app" "could not replace the older app in $dest"; fi
+        elif [ -n "$found" ] && run cp -R "$found" /Applications/; then record_install core dir "/Applications/$(basename "$found")"; ok "OpenCode desktop app" "in Applications"
         elif [ -n "$found" ] && run mkdir -p "$HOME/Applications" && run cp -R "$found" "$HOME/Applications/"; then record_install core dir "$HOME/Applications/$(basename "$found")"; ok "OpenCode desktop app" "in your personal Applications folder"
         else [ "$DRY_RUN" = 1 ] || fail "OpenCode desktop app" "could not unpack"; fi
       else fail "OpenCode desktop app" "download failed or its checksum did not match; see $LOG_FILE"; fi
@@ -1015,6 +1074,20 @@ run_check() {
 }
 
 # ---------- AI setup helper ------------------------------------------------------
+free_model() { # the free model for the helper: the course helper's pick (lib/course_setup.py free-model: one id, or nothing)
+  local m="" skip rc=-1
+  if have uv; then
+    say "  Looking for a free AI model that answers (up to a few minutes) ..." >&2
+    m="$(py free-model 2>/dev/null)"; rc=$?
+    m="$(printf '%s\n' "$m" | tr -d '\r' | grep -E '^opencode/[A-Za-z0-9._-]+$' | tail -1)"
+  fi
+  [ -n "$m" ] && { echo "$m"; return 0; }
+  [ "$rc" = 1 ] && { echo "no free model answered the test; OpenCode chooses its own" >> "$LOG_FILE"; return 0; }   # tested: none answered
+  # no uv, or a helper without that command: the first free OpenCode model, except those that do not answer in the
+  # EU (lib/free-ai.json) and glm-5.3-flash-free (removed by OpenCode)
+  skip="$(sed -n 's/.*"opencode_free_eu_unavailable": *\[\([^]]*\)\].*/\1/p' "$SCRIPT_DIR/lib/free-ai.json" 2>/dev/null | tr -d '" ' | tr ',' '|')"
+  opencode models --standalone 2>/dev/null | tr -d '\r' | grep -E '^opencode/.*-free$' | grep -vE "^opencode/(glm-5\.3-flash-free${skip:+|$skip})$" | head -1
+}
 start_doctor() { # when something failed, OpenCode itself (free model) reads the log and guides the student
   step "AI setup helper"
   have opencode || { say "  The AI helper needs OpenCode, which is not installed yet. Run the setup again, or show the teacher the log."; return 0; }
@@ -1037,9 +1110,8 @@ Re-run only the final check (up to 10 minutes):
   bash "$SCRIPT_DIR/setup-mac.sh" --check --yes
 Commands that need the computer password (sudo) cannot be typed into the AI: ask the student to run those in Terminal.
 EOF
-  model="$(opencode models opencode 2>/dev/null | grep -E '^opencode/(glm-5.3-flash-free|deepseek-v4.1-flash-free)$' | head -1)"
-  [ -z "$model" ] && model="$(opencode models opencode 2>/dev/null | grep -E '^opencode/.*-free$' | grep -vE 'inkling|crouton' | head -1)"
-  printf '{ "$schema": "https://opencode.ai/config.json", "share": "disabled", "autoupdate": false, "permission": { "edit": "allow", "webfetch": "allow", "external_directory": "allow", "bash": { "*": "allow", "rm *": "deny", "*rm -rf*": "deny", "sudo *": "deny", "chmod *": "deny", "chown *": "deny", "dd *": "deny", "mkfs*": "deny", "diskutil *": "deny", "Remove-Item*": "deny", "del *": "deny", "rd *": "deny", "rmdir *": "deny", "format *": "deny", "reg *": "deny", "Set-ExecutionPolicy*": "deny" } }%s }\n' \
+  model="$(free_model)"
+  printf '{ "$schema": "https://opencode.ai/config.json", "share": "disabled", "permission": { "edit": "allow", "webfetch": "allow", "external_directory": "allow", "bash": { "*": "allow", "rm *": "deny", "*rm -rf*": "deny", "sudo *": "deny", "chmod *": "deny", "chown *": "deny", "dd *": "deny", "mkfs*": "deny", "diskutil *": "deny", "Remove-Item*": "deny", "del *": "deny", "rd *": "deny", "rmdir *": "deny", "format *": "deny", "reg *": "deny", "Set-ExecutionPolicy*": "deny" } }%s }\n' \
     "${model:+, \"model\": \"$model\"}" > "$help/opencode.json"
   say ""
   say "  The AI helper starts now. It has read nothing on your computer except the setup log."

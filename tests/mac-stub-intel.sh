@@ -53,7 +53,7 @@ esac
 [ -n "$out" ] || exit 0
 case "$out" in
   *node-v22*) cp '"$NT"'/node-v22.9.9-darwin-x64.tar.gz "$out";;
-  *.zip) (cd /tmp && rm -rf zz && mkdir zz && printf "#!/bin/bash\necho 1.19.5\n" > zz/opencode && chmod +x zz/opencode && python3 -c "import zipfile,sys;z=zipfile.ZipFile(sys.argv[1],\"w\");z.write(\"zz/opencode\",\"opencode\")" "$out");;
+  *.zip) (cd /tmp && rm -rf zz && mkdir zz && printf "#!/bin/bash\necho opencode v2.4.2\n" > zz/opencode && chmod +x zz/opencode && python3 -c "import zipfile,sys;z=zipfile.ZipFile(sys.argv[1],\"w\");z.write(\"zz/opencode\",\"opencode\")" "$out");;
   *) : > "$out";;
 esac; exit 0'
 mk unzip 'python3 -c "import zipfile,sys,os;z=zipfile.ZipFile(sys.argv[1]);z.extractall(sys.argv[2]);[os.chmod(os.path.join(sys.argv[2],n),0o755) for n in z.namelist()]" "$3" "$5"'

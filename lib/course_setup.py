@@ -1,9 +1,13 @@
 """MetaScience course setup: the cross-platform part (Windows, macOS, Linux).
 
 The shell scripts (setup-windows.ps1, setup-mac.sh) install the base tools; this file then
-  config  writes <course>/opencode.json  (default free model, optional providers, MCP tools OFF)
-  keys    guided clickthrough to add optional free AI keys
-  check   real end-to-end task that uses every installed tool, and prints a green/red table
+  config      writes <course>/opencode.json  (a free model that answered, optional providers, MCP tools OFF) and
+              sets OpenCode's own automatic update in the student's global OpenCode settings
+  keys        guided clickthrough to add optional free AI keys
+  check       real end-to-end task that uses every installed tool, and prints a green/red table
+  free-model  prints the first OpenCode free model that answers a short test (nothing, exit 1, when none does)
+
+Python 3.10 or newer (the setups run it with uv's Python 3.12; the Codespace start page with the system Python).
 
 Standard library only. Run with:  uv run --no-project python lib/course_setup.py <command> --course <dir>
 """
@@ -36,13 +40,25 @@ KEY_DIR = pathlib.Path.home() / ".config" / "metascience" / "keys"
 # fails its checks, so a damaged file can never stop the setup.
 FREE_AI_FILE = pathlib.Path(__file__).with_name("free-ai.json")
 # Preferred default models, best first. All are OpenCode free models that need no account.
-# Chosen because OpenCode's model page (checked 2026-11-07) says their provider keeps no data
-# and does not train on it, and they are available in the EU.
+# Each answered a test question with OpenCode 2.4.2 from Austria on 2026-11-29 (glm-5.3-flash-free, the earlier
+# first choice, had been withdrawn). The setup still tests them before using one (free_model).
 DEFAULT_MODEL_PREFERENCE = [
-    "opencode/glm-5.3-flash-free",
     "opencode/deepseek-v4.1-flash-free",
+    "opencode/mimo-v2.6-flash-free",
+    "opencode/nemotron-3.5-super-vl-free",
 ]
 EU_UNAVAILABLE = ["inkling-2-small-free", "crouton-alpha-free"]
+# listed by OpenCode but refused by its server ("Model is unavailable", 2026-11-29): never tried
+WITHDRAWN = ["tidepool-alpha-free"]
+# how many free models the setup tests at most, and how long each may take: the setup must not hang on a busy day
+FREE_MODEL_TRIES = 4
+FREE_MODEL_TIMEOUT = 90
+PONG_PROMPT = "Reply with exactly the word PONG"
+# OpenRouter's free models reach OpenCode 2 through a provider of our own that lists ONLY them; OpenCode's built-in
+# "openrouter" provider (every model, paid ones included) is switched off in the course folder. OpenCode 2 ignores the
+# 1.x "whitelist" that did this before (its documentation: "V1 provider fields id, whitelist, and blacklist" are ignored).
+OPENROUTER_FREE_ID = "openrouter-free"
+OPENROUTER_API = "https://openrouter.ai/api/v1"
 
 # Optional providers: id, display name, key page, model-name hints for the key test (first match wins)
 PROVIDERS = [
@@ -66,6 +82,9 @@ def free_ai_problems(doc) -> list[str]:
     of = doc.get("opencode_free")
     if not isinstance(of, list) or not of or not all(isinstance(m, str) and m.endswith("-free") for m in of):
         bad.append("opencode_free must be a non-empty list of OpenCode model ids ending in -free")
+    for key in ("opencode_free_eu_unavailable", "opencode_free_withdrawn"):
+        if not isinstance(doc.get(key, []), list) or not all(isinstance(m, str) for m in doc.get(key, [])):
+            bad.append(f"{key} must be a list of model ids")
     provs = doc.get("providers")
     if not isinstance(provs, list):
         return bad + ["providers must be a list"]
@@ -90,7 +109,7 @@ def free_ai_problems(doc) -> list[str]:
 
 def load_free_ai() -> None:
     """Replace the built-in lists with lib/free-ai.json when that file passes free_ai_problems."""
-    global DEFAULT_MODEL_PREFERENCE, EU_UNAVAILABLE, PROVIDERS
+    global DEFAULT_MODEL_PREFERENCE, EU_UNAVAILABLE, WITHDRAWN, PROVIDERS
     try:
         doc = json.loads(FREE_AI_FILE.read_text(encoding="utf-8"))
     except Exception:
@@ -99,6 +118,7 @@ def load_free_ai() -> None:
         return
     DEFAULT_MODEL_PREFERENCE = ["opencode/" + m for m in doc["opencode_free"]]
     EU_UNAVAILABLE = [m for m in doc.get("opencode_free_eu_unavailable", []) if isinstance(m, str)]
+    WITHDRAWN = [m for m in doc.get("opencode_free_withdrawn", []) if isinstance(m, str)]
     PROVIDERS = [(p["id"], p.get("name") or p["id"], p["key_page"], list(p["hints"])) for p in doc["providers"]]
 
 
@@ -176,18 +196,80 @@ def sh(cmd: list[str], cwd: pathlib.Path | None = None, timeout: int = 120,
     return 124, f"timed out after {timeout}s. {''.join(chunks)}"
 
 
+_OC_MAJOR: int | None = None
+
+
+def oc_major() -> int:
+    """The major version of the opencode on PATH (asked once). OpenCode 2 prints "opencode v2.4.2", 1.x "1.19.6";
+    an answer we cannot read counts as 2, the version the setup installs."""
+    global _OC_MAJOR
+    if _OC_MAJOR is None:
+        code, out = sh(["opencode", "--version"], timeout=60)
+        m = re.search(r"(\d+)\.\d+", out) if code == 0 else None
+        _OC_MAJOR = int(m.group(1)) if m else 2
+    return _OC_MAJOR
+
+
+def oc(sub: list[str], rest: list[str] = (), logs: bool = False) -> list[str]:
+    """An opencode command for the installed version. OpenCode 2 needs --standalone on every scripted run/models/mcp
+    call (without it the call starts, or attaches to, a background service that outlives it) and takes --log-level in
+    lower case; OpenCode 1.x refuses --standalone and takes only DEBUG/INFO/WARN/ERROR (both tested 2026-11-29)."""
+    v2 = oc_major() >= 2
+    flags = (["--print-logs", "--log-level", "warn" if v2 else "WARN"] if logs else []) + (["--standalone"] if v2 else [])
+    return ["opencode", *sub, *flags, *rest]
+
+
 def list_models(provider: str, cwd: pathlib.Path, record=None) -> list[str]:
-    code, out = sh(["opencode", "models", provider], cwd=cwd, timeout=120)
-    if record:   # the full list goes to the log, so a missing model can be traced (bad key, names not in the list)
-        record(f"models {provider}", code, out)
-    if code != 0:
-        return []
-    return [ln.strip() for ln in out.splitlines() if ln.strip().startswith(provider + "/")]
+    """The models OpenCode offers for one provider. OpenCode 2's "models <provider>" prints its help instead, so it
+    lists every provider and the lines are filtered here; 1.x takes the provider name."""
+    code, out = sh(oc(["models"]) if oc_major() >= 2 else ["opencode", "models", provider], cwd=cwd, timeout=120)
+    mine = [ln.strip() for ln in out.splitlines() if ln.strip().startswith(provider + "/")]
+    if record:   # the provider's list goes to the log, so a missing model can be traced (bad key, names not in the list)
+        record(f"models {provider}", code, "\n".join(mine) if code == 0 else out)
+    return mine if code == 0 else []
+
+
+ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
+def answered_pong(out: str) -> bool:
+    """True when a line of the answer is the word PONG (an error message that quotes the question does not count)."""
+    return any(re.fullmatch(r"\W*PONG\W*", ANSI.sub("", ln).strip(), re.I) for ln in out.splitlines())
+
+
+def last_line(out: str) -> str:
+    lines = [ln.strip() for ln in ANSI.sub("", out).splitlines() if ln.strip()]
+    return lines[-1][:120] if lines else ""
+
+
+def free_model_candidates(listed: list[str]) -> list[str]:
+    """OpenCode's free models in the order to test them: the pack's preference, then the rest as listed; never one
+    that is EU-unavailable or withdrawn; at most FREE_MODEL_TRIES."""
+    free = [m for m in listed if m.startswith("opencode/") and m.endswith("-free")
+            and not any(x in m for x in EU_UNAVAILABLE + WITHDRAWN)]
+    ordered = [m for m in DEFAULT_MODEL_PREFERENCE if m in free] + [m for m in free if m not in DEFAULT_MODEL_PREFERENCE]
+    return ordered[:FREE_MODEL_TRIES]
+
+
+def free_model(log=print, record=None) -> tuple[str | None, list[str]]:
+    """The first OpenCode free model that answers PONG, and the free models OpenCode listed. Tested in an empty folder,
+    so no course add-on or older settings take part. A listed model can still be gone from the server (glm-5.3-flash-free,
+    2026-11-29): only an answer counts."""
+    with tempfile.TemporaryDirectory(prefix="ms-free-model-", ignore_cleanup_errors=True) as tmp:
+        listed = list_models("opencode", pathlib.Path(tmp), record)
+        for m in free_model_candidates(listed):
+            code, out = sh(oc(["run"], ["-m", m, PONG_PROMPT]), cwd=pathlib.Path(tmp), timeout=FREE_MODEL_TIMEOUT)
+            if record:
+                record(f"free model test {m}", code, out)
+            if answered_pong(out):
+                return m, listed
+            log(f"note: {m} did not answer ({last_line(out) or f'exit {code}'})")
+    return None, listed
 
 
 def pick(models: list[str], hints: list[str]) -> str | None:
     # OpenRouter also lists paid models: only ever use its free ones (":free"), never fall back to another model
-    if any(m.startswith("openrouter/") for m in models):
+    if any(m.startswith(("openrouter/", OPENROUTER_FREE_ID + "/")) for m in models):
         models = [m for m in models if m.endswith(":free")]
     for h in hints:
         for m in models:
@@ -196,20 +278,170 @@ def pick(models: list[str], hints: list[str]) -> str | None:
     return None   # never an arbitrary model from the catalogue: it could be a paid one (consult, Sol, 2026-11-10)
 
 
+def catalog_id(pid: str) -> str:
+    """The provider name OpenCode shows in the course folder: OpenRouter's free models come through our own provider
+    with OpenCode 2 (its built-in one is switched off there)."""
+    return OPENROUTER_FREE_ID if pid == "openrouter" and oc_major() >= 2 else pid
+
+
+def _all_zero(pricing) -> bool:
+    if not isinstance(pricing, dict) or not pricing:
+        return False
+    try:
+        return all(float(v) == 0 for v in pricing.values())
+    except (TypeError, ValueError):
+        return False
+
+
+def openrouter_free_models(timeout: int = 60) -> dict[str, dict]:
+    """OpenRouter's free models from its public model list (no key needed). Empty when the list cannot be read."""
+    import urllib.request
+    try:
+        req = urllib.request.Request(OPENROUTER_API + "/models", headers={"User-Agent": "MetaScience-setup"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            data = json.load(r).get("data", [])
+    except Exception:
+        return {}
+    return openrouter_free_entries(data)
+
+
+def openrouter_free_entries(data) -> dict[str, dict]:
+    """From OpenRouter's model list: the models free by name (":free") AND by price (every price 0) that can use tools
+    (the course's tasks read and write files), each in OpenCode 2's model shape with the limits OpenRouter states."""
+    out: dict[str, dict] = {}
+    for m in data if isinstance(data, list) else []:
+        mid = m.get("id") if isinstance(m, dict) else None
+        if not isinstance(mid, str) or not mid.endswith(":free") or not _all_zero(m.get("pricing")):
+            continue
+        if "tools" not in (m.get("supported_parameters") or []):
+            continue
+        ins = (m.get("architecture") or {}).get("input_modalities") or []
+        entry: dict = {"capabilities": {"tools": True, "input": [x for x in ("text", "image") if x in ins] or ["text"],
+                                        "output": ["text"]}}
+        ctx = m.get("context_length")
+        mx = (m.get("top_provider") or {}).get("max_completion_tokens")
+        if isinstance(ctx, int) and ctx > 0:
+            entry["limit"] = {"context": ctx}
+            if isinstance(mx, int) and 0 < mx <= ctx:
+                entry["limit"]["output"] = mx
+        out[mid] = entry
+    return out
+
+
+def money_guard(key_ref: str | None, free: dict[str, dict]) -> dict:
+    """The settings that leave only OpenRouter's free models selectable, for OpenCode 2 and 1.x alike:
+    - "policies": OpenCode 2 switches off its built-in "openrouter" provider (every model, paid ones included), also
+      when the student signed in to OpenRouter in OpenCode itself; always written;
+    - "providers": OpenCode 2 gets our own provider that lists only the free models; a model OpenRouter adds later,
+      paid or free, is not in it until the setup runs again and checks its price;
+    - "provider": OpenCode 1.x ignores the two above and shows only the "whitelist" (OpenCode 2 ignores the whitelist).
+    Proven with OpenCode 2.4.2: tests/course-setup/test_v2_money_guard.py (a paid model named with -m is refused)."""
+    cfg: dict = {"policies": [{"action": "provider.use", "resource": "openrouter", "effect": "deny"}]}
+    if key_ref:
+        cfg["provider"] = {"openrouter": {"options": {"apiKey": key_ref}, "whitelist": sorted(free)}}
+        if free:
+            cfg["providers"] = {OPENROUTER_FREE_ID: {
+                "package": "@opencode/ai/providers/openai-compatible",
+                "name": "OpenRouter (free models only)",
+                "settings": {"baseURL": OPENROUTER_API, "apiKey": key_ref},
+                "models": {mid: free[mid] for mid in sorted(free)}}}
+    return cfg
+
+
+def global_opencode_config() -> pathlib.Path:
+    """OpenCode's own settings for this user, on every system (Windows too): ~/.config/opencode/opencode.json.
+    OpenCode 2 reads opencode.json and opencode.jsonc there and merges them; opencode.json wins where both set a
+    value (tested 2026-11-29), so this file is the one to write."""
+    base = os.environ.get("XDG_CONFIG_HOME") or str(pathlib.Path.home() / ".config")
+    return pathlib.Path(base) / "opencode" / "opencode.json"
+
+
+def set_global_update(log=print) -> bool:
+    """Switch on OpenCode's own automatic update ("update": "auto"; OpenCode 2 reads this setting only from the
+    global settings, a project's value is ignored). Keeps every other setting of the student's. A file that is not
+    plain JSON (comments) or not an object is never overwritten: a note is logged instead. True when the setting is on."""
+    target = global_opencode_config()
+    doc: dict = {}
+    if target.is_file():
+        raw = target.read_text(encoding="utf-8-sig", errors="replace")
+        try:
+            doc = json.loads(raw) if raw.strip() else {}
+        except ValueError:
+            log(f"note: {target} is not plain JSON (comments?); left as it is. To switch on OpenCode's automatic "
+                'update, add  "update": "auto"  there')
+            return False
+        if not isinstance(doc, dict):
+            log(f"note: {target} does not hold JSON settings; left as it is")
+            return False
+        if doc.get("update") == "auto":
+            return True
+        if "update" in doc:
+            log(f"note: OpenCode's update setting was {doc['update']!r}; the course sets it to \"auto\"")
+    doc["update"] = "auto"
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_name(target.name + ".ms-tmp")
+        tmp.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8", newline="\n")
+        os.replace(tmp, target)
+    except OSError as e:
+        log(f"note: could not switch on OpenCode's automatic update in {target} ({e})")
+        return False
+    return True
+
+
 def key_path(pid: str) -> pathlib.Path:
     return KEY_DIR / f"{pid}.key"
 
 
 # ----------------------------------------------------------------------------- config
+def openrouter_free_list(course: pathlib.Path, key_ref: str, log=print) -> dict[str, dict]:
+    """OpenRouter's free models for the course settings, from the first source that answers:
+    1. OpenRouter's public model list (name AND price checked, with each model's limits);
+    2. OpenCode's own catalogue (names ending ":free"), listed outside the course folder (an older list there must not
+       hide newly free models) but in a folder whose settings name the key: without it a fresh computer has no
+       OpenRouter at all and the list came out empty (real Codespace, 2026-11-13; developer machines passed only
+       because OpenCode had its own OpenRouter sign-in stored);
+    3. the list in the previous opencode.json (slow network, time-out): an empty list would hide every free model."""
+    free = openrouter_free_models()
+    if free:
+        return free
+    # ignore_cleanup_errors: on Windows a killed (timed-out) opencode can still hold the folder, and a failed removal
+    # must never stop the settings from being written; the folder holds no key, only its path
+    with tempfile.TemporaryDirectory(prefix="ms-openrouter-", ignore_cleanup_errors=True) as tmp:
+        (pathlib.Path(tmp) / "opencode.json").write_text(json.dumps(
+            {"provider": {"openrouter": {"options": {"apiKey": key_ref}}}}), encoding="utf-8")
+        free = {m.split("/", 1)[1]: {} for m in list_models("openrouter", pathlib.Path(tmp)) if m.endswith(":free")}
+    if free:
+        log(f"note: OpenRouter's model list could not be read; took {len(free)} free models from OpenCode's catalogue")
+        return free
+    try:
+        old = json.loads((course / "opencode.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        old = {}
+    try:
+        free = {k: v for k, v in old["providers"][OPENROUTER_FREE_ID]["models"].items()
+                if k.endswith(":free") and isinstance(v, dict)}
+    except (KeyError, TypeError, AttributeError):
+        try:
+            free = {m: {} for m in old["provider"]["openrouter"]["whitelist"] if isinstance(m, str) and m.endswith(":free")}
+        except (KeyError, TypeError):
+            free = {}
+    log(f"note: OpenRouter's free models could not be listed now; kept {len(free)} from the previous settings")
+    if not free:
+        log("WARNING: no OpenRouter free models found; OpenRouter stays hidden until the next run of the setup")
+    return free
+
+
 def write_config(course: pathlib.Path, log=print) -> pathlib.Path:
     course.mkdir(parents=True, exist_ok=True)
-    free = list_models("opencode", course)
-    default = next((m for m in DEFAULT_MODEL_PREFERENCE if m in free), None)
+    # the default is a free model that answered just now, not merely one OpenCode lists: a listed model can already be
+    # gone from OpenCode's server (glm-5.3-flash-free, our first choice, 2026-11-29)
+    default, free = free_model(log)
     if default is None:
-        # catalogue rotated: take any free model that is not EU-excluded
-        default = next((m for m in free if m.endswith("-free") and not any(x in m for x in EU_UNAVAILABLE)),
-                       DEFAULT_MODEL_PREFERENCE[0])
-        log(f"note: preferred free models not listed; using {default}")
+        default = next(iter(free_model_candidates(free)), DEFAULT_MODEL_PREFERENCE[0])
+        log(f"note: no free model answered the test now; using {default} (the check tries again)")
+    elif default != DEFAULT_MODEL_PREFERENCE[0]:
+        log(f"note: using {default} (it answered the test; models before it in the course's list did not)")
     cfg: dict = {
         "$schema": "https://opencode.ai/config.json",
         "model": default,
@@ -217,45 +449,31 @@ def write_config(course: pathlib.Path, log=print) -> pathlib.Path:
         "small_model": default,
         "instructions": ["AGENTS.md"],
         "share": "disabled",
-        "autoupdate": False,
+        # no "autoupdate": OpenCode updates itself (owner decision 2026-11-29); OpenCode 2 reads that setting only from
+        # the student's global settings, see set_global_update
         "mcp": {name: {"type": "local", "command": cmd, "enabled": False}
                 for name, (cmd, _desc) in MCP_SERVERS.items()},
     }
     providers = {}
+    guard = money_guard(None, {})
     for pid, _name, _url, _hints in PROVIDERS:
         if key_path(pid).is_file() and key_path(pid).stat().st_size > 0:
-            providers[pid] = {"options": {"apiKey": "{file:" + key_path(pid).as_posix() + "}"}}
+            ref = "{file:" + key_path(pid).as_posix() + "}"
             if pid == "openrouter":
-                # OpenCode shows only these: OpenRouter's free models (363 -> 12 on 2026-11-10, OpenCode 1.19.5).
-                # A paid OpenRouter model then cannot even be chosen, also by a student who has bought credits.
-                # Listed outside the course folder, so an older list there does not hide newly free models, but in a
-                # folder whose settings name the key: without it a fresh computer has no OpenRouter at all and the
-                # list came out empty, which hid every OpenRouter model (real Codespace, 2026-11-13; developer
-                # machines passed only because OpenCode had its own OpenRouter sign-in stored).
-                # ignore_cleanup_errors: on Windows a killed (timed-out) opencode can still hold the folder, and a
-                # failed removal must never stop the settings from being written; the folder holds no key, only its path
-                with tempfile.TemporaryDirectory(prefix="ms-openrouter-", ignore_cleanup_errors=True) as tmp:
-                    (pathlib.Path(tmp) / "opencode.json").write_text(json.dumps(
-                        {"provider": {"openrouter": {"options": {"apiKey": providers[pid]["options"]["apiKey"]}}}}),
-                        encoding="utf-8")
-                    wl = [m.split("/", 1)[1] for m in list_models("openrouter", pathlib.Path(tmp)) if m.endswith(":free")]
-                if not wl:
-                    # the listing failed (slow network, timeout): an empty whitelist would hide every OpenRouter model,
-                    # so keep the list from the previous opencode.json
-                    try:
-                        wl = json.loads((course / "opencode.json").read_text(encoding="utf-8"))["provider"]["openrouter"]["whitelist"]
-                    except (OSError, ValueError, KeyError, TypeError):
-                        wl = []
-                    log(f"note: OpenRouter's free models could not be listed now; kept {len(wl)} from the previous settings")
-                if not wl:
-                    log("WARNING: no OpenRouter free models found; OpenRouter stays hidden until the next run of the setup")
-                providers[pid]["whitelist"] = wl
+                # OpenCode shows only OpenRouter's free models (363 -> 12 on 2026-11-10); a paid OpenRouter model then
+                # cannot even be chosen, also by a student who has bought credits
+                guard = money_guard(ref, openrouter_free_list(course, ref, log))
+                providers[pid] = guard.pop("provider")["openrouter"]
+            else:
+                providers[pid] = {"options": {"apiKey": ref}}
     if providers:
         cfg["provider"] = providers
+    cfg.update(guard)   # "policies" always (a sign-in made in OpenCode itself is switched off too), "providers" with a key
     target = course / "opencode.json"
     if target.exists():
         shutil.copyfile(target, target.with_suffix(".json.bak"))
     target.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+    set_global_update(log)
     (course / "MCP-TOOLS.txt").write_text(
         "MCP tools available in this course (all switched OFF).\n"
         "To switch one on: open opencode.json, find the tool under \"mcp\", change\n"
@@ -502,7 +720,7 @@ def test_keys(course: pathlib.Path, t: "Table", record) -> list[dict]:
     for pid, name, _url, hints in PROVIDERS:
         if not key_path(pid).is_file():
             continue
-        listed = list_models(pid, course, record)
+        listed = list_models(catalog_id(pid), course, record)
         model = pick(listed, hints)
         if not model:
             # an optional key never turns the setup red (class 2026-11-09; student report 2026-11-12)
@@ -512,10 +730,10 @@ def test_keys(course: pathlib.Path, t: "Table", record) -> list[dict]:
                    f"OpenCode lists {len(listed)} models for it but none of the free ones the course uses; see the log")
             t.add("WARN", f"Key: {name}", why)
             continue
-        code, out = sh(["opencode", "run", "-m", model, "Reply with exactly the word PONG"], cwd=course, timeout=180)
+        code, out = sh(oc(["run"], ["-m", model, PONG_PROMPT]), cwd=course, timeout=180)
         record(f"key {pid}", code, out)
         # optional keys never turn the setup red: a key that does not answer is a warning (class 2026-11-09)
-        if "PONG" in out:
+        if answered_pong(out):
             t.add("OK", f"Key: {name}", f"answered ({model})")
             prov, _, mid = model.partition("/")
             backups.append({"providerID": prov, "modelID": mid, "name": f"{name}: {mid}", "free": True})
@@ -577,6 +795,51 @@ def too_old(tool: str, first_line: str) -> str:
         return ""
     want = ".".join(str(x) for x in need)
     return f"version {m.group(0)} is older than {want}: {what}. Update it, or uninstall it and run the setup again"
+
+
+def update_cmd() -> str:
+    return "install-windows.cmd -Update" if IS_WIN else "bash setup-mac.sh --update"
+
+
+# What OpenCode or its server says, and the one plain fix for it (first match wins; texts are matched in lower case).
+# OpenCode's server refuses free models for OpenCode 1.x (2026-11-29); OpenCode 2 says "Model unavailable: <id>" for a
+# withdrawn model and "Upstream request failed: Model is unavailable." when the server has none (both seen 2026-11-29).
+TOO_OLD = ("no longer supports free models", "or newer is required", "update to the latest version")
+WITHDRAWN_SAYS = ("model is unavailable", "model unavailable", "model not found", "modelnotfound")
+OLD_CHAT_SAYS = ("no model is available for session", "session not found")
+REGION_SAYS = ("region", "country", "not available in your", "unsupported location", "location is not supported",
+               "session's location", "in this location")
+
+
+def ai_hint(out: str, limited: bool) -> str:
+    """The plain fix the check shows when the AI step failed, from the last try's output."""
+    low = ANSI.sub("", out).lower()
+    if limited:
+        keys_cmd = ("install-windows.cmd -Keys" if IS_WIN else "bash setup-mac.sh --keys")
+        return ("OpenCode's free models refuse this computer's internet address today (\"Free usage limit "
+                "reached\"; common in a Codespace and on busy shared Wi-Fi). Add a free key, then the check "
+                f"runs again: {keys_cmd}")
+    if any(w in low for w in TOO_OLD):
+        return f"OpenCode is too old for the free models: run the course update ({update_cmd()})"
+    # before "withdrawn": OpenCode 2 says "Model unavailable: ... is not available in this session's location"
+    # for a region refusal, which also contains "model unavailable"
+    if any(w in low for w in REGION_SAYS):
+        return ("the free models refuse this network or region; try another network or a VPN, "
+                "or add a free key with the -Keys option")
+    if any(w in low for w in WITHDRAWN_SAYS):
+        return f"this free model was withdrawn; the setup picks another: run the update ({update_cmd()})"
+    if any(w in low for w in OLD_CHAT_SAYS):
+        return "start a new chat (old chats from before the update can be refused)"
+    if "429" in out or "rate limit" in low or "too many" in low:
+        return "the free models are busy or rate-limited; try the check again in a few minutes"
+    if any(w in low for w in ("403", "forbidden")):
+        return ("the free models refuse this network or region; try another network or a VPN, "
+                "or add a free key with the -Keys option")
+    if any(w in low for w in ("enotfound", "econnrefused", "econnreset", "etimedout", "unable to connect",
+                              "fetch failed", "self signed certificate", "unable to get local issuer")):
+        return ("OpenCode could not reach its AI service; check the internet connection, VPN or proxy, "
+                "then try the check again")
+    return "see log; try the check again later"
 
 
 def check(course: pathlib.Path, skip_ai: bool, log_file: pathlib.Path, parts: tuple[str, ...] = PARTS) -> int:
@@ -672,12 +935,16 @@ def check(course: pathlib.Path, skip_ai: bool, log_file: pathlib.Path, parts: tu
         msg = "Follow the instructions in the file check/check-task.md exactly."
         # Free models are sometimes busy: try the default model, then the backup, before failing.
         free = list_models("opencode", course)
-        tries = ([m for m in DEFAULT_MODEL_PREFERENCE if m in free] or [None])[:2]
+        try:   # the model the settings chose (it answered when they were written) first, then the course's list
+            chosen = json.loads((course / "opencode.json").read_text(encoding="utf-8")).get("model")
+        except (OSError, ValueError, AttributeError):
+            chosen = None
+        tries = ([m for m in [chosen] if m in free] + [m for m in free_model_candidates(free) if m != chosen] or [None])[:2]
         tries.append(tries[0])          # a third try with the first model, after a pause (free models are often briefly busy)
         # a free key the student saved is the way round "Free usage limit reached" (one per provider, after the free models)
         for pid, _name, _url, hints in PROVIDERS:
             if key_path(pid).is_file():
-                m = pick(list_models(pid, course), hints)
+                m = pick(list_models(catalog_id(pid), course), hints)
                 if m:
                     tries.append(m)
         done, out, limited, ran = None, "", False, 0
@@ -690,7 +957,7 @@ def check(course: pathlib.Path, skip_ai: bool, log_file: pathlib.Path, parts: tu
                 time.sleep(30)
             # warnings and errors go into the log, so a hang shows its reason (Codespace 2026-11-09: three silent
             # 420 s time-outs with only the model name printed)
-            cmd = ["opencode", "run", "--auto", "--print-logs", "--log-level", "WARN", msg] + (["-m", model] if model else [])
+            cmd = oc(["run"], ["--auto", *(["-m", model] if model else []), msg], logs=True)
             # OpenCode does not exit after "Free usage limit reached" (Codespace 2026-11-09: it then waits the full
             # 420 s, three times); stop it as soon as that line appears
             code, out = sh(cmd, cwd=course, timeout=420, stop_on=(FREE_LIMIT,))
@@ -705,23 +972,7 @@ def check(course: pathlib.Path, skip_ai: bool, log_file: pathlib.Path, parts: tu
             note = "" if done[0] == 1 else f" on try {done[0]}"
             t.add("OK", "AI step", f"free model {done[1]} read the article and wrote extract.csv{note}")
         else:
-            low = out.lower()
-            if limited:
-                keys_cmd = ("install-windows.cmd -Keys" if os.name == "nt" else "bash setup-mac.sh --keys")
-                hint = ("OpenCode's free models refuse this computer's internet address today (\"Free usage limit "
-                        "reached\"; common in a Codespace and on busy shared Wi-Fi). Add a free key, then the check "
-                        f"runs again: {keys_cmd}")
-            elif "429" in out or "rate limit" in low or "too many" in low:
-                hint = "the free models are busy or rate-limited; try the check again in a few minutes"
-            elif any(w in low for w in ("region", "country", "not available in your", "unsupported location", "403", "forbidden")):
-                hint = ("the free models refuse this network or region; try another network or a VPN, "
-                        "or add a free key with the -Keys option")
-            elif any(w in low for w in ("enotfound", "econnrefused", "econnreset", "etimedout", "unable to connect",
-                                        "fetch failed", "self signed certificate", "unable to get local issuer")):
-                hint = ("OpenCode could not reach its AI service; check the internet connection, VPN or proxy, "
-                        "then try the check again")
-            else:
-                hint = "see log; try the check again later"
+            hint = ai_hint(out, limited)
             t.add("FAIL", "AI step", f"no extract.csv after {ran} {'try' if ran == 1 else 'tries'} ({hint})")
             sample_answer()   # still test Python, R and Quarto, so one AI outage does not hide other problems
 
@@ -752,7 +1003,7 @@ def check(course: pathlib.Path, skip_ai: bool, log_file: pathlib.Path, parts: tu
 
     test_keys(course, t, record)
 
-    code, out = sh(["opencode", "mcp", "list"], cwd=course, timeout=60)
+    code, out = sh(oc(["mcp", "list"]), cwd=course, timeout=60)
     record("mcp list", code, out)
     t.add("OK" if code == 0 else "WARN", "MCP tools", f"{len(MCP_SERVERS)} configured, all switched off" if code == 0 else "could not list")
 
@@ -786,8 +1037,8 @@ def check(course: pathlib.Path, skip_ai: bool, log_file: pathlib.Path, parts: tu
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("command", choices=["config", "keys", "check", "backups"])
-    ap.add_argument("--course", required=True)
+    ap.add_argument("command", choices=["config", "keys", "check", "backups", "free-model"])
+    ap.add_argument("--course", default=None, help="the course folder (all commands but free-model)")
     ap.add_argument("--skip-ai", action="store_true")
     ap.add_argument("--log", default=None)
     ap.add_argument("--parts", default=" ".join(DEFAULT_PARTS),
@@ -795,6 +1046,14 @@ def main() -> int:
                          "(default: all but vscode)")
     a = ap.parse_args()
     parts = tuple(x for x in a.parts.replace(",", " ").split() if x in PARTS + EXTRA_PARTS)
+    if a.command == "free-model":
+        # only the winner's id on stdout (scripts read it); notes go to stderr
+        won, _listed = free_model(log=lambda m: print(m, file=sys.stderr, flush=True))
+        if won:
+            print(won)
+        return 0 if won else 1
+    if not a.course:
+        ap.error("--course is required")
     course = pathlib.Path(a.course).expanduser()
     if a.command == "config":
         write_config(course)

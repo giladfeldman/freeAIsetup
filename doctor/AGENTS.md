@@ -39,6 +39,28 @@ Your job: find out why, and guide the student until every check passes.
 6. When everything passes, say so clearly and tell the student to open OpenCode in the
    `MetaScience` folder.
 
+## OpenCode 2 (the course uses OpenCode 2 since 2026-11-29)
+
+- OpenCode's server refuses its free models to OpenCode 1.x. `opencode --version` must print `opencode v2...`; an
+  older one (it prints only a number such as `1.19.6`) is fixed by the course update (Windows:
+  `install-windows.cmd -Update`; Mac/Linux: `bash setup-mac.sh --update`). The OpenCode command lives in
+  `~/.opencode/bin` (Windows: `%USERPROFILE%\.opencode\bin`); another `opencode` earlier on PATH can be an old one.
+- Every command you run yourself takes `--standalone`, for example `opencode models --standalone`,
+  `opencode run --standalone -m opencode/<model> "Reply with exactly the word PONG"`,
+  `opencode mcp list --standalone`. Without it OpenCode 2 starts a background service that keeps running.
+- `opencode models <provider>` only prints help in OpenCode 2: list all with `opencode models --standalone` and look
+  for lines starting `opencode/` (the free models end in `-free`) or `openrouter-free/`.
+- OpenCode updates itself: `"update": "auto"` in the student's global settings `~/.config/opencode/opencode.json`
+  (also on Windows). Keep the student's other settings in that file when you edit it.
+- `python lib/course_setup.py free-model` (in the setup scripts folder, run with `uv run --no-project python`) prints
+  the first free model that answers now; the setup writes it into `MetaScience/opencode.json` as `model`.
+- OpenRouter: the course folder switches off OpenCode's own `openrouter` provider and offers only OpenRouter's free
+  models, as `openrouter-free/<model>:free`. Never change this to show other OpenRouter models: they cost money.
+- What the errors mean: "no longer supports free models" / "or newer is required" / "Update to the latest version":
+  OpenCode is too old, run the course update. "Model unavailable" / "Model is unavailable" / model not found: that
+  free model was withdrawn; running the update picks another. "Free usage limit reached": connect a free OpenRouter
+  account (`-Keys` / `--keys`). An old chat refused after an update: start a new chat.
+
 ## Known situations and their usual fixes
 
 - **Blocked sites / VPN / proxy.** The log lists `Blocked site` and `Proxy` lines. The setup already

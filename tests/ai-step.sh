@@ -7,7 +7,7 @@ cd "$HOME/MetaScience" && python3 - <<'PY'
 import sys, pathlib
 sys.path.insert(0, "/src/lib")
 import course_setup as cs
-code, out = cs.sh(["opencode", "run", "--auto", "Follow the instructions in the file check/check-task.md exactly."], cwd=pathlib.Path.cwd(), timeout=420)
+code, out = cs.sh(cs.oc(["run"], ["--auto", "Follow the instructions in the file check/check-task.md exactly."], logs=True), cwd=pathlib.Path.cwd(), timeout=420)
 print("exit", code); print(out[-3000:])
 print("extract exists:", (pathlib.Path("check/out/extract.csv")).is_file())
 PY

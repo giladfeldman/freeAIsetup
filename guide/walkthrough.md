@@ -105,7 +105,7 @@ At the end you see a table like this:
   OK    uv                     uv 0.xx
   OK    Rscript                R version 4.x
   OK    quarto                 1.xx
-  OK    opencode               1.19.5
+  OK    opencode               opencode v2.x
   OK    AI step                free model read the article and wrote check/out/extract.csv
   OK    Python step            AI answer verified; course packages load
   OK    R step                 statcheck re-checked the reported t-test

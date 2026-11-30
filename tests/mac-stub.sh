@@ -39,7 +39,8 @@ case "$*" in "install --cask r") printf "#!/bin/bash\necho Rscript \"\$*\" >> /t
  "install --cask visual-studio-code") cp /tmp/code-fake '"$STUB"'/code;; esac; exit 0'
 mk ditto 'mkdir -p "$4/OpenCode.app"'
 mk open 'exit 0'
-mk curl 'case " $* " in *" -w "*) echo 200; exit 0;; esac; for a in "$@"; do case "$prev" in -o) out="$a";; esac; prev="$a"; done; [ -n "${out:-}" ] && { case "$out" in *.zip) (cd /tmp && rm -rf zz && mkdir zz && printf "#!/bin/bash\necho 1.19.5\n" > zz/opencode && chmod +x zz/opencode && python3 -c "import zipfile,sys;z=zipfile.ZipFile(sys.argv[1],\"w\");z.write(\"zz/opencode\",\"opencode\")" "$out");; *) : > "$out";; esac; }; exit 0'
+OC_CURL='case " $* " in *" -w "*) echo 200; exit 0;; esac; for a in "$@"; do case "$prev" in -o) out="$a";; esac; prev="$a"; done; [ -n "${out:-}" ] && { case "$out" in *.zip) (cd /tmp && rm -rf zz && mkdir zz && printf "#!/bin/bash\necho opencode v2.4.2\n" > zz/opencode && chmod +x zz/opencode && python3 -c "import zipfile,sys;z=zipfile.ZipFile(sys.argv[1],\"w\");z.write(\"zz/opencode\",\"opencode\")" "$out");; *) : > "$out";; esac; }; exit 0'
+mk curl "$OC_CURL"
 mk unzip 'python3 -c "import zipfile,sys,os;z=zipfile.ZipFile(sys.argv[1]);z.extractall(sys.argv[2]);[os.chmod(os.path.join(sys.argv[2],n),0o755) for n in z.namelist()]" "$3" "$5"'
 mk df 'echo "Filesystem 1024-blocks Used Available"; echo "disk 1 1 52428800"'
 export PATH="$STUB:$PATH" HOME=/tmp/fakehome; mkdir -p "$HOME"
@@ -163,4 +164,40 @@ for has in yes no; do
     grep -q "FAIL.*Quarto.*no Quarto inside RStudio" /tmp/run3.log && { echo "PASS no GitHub, no Quarto in RStudio: failure reported"; pass=$((pass+1)); } || { echo "MISS no GitHub, no Quarto in RStudio: failure reported"; failn=$((failn+1)); }
   fi
 done
+# ---- OpenCode 2.x (OpenCode's server refuses free models to 1.x): the pinned version is a minimum ----
+mk curl "$OC_CURL"; mk ditto 'mkdir -p "$4/OpenCode.app"'
+mk brew 'if [ "$1" = --version ]; then echo "Homebrew 5.0.0"; exit 0; fi
+if [ "$1" = list ]; then exit 1; fi; exit 0'
+plist() { mkdir -p "$1/Contents"; printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0">\n<dict>\n\t<key>CFBundleShortVersionString</key>\n\t<string>%s</string>\n</dict>\n</plist>\n' "$2" > "$1/Contents/Info.plist"; }
+oc1() { mkdir -p "$(dirname "$1")"; printf '#!/bin/bash\necho %s\n' "$2" > "$1"; chmod +x "$1"; }
+REC="$HOME/Library/Application Support/MetaScience/installed.tsv"
+y() { if eval "$2"; then echo "PASS $1"; pass=$((pass+1)); else echo "MISS $1"; failn=$((failn+1)); fi; }
+# 1. OpenCode 1.19.5 that an older setup installed (~/.local/bin, recorded) and its OpenCode.app 1.19.5: replaced
+rm -rf "$HOME" /Applications/OpenCode.app; mkdir -p "$(dirname "$REC")"
+oc1 "$HOME/.local/bin/opencode" 1.19.5; plist /Applications/OpenCode.app 1.19.5
+printf 'core\tfile\t%s\ncore\tdir\t/Applications/OpenCode.app\ncore\tpath\t%s\n' "$HOME/.local/bin/opencode" "$HOME/.local/bin" > "$REC"
+printf '\nexport PATH="%s:$PATH"  # added by MetaScience setup\n' "$HOME/.local/bin" > "$HOME/.zprofile"
+: > "$CALLS"; PATH="$HOME/.local/bin:$PATH" bash setup-mac.sh --yes --skip-ai --components=none > /tmp/run7.log 2>&1
+y "OpenCode 1.19.5 of an older setup: 2.4.2 installed"  'grep -q "OK.*OpenCode command line.*installed 2\.4\.2" /tmp/run7.log'
+y "... in ~/.opencode/bin (where OpenCode updates itself)" '[ -x "$HOME/.opencode/bin/opencode" ] && [ "$("$HOME/.opencode/bin/opencode" --version)" = "opencode v2.4.2" ]'
+y "... the older copy the setup had recorded is gone"     '[ ! -e "$HOME/.local/bin/opencode" ]'
+y "... ~/.opencode/bin comes first on PATH in a new Terminal" '[ "$(grep -n "\.opencode/bin" "$HOME/.zprofile" | tail -1 | cut -d: -f1)" -gt "$(grep -n "\.local/bin" "$HOME/.zprofile" | tail -1 | cut -d: -f1)" ]'
+y "... the uninstall record names ~/.opencode"            'grep -qxF "$(printf "core\tdir\t%s" "$HOME/.opencode")" "$REC"'
+y "... OpenCode.app 1.19.5: the 2.4.2 app is downloaded"  'grep -q "releases/download/v2\.4\.2/opencode-desktop-mac-arm64\.zip" "$CALLS"'
+y "... and replaces the old one (reported as updated)"    'grep -q "OK.*OpenCode desktop app.*updated to 2\.4\.2" /tmp/run7.log && [ -d /Applications/OpenCode.app ] && ! grep -q "1\.19\.5" /Applications/OpenCode.app/Contents/Info.plist 2>/dev/null'
+y "... still recorded as the setup's app"                 'grep -qxF "$(printf "core\tdir\t/Applications/OpenCode.app")" "$REC"'
+# 2. OpenCode 2.4.2 already in ~/.opencode/bin and OpenCode.app 2.5.0: both kept, nothing downloaded
+rm -rf "$HOME" /Applications/OpenCode.app; mkdir -p "$HOME"
+oc1 "$HOME/.opencode/bin/opencode" "opencode v2.4.2"; plist /Applications/OpenCode.app 2.5.0
+: > "$CALLS"; bash setup-mac.sh --yes --skip-ai --components=none > /tmp/run8.log 2>&1
+y "OpenCode 2.4.2 in ~/.opencode/bin: kept"               'grep -q "OK.*OpenCode command line.*version 2\.4\.2 already installed" /tmp/run8.log'
+y "OpenCode.app 2.5.0: kept"                              'grep -q "OK.*OpenCode desktop app.*version 2\.5\.0 already installed" /tmp/run8.log'
+y "... nothing of OpenCode downloaded"                    '! grep -q "releases/download/v.*/opencode-" "$CALLS"'
+# 3. a student's own OpenCode 1.x (not in the record) on PATH: 2.4.2 installed in ~/.opencode/bin, theirs left alone
+rm -rf "$HOME" /Applications/OpenCode.app; mkdir -p "$HOME"
+oc1 "$HOME/.local/bin/opencode" 1.19.5; plist /Applications/OpenCode.app 1.19.5
+: > "$CALLS"; PATH="$HOME/.local/bin:$PATH" bash setup-mac.sh --yes --skip-ai --components=none > /tmp/run9.log 2>&1
+y "own OpenCode 1.19.5: 2.4.2 installed in ~/.opencode/bin" 'grep -q "OK.*OpenCode command line.*installed 2\.4\.2" /tmp/run9.log && [ -x "$HOME/.opencode/bin/opencode" ]'
+y "... the student's own copy is kept (guard)"            '[ -x "$HOME/.local/bin/opencode" ]'
+y "... the student's own OpenCode.app 1.19.5 is updated, not recorded as the setup's" 'grep -q "OK.*OpenCode desktop app.*updated to 2\.4\.2" /tmp/run9.log && ! grep -q "	dir	/Applications/OpenCode.app" "$REC" 2>/dev/null'
 echo "RESULT pass=$pass miss=$failn"; [ $failn = 0 ]

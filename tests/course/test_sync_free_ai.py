@@ -53,4 +53,11 @@ with tempfile.TemporaryDirectory() as d:
     check("write: the source still says where it came from", "sync_free_ai" in json.loads(written).get("source", ""))
 srv.shutdown()
 print(f"RESULT pass={passed} fail={failed}")
-sys.exit(1 if failed else 0)
+
+
+def test_all_cases_pass():   # pytest entry: the cases above ran when pytest imported this file
+    assert failed == 0
+
+
+if __name__ == "__main__":
+    sys.exit(1 if failed else 0)

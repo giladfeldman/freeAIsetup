@@ -1,0 +1,168 @@
+# OpenCode 2.x in setup-windows.ps1 (OpenCode's server refuses free models to OpenCode 1.x): the pinned version is a
+# minimum, the command line goes to %USERPROFILE%\.opencode\bin (the only copy OpenCode's own updater recognises), the
+# OpenCode 1.x of older setups (%LOCALAPPDATA%\Programs\opencode-cli) is removed with its PATH entry, and a desktop
+# app older than the minimum is replaced.
+#   A. the version reader, the comparison, the folder and the desktop decision, on their own
+#   B. Install-OpenCode itself in a fresh PowerShell per case, with stand-in opencode.exe programs (built here, each
+#      prints one version line) and scratch folders for this account's folders, PATH, records and downloads; the
+#      real user PATH, registry and network are never touched (Get-UserPathRaw, Download, the desktop list and the
+#      installer runs are stand-ins).
+#   powershell -ExecutionPolicy Bypass -File tests\opencode-v2.ps1 [-Setup <setup-windows.ps1 to test>]
+param([string]$Setup = (Join-Path (Split-Path -Parent $PSScriptRoot) 'setup-windows.ps1'))
+$ErrorActionPreference = 'Stop'
+$work = Join-Path $env:TEMP ("ms-oc2-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+New-Item -ItemType Directory -Force -Path $work | Out-Null
+$pass = 0; $fail = 0
+function Check($name, $ok, $detail = '') { if ($ok -eq $true) { "PASS $name"; $script:pass++ } else { "FAIL $name $detail"; $script:fail++ } }
+function Try-Value([scriptblock]$b) { try { & $b } catch { "ERROR: $($_.Exception.Message)" } }
+
+# the setup's own functions, taken from the script itself (a name the tested script lacks is simply missing)
+$tokens = $null; $errs = $null
+$ast = [Management.Automation.Language.Parser]::ParseFile($Setup, [ref]$tokens, [ref]$errs)
+$names = 'Have', 'OpenCode-Version', 'OpenCode-AtLeast', 'OpenCode-BinDir', 'OpenCode-ExeVersion', 'Desktop-IsCurrent',
+         'Record-Install', 'Add-UserPath', 'Split-PathList', 'Remove-OldOpenCode', 'OpenCode-First', 'Install-OpenCode'
+$defs = @($ast.FindAll({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $names -contains $a.Name }, $true))
+$assign = @($ast.FindAll({ param($a) $a -is [Management.Automation.Language.AssignmentStatementAst] -and $a.Left.Extent.Text -in '$OpenCodeMin', '$OpenCodeVersion' -and $a.Parent.Parent -is [Management.Automation.Language.ScriptBlockAst] }, $true))
+$lib = (@($assign | ForEach-Object { $_.Extent.Text }) + @($defs | ForEach-Object { $_.Extent.Text })) -join "`n"
+"tested: $Setup ($($defs.Count) of $($names.Count) functions found)"
+
+try {
+  # ---------- A ----------
+  . ([scriptblock]::Create($lib))
+  foreach ($c in @(@('1.19.5', '1.19.5'), @('opencode v2.4.2', '2.4.2'), @('2.10.0', '2.10.0'), @('garbage', ''), @('', ''), @('10.0.0.1', ''))) {
+    $got = Try-Value { OpenCode-Version $c[0] }
+    Check "A version read from '$($c[0])' is '$($c[1])'" ($got -eq $c[1]) "got '$got'"
+  }
+  Check 'A the minimum is 2.4.2' ((Try-Value { $OpenCodeMin }) -eq '2.4.2') "got '$(Try-Value { $OpenCodeMin })'"
+  foreach ($c in @(@('1.19.6', $false), @('1.19.5', $false), @('2.4.1', $false), @('2.4.2', $true), @('2.10.0', $true), @('3.0.0', $true), @('', $false))) {
+    $got = Try-Value { OpenCode-AtLeast $c[0] }
+    Check "A $($c[0]) counts as at least the minimum: $($c[1])" ($got -eq $c[1]) "got '$got'"
+  }
+  $env:USERPROFILE0 = $env:USERPROFILE
+  $env:USERPROFILE = Join-Path $work 'profileA'
+  Check 'A the command line goes to %USERPROFILE%\.opencode\bin' ((Try-Value { OpenCode-BinDir }) -eq (Join-Path $work 'profileA\.opencode\bin')) "got '$(Try-Value { OpenCode-BinDir })'"
+  $env:USERPROFILE = $env:USERPROFILE0
+  $v2loc = '"C:\Users\x\AppData\Local\Programs\ai.opencode.desktop\Uninstall OpenCode.exe" /currentuser /S'
+  $desk = @(
+    @('1.19.5', 'OpenCode', '"C:\Users\x\AppData\Local\OpenCode\uninstall.exe" /S', $false),
+    @('2.4.2', 'OpenCode 2.4.2', $v2loc, $true),
+    @('2.5.0', 'OpenCode 2.5.0', $v2loc, $true),
+    @('2.2.6', 'OpenCode 2.2.6', $v2loc, $false),
+    @('', 'OpenCode', '"C:\Users\x\AppData\Local\OpenCode\uninstall.exe" /S', $false),
+    @('', 'OpenCode', $v2loc, $true))
+  foreach ($c in $desk) {
+    $e = [pscustomobject]@{ DisplayVersion = $c[0]; DisplayName = $c[1]; QuietUninstallString = $c[2]; UninstallString = ''; InstallLocation = '' }
+    $got = Try-Value { Desktop-IsCurrent $e }
+    Check "A desktop app '$($c[1])' version '$($c[0])' $(if ($c[3]) { 'is kept' } else { 'is replaced' })" ($got -eq $c[3]) "got '$got'"
+  }
+
+  # ---------- B ----------
+  # stand-in opencode.exe programs: each prints one fixed line, as the real ones do
+  $fakes = @{}
+  foreach ($v in @(@('v1', '1.19.5'), @('v2', 'opencode v2.4.2'), @('v210', 'opencode v2.10.0'))) {
+    $d = Join-Path $work "exe-$($v[0])"; New-Item -ItemType Directory -Force -Path $d | Out-Null
+    $exe = Join-Path $d 'opencode.exe'
+    Add-Type -OutputType ConsoleApplication -OutputAssembly $exe -TypeDefinition ("public static class P { public static void Main() { System.Console.WriteLine(""" + $v[1] + """); } }")
+    $fakes[$v[0]] = $exe
+  }
+  $zipDir = Join-Path $work 'zip'; New-Item -ItemType Directory -Force -Path $zipDir | Out-Null
+  Copy-Item -LiteralPath $fakes['v2'] -Destination (Join-Path $zipDir 'opencode.exe')
+  $zip = Join-Path $work 'opencode-windows-x64-baseline.zip'
+  Compress-Archive -Path (Join-Path $zipDir 'opencode.exe') -DestinationPath $zip
+
+  function Run-Case($case, [string[]]$userPath, $desktop = '@()', [switch]$NoGui, [string[]]$records = @()) {
+    $c = Join-Path $work $case; New-Item -ItemType Directory -Force -Path (Join-Path $c 'profile'), (Join-Path $c 'local'), (Join-Path $c 'state'), (Join-Path $c 'temp') | Out-Null
+    $up = ($userPath | ForEach-Object { $_.Replace('<c>', $c) }) -join ';'
+    Set-Content -LiteralPath (Join-Path $c 'userpath.txt') -Value $up -Encoding UTF8 -NoNewline
+    if ($records.Count) { Set-Content -LiteralPath (Join-Path $c 'state\installed.tsv') -Value ($records | ForEach-Object { $_.Replace('<c>', $c) }) -Encoding UTF8 }
+    $s = Join-Path $c 'step.ps1'
+    Set-Content -LiteralPath $s -Encoding UTF8 -Value @"
+`$ErrorActionPreference = 'Continue'
+`$env:USERPROFILE = '$c\profile'; `$env:LOCALAPPDATA = '$c\local'; `$env:TEMP = '$c\temp'
+`$env:Path = '$up' + ';' + `$env:SystemRoot + '\System32;' + `$env:SystemRoot + '\System32\WindowsPowerShell\v1.0'
+`$StateDir = '$c\state'; `$LogFile = '$c\setup.log'; `$DryRun = `$false; `$NoGui = `$$([bool]$NoGui); `$script:Failed = 0
+`$script:Blocked = @(); `$script:RunStart = (Get-Date).AddMinutes(-1)
+function Log(`$t) { Add-Content -LiteralPath `$LogFile -Value "`$t" }
+function Say(`$t) { Log `$t }
+function Step(`$t) { Log "== `$t ==" }
+function Ok(`$i, `$d = '') { Log "OK `$i `$d" }
+function Warn(`$i, `$d = '') { Log "WARN `$i `$d" }
+function Fail(`$i, `$d = '') { Log "FAIL `$i `$d"; `$script:Failed++ }
+function Get-UserPathRaw { Get-Content -LiteralPath '$c\userpath.txt' -Raw }
+function Set-UserPathRaw([string]`$value) { Set-Content -LiteralPath '$c\userpath.txt' -Value `$value -NoNewline; Log "set user PATH: `$value" }
+function Download(`$url, `$dest) { Add-Content -LiteralPath '$c\downloads.txt' -Value `$url; if (`$url -like '*/opencode-windows-x64-baseline.zip') { Copy-Item -LiteralPath '$zip' -Destination `$dest; return `$true }; if (`$url -like '*/opencode-desktop-win-x64.exe') { Set-Content -LiteralPath `$dest -Value 'x'; return `$true }; return `$false }
+function Signed-By(`$file, `$name) { `$true }
+function Not-Signed(`$name, `$file, `$label = `$name) { Log "NOT SIGNED `$file" }
+function Run-Native(`$exe, [string[]]`$argList, `$timeoutSec = 1800) { Add-Content -LiteralPath '$c\runs.txt' -Value ("`$exe " + (`$argList -join ' ')); 0 }
+function OpenCode-DesktopEntries { $desktop }
+$lib
+Install-OpenCode
+"resolved=`$((Get-Command opencode -ErrorAction SilentlyContinue | Select-Object -First 1).Source)"
+"@
+    $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $s 2>&1 | Out-String
+    $r = @{ dir = $c; out = $out }
+    $r.log = if (Test-Path (Join-Path $c 'setup.log')) { Get-Content -LiteralPath (Join-Path $c 'setup.log') -Raw } else { '' }
+    $r.path = Get-Content -LiteralPath (Join-Path $c 'userpath.txt') -Raw
+    $r.rec = @(if (Test-Path (Join-Path $c 'state\installed.tsv')) { @(Get-Content -LiteralPath (Join-Path $c 'state\installed.tsv')) } else { @() })
+    $r.dl = @(if (Test-Path (Join-Path $c 'downloads.txt')) { @(Get-Content -LiteralPath (Join-Path $c 'downloads.txt')) } else { @() })
+    $r.runs = @(if (Test-Path (Join-Path $c 'runs.txt')) { @(Get-Content -LiteralPath (Join-Path $c 'runs.txt')) } else { @() })
+    $r.resolved = if ($out -match 'resolved=(.*)') { $Matches[1].Trim() } else { '' }
+    return $r
+  }
+  # (each list is kept a list: one line read back alone would be a string, and ('x' -match 'y').Count is 1, a false PASS)
+  function Plant($case, $rel, $which) { $d = Join-Path (Join-Path $work $case) $rel; New-Item -ItemType Directory -Force -Path $d | Out-Null; Copy-Item -LiteralPath $fakes[$which] -Destination (Join-Path $d 'opencode.exe') }
+
+  # B1: the OpenCode 1.x an older setup installed (its folder and PATH entry recorded) is replaced
+  Plant 'b1' 'local\Programs\opencode-cli' 'v1'
+  $r = Run-Case 'b1' @('<c>\local\Programs\opencode-cli') -NoGui -records @("core`tdir`t<c>\local\Programs\opencode-cli", "core`tpath`t<c>\local\Programs\opencode-cli")
+  $new = Join-Path $r.dir 'profile\.opencode\bin'
+  Check 'B1 1.x of an older setup: 2.x installed in .opencode\bin' (Test-Path (Join-Path $new 'opencode.exe')) $r.log
+  Check 'B1 ... and reported as installed 2.4.2' ($r.log -match 'OK OpenCode command line installed 2\.4\.2') $r.log
+  Check 'B1 ... the old copy and its folder are gone' (-not (Test-Path (Join-Path $r.dir 'local\Programs\opencode-cli')))
+  Check 'B1 ... the old folder is off the user PATH, the new one on it' ($r.path -notmatch 'opencode-cli' -and $r.path -match [regex]::Escape($new)) $r.path
+  Check 'B1 ... typing opencode starts the new one' ($r.resolved -eq (Join-Path $new 'opencode.exe')) "resolved '$($r.resolved)'"
+  Check 'B1 ... the uninstall record names the new folder' ($r.rec -contains "core`tdir`t$(Join-Path $r.dir 'profile\.opencode')") ($r.rec -join ' | ')
+
+  # B2: a newer OpenCode of the student's own (2.10.0, elsewhere on PATH) is kept, nothing downloaded
+  Plant 'b2' 'roaming\npm' 'v210'
+  $r = Run-Case 'b2' @('<c>\roaming\npm') -NoGui
+  Check 'B2 own OpenCode 2.10.0: kept as already installed' ($r.log -match 'OK OpenCode command line version 2\.10\.0 already installed') $r.log
+  Check 'B2 ... nothing downloaded' ($r.dl.Count -eq 0) ($r.dl -join ' ')
+
+  # B3: an own OpenCode 1.x earlier on PATH: 2.x installed and put first, the student's copy left alone
+  Plant 'b3' 'roaming\npm' 'v1'
+  $r = Run-Case 'b3' @('<c>\roaming\npm') -NoGui
+  $new = Join-Path $r.dir 'profile\.opencode\bin'
+  Check 'B3 own OpenCode 1.x: 2.x installed' ($r.log -match 'OK OpenCode command line installed 2\.4\.2') $r.log
+  Check 'B3 ... the new folder comes first on the user PATH' (($r.path -split ';')[0] -eq $new) $r.path
+  Check 'B3 ... typing opencode starts the new one' ($r.resolved -eq (Join-Path $new 'opencode.exe')) "resolved '$($r.resolved)'"
+  Check 'B3 ... the student''s own copy is not deleted' (Test-Path (Join-Path $r.dir 'roaming\npm\opencode.exe'))
+
+  # B4: the same version run twice: the second run finds it in .opencode\bin and downloads nothing
+  Plant 'b4' 'profile\.opencode\bin' 'v2'
+  $r = Run-Case 'b4' @() -NoGui
+  Check 'B4 2.4.2 already in .opencode\bin (not on PATH yet): kept, put on PATH' ($r.log -match 'OK OpenCode command line version 2\.4\.2 already installed' -and $r.path -match '\.opencode\\bin') "$($r.log) / $($r.path)"
+  Check 'B4 ... nothing downloaded' ($r.dl.Count -eq 0) ($r.dl -join ' ')
+
+  # B5-B7: the desktop app (command line already current)
+  $v1app = '[pscustomobject]@{ DisplayName = ''OpenCode''; DisplayVersion = ''1.19.5''; QuietUninstallString = ''"C:\old\OpenCode\uninstall.exe" /S''; PSPath = ''Microsoft.PowerShell.Core\Registry::HKEY_CURRENT_USER\x'' }'
+  Plant 'b5' 'profile\.opencode\bin' 'v2'
+  $r = Run-Case 'b5' @('<c>\profile\.opencode\bin') "@($v1app)" -records @("core`tapp`tOpenCode*")
+  Check 'B5 desktop app 1.19.5: the 2.4.2 installer is downloaded and run silently' (($r.dl -match '/v2\.4\.2/opencode-desktop-win-x64\.exe$').Count -eq 1 -and ($r.runs -match 'opencode-desktop-win-x64\.exe /S$').Count -eq 1) "$($r.dl -join ' ') / $($r.runs -join ' | ')"
+  Check 'B5 ... the 1.x app in its other folder is uninstalled first' ($r.runs.Count -eq 2 -and $r.runs[0] -eq 'C:\old\OpenCode\uninstall.exe /S') ($r.runs -join ' | ')
+  Check 'B5 ... reported as updated' ($r.log -match 'OK OpenCode desktop app updated to 2\.4\.2') $r.log
+  foreach ($dv in '2.4.2', '2.5.0') {
+    $case = "b6-$dv"; Plant $case 'profile\.opencode\bin' 'v2'
+    $r = Run-Case $case @('<c>\profile\.opencode\bin') "@([pscustomobject]@{ DisplayName = 'OpenCode $dv'; DisplayVersion = '$dv'; QuietUninstallString = '""C:\u\Programs\ai.opencode.desktop\Uninstall OpenCode.exe"" /currentuser /S' })"
+    Check "B6 desktop app $($dv): kept, nothing downloaded or run" ($r.dl.Count -eq 0 -and $r.runs.Count -eq 0 -and $r.log -match "OK OpenCode desktop app version $([regex]::Escape($dv)) already installed") "$($r.dl -join ' ') / $($r.runs -join ' | ') / $($r.log)"
+  }
+  # B7: a student's own older app (not in the record): updated, but not recorded as the setup's
+  Plant 'b7' 'profile\.opencode\bin' 'v2'
+  $r = Run-Case 'b7' @('<c>\profile\.opencode\bin') "@($v1app)"
+  Check 'B7 the student''s own 1.x app: updated, not recorded as the setup''s' (($r.runs -match '/S$').Count -eq 2 -and ($r.rec -notcontains "core`tapp`tOpenCode*")) "$($r.runs -join ' | ') / $($r.rec -join ' | ')"
+} finally {
+  if ($env:USERPROFILE0) { $env:USERPROFILE = $env:USERPROFILE0; Remove-Item Env:\USERPROFILE0 }
+  Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+}
+"RESULT pass=$pass fail=$fail"
+exit $fail
