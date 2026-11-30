@@ -1,13 +1,25 @@
-// Admin alerts for the setup log box (admin email standard: an alert as each failed setup report
-// arrives, at most one per issue per 24 h and 10 a day). The digest is WEEKLY, every Monday (owner request
-// 2026-11-24, instead of the standard's 1st and 15th), with the anonymous install results of the week.
+// Admin alerts for the setup log box, admin email standard v2 (2026-11-29, owner: "only one email digest of all
+// issues together. no more than once a day"):
+//  - a failed setup report is only RECORDED on its issue (onFailedReport: no mail, no send);
+//  - the daily cron (src/index.js) mails every due issue in ONE mail (runDaily), guarded by an atomic daily claim;
+//  - on the 1st and 15th the fortnight digest replaces that mail (sendDigest), with the anonymous install results
+//    of the fortnight, and lists every open issue;
+//  - a quiet day sends nothing, ever (no "all clear"); only production is mailed (standard §6).
 // All state lives in the same KV namespace under "alerts/", next to the reports themselves.
 import { AwsClient } from "aws4fetch";
-import { fingerprint, shouldAlert, emailPolicy, renderIssueAlert, renderDigest } from "./admin-email.ts";
+import { fingerprint, emailPolicy, scrubIssue, renderIssueDigest, renderDigest } from "./admin-email.ts";
 
 export const APP = "freeAIsetup";
 const DAY_MS = 24 * 3600 * 1000;
 const STATE_TTL = 200 * 24 * 3600;   // a little longer than the reports themselves (180 days)
+// One issue mail a day (standard §5a): the claim must be older than 22 h (a daily cron a few seconds early still
+// counts the next day, and so does one that ran 2 h late yesterday), and an issue is mailed again only after the same time.
+export const CLAIM_MIN_MS = 22 * 3600 * 1000;
+// How an issue leaves the digest's "still open" list (d-b32af8): the log box cannot tell that a student's problem was
+// fixed, so an issue that has had no new report for 14 days (one fortnight digest) is marked resolved, and listed once
+// under "Resolved". A new report of the same issue reopens it and it is mailed again.
+export const RESOLVE_AFTER_MS = 14 * DAY_MS;
+export const isDigestDay = (now) => [1, 15].includes(now.getUTCDate());
 
 // "FAIL  Python step            ImportError: ..." lines: setup-report.txt, the Windows setup log, the installers' own
 // reports, and the Mac setup log (which indents them, may colour them and puts the detail in brackets).
@@ -244,8 +256,9 @@ export async function runDigest(env, now, send = sendEmail) {
   }
 }
 
-// Called after a failed report is stored. Never throws: the student's upload must succeed regardless.
-export async function onFailedReport(env, { key, platform, version, country, body, environment }, now = new Date(), send = sendEmail) {
+// Called after a failed report is stored. Only RECORDS it on its issue (standard §5: the error path never sends); the
+// daily mail (runDaily) reads the issues. Never throws: the student's upload must succeed regardless.
+export async function onFailedReport(env, { key, platform, version, country, body, environment }, now = new Date()) {
   const kv = env.LOGS;
   const meta = (await getJson(kv, "alerts/meta")) || {};
   try {
@@ -254,33 +267,13 @@ export async function onFailedReport(env, { key, platform, version, country, bod
     const stateKey = `alerts/state/${environment}/${probe}`;
     const state = await getJson(kv, stateKey);
     const issue = issueFor({ key, platform, version, country, body, environment, now, state, env });
-    const dayKey = `alerts/day/${now.toISOString().slice(0, 10)}`;
-    const today = (await getJson(kv, dayKey)) || { sent: 0, muted: [] };
-    const policy = emailPolicy(environment, env);
     const next = { fingerprint: issue.fingerprint, summary: issue.summary, firstSeen: issue.firstSeen, lastSeen: issue.lastSeen,
       count: issue.count, countSinceAlert: (state?.countSinceAlert || 0) + 1, lastAlertedAt: state?.lastAlertedAt || null,
-      lastKey: key, environment, platform, version };
-    let outcome = "recorded";
-    // Record the report on its issue BEFORE sending: a failed send must still leave it in the digest.
+      resolvedAt: null, lastKey: key, environment, platform, version, issue };
     await kv.put(stateKey, JSON.stringify(next), { expirationTtl: STATE_TTL });
-    if (policy.send && shouldAlert(issue.priority, state?.lastAlertedAt ? new Date(state.lastAlertedAt) : null, today.sent, now)) {
-      if (today.sent === 9) {   // the 10th email of the day says the cap is reached (standard §5)
-        issue.explanation += " Alert cap reached: this is the 10th alert email today; the rest go into the weekly digest.";
-      }
-      await send(env, renderIssueAlert(issue, { prefix: policy.prefix, folder: env.ADMIN_EMAIL_SESSION_FOLDER || "" }));
-      today.sent += 1; next.lastAlertedAt = now.toISOString(); next.countSinceAlert = 0;
-      meta.lastAlertSent = now.toISOString(); outcome = "emailed";
-      await kv.put(dayKey, JSON.stringify(today), { expirationTtl: 3 * 24 * 3600 });
-    } else if (policy.send && today.sent >= 10) {
-      if (!today.muted.includes(issue.fingerprint)) today.muted.push(issue.fingerprint);
-      await kv.put(dayKey, JSON.stringify(today), { expirationTtl: 3 * 24 * 3600 });
-      outcome = "muted (daily cap)";
-    } else if (policy.send) {
-      outcome = "muted (same issue alerted in the last 24 h)";
-    } else {
-      outcome = `not emailed (${environment}, non-production)`;
-    }
-    await kv.put(stateKey, JSON.stringify(next), { expirationTtl: STATE_TTL });
+    const policy = emailPolicy(environment, env);
+    const outcome = !policy.send ? `not emailed (${environment}, non-production)`
+      : state?.resolvedAt ? "recorded (reopened)" : "recorded";
     meta.lastReport = now.toISOString(); meta.lastOutcome = outcome;
     await kv.put("alerts/meta", JSON.stringify(meta));
     return outcome;
@@ -293,6 +286,84 @@ export async function onFailedReport(env, { key, platform, version, country, bod
   }
 }
 
+// An issue is due when it is open, P1-P3, and either never mailed or seen again since its last mail and outside the
+// 24 h repeat window (22 h: the standard's slack).
+export function isDue(s, now) {
+  if (!s || s.resolvedAt) return false;
+  const p = s.issue?.priority || "P2";
+  if (p === "P4") return false;
+  if (!s.lastAlertedAt) return true;
+  return new Date(s.lastSeen) > new Date(s.lastAlertedAt) && now - new Date(s.lastAlertedAt) >= CLAIM_MIN_MS;
+}
+// The issue as the mail shows it, with the counts of its record. A record written before 2026-11-30 holds no issue.
+function issueOf(s, env) {
+  const base = s.issue || { app: APP, priority: "P2", summary: s.summary, explanation: "A student's setup failed; open the report for the steps.", event: "setup failed",
+    message: `Latest report key ${s.lastKey}`, errorClass: s.platform, environment: s.environment, platform: "cloudflare worker", release: s.version,
+    fingerprint: s.fingerprint, adminLogUrl: env.ADMIN_LOG_URL || undefined };
+  return { ...base, firstSeen: s.firstSeen, lastSeen: s.lastSeen, count: s.count, countSinceLastAlert: s.lastAlertedAt ? s.countSinceAlert : undefined };
+}
+
+async function readStates(kv, environment) {
+  const out = [];
+  for (const k of await listAll(kv, `alerts/state/${environment}/`)) {
+    const s = await getJson(kv, k.name);
+    if (s) out.push({ key: k.name, s });
+  }
+  return out;
+}
+async function stampMailed(kv, due, now) {
+  for (const { key, s } of due) {
+    await kv.put(key, JSON.stringify({ ...s, lastAlertedAt: now.toISOString(), countSinceAlert: 0 }), { expirationTtl: STATE_TTL });
+  }
+}
+
+// The daily issue mail (standard §5a): every due issue of an environment in ONE mail. Nothing due = nothing sent and no
+// claim taken. The claim is a key that must be older than 22 h; it runs inside the AlertGate (one job at a time, on
+// strongly consistent storage), so two cron runs or a retry cannot both send. A failed send gives the claim back.
+export async function runDaily(env, now, send = sendEmail) {
+  const kv = env.LOGS;
+  const meta = (await getJson(kv, "alerts/meta")) || {};
+  meta.lastCron = now.toISOString();
+  const sent = {};
+  try {
+    if (isDigestDay(now)) { sent.skipped = "fortnight digest day: the digest lists the issues"; return sent; }
+    const envs = [...new Set((await listAll(kv, "alerts/state/")).map((k) => k.name.split("/")[2]))];
+    for (const environment of envs) {
+      const policy = emailPolicy(environment, env);
+      if (!policy.send) { sent[environment] = "not emailed (non-production)"; continue; }
+      const due = (await readStates(kv, environment)).filter((x) => isDue(x.s, now));
+      if (!due.length) { sent[environment] = "nothing due"; continue; }
+      const claimKey = `alerts/claim/${environment}`;
+      const prev = await kv.get(claimKey);
+      const prevAt = Date.parse(prev || "");
+      if (prevAt && now - prevAt < CLAIM_MIN_MS) { sent[environment] = "already mailed today"; continue; }
+      await kv.put(claimKey, now.toISOString(), { expirationTtl: 3 * 24 * 3600 });
+      try {
+        const mail = renderIssueDigest(APP, environment, due.map((x) => scrubIssue(issueOf(x.s, env))),
+          { prefix: policy.prefix, folder: env.ADMIN_EMAIL_SESSION_FOLDER || "", adminUrl: env.ADMIN_LOG_URL || undefined });
+        await send(env, mail);
+        await stampMailed(kv, due, now);
+        meta.lastAlertSent = now.toISOString(); meta.lastOutcome = "emailed";
+        sent[environment] = { issues: due.length, subject: mail.subject };
+      } catch (e) {
+        await kv.put(claimKey, prev || "none", { expirationTtl: 3 * 24 * 3600 });   // give the claim back: tomorrow's run retries
+        throw e;
+      }
+    }
+    return sent;
+  } catch (e) {
+    meta.lastError = `${now.toISOString()} daily mail: ${String((e && e.message) || e).slice(0, 300)}`;
+    meta.sendFailures = (meta.sendFailures || 0) + 1;
+    console.error(meta.lastError);
+    return { ...sent, error: meta.lastError };
+  } finally {
+    try { await kv.put("alerts/meta", JSON.stringify(meta)); } catch { /* KV down: nothing more we can do */ }
+  }
+}
+
+// What the cron runs: the fortnight digest on the 1st and 15th, the daily issue mail on every other day.
+export const runScheduled = (env, now, send = sendEmail) => (isDigestDay(now) ? runDigest(env, now, send) : runDaily(env, now, send));
+
 async function listAll(kv, prefix) {
   const keys = []; let cursor;
   do {
@@ -302,14 +373,14 @@ async function listAll(kv, prefix) {
   return keys;
 }
 
-// The digest covers whole UTC days: from the day of the previous digest (or 7 days back) up to, not including, the
+// The digest covers whole UTC days: from the day of the previous digest (or 14 days back) up to, not including, the
 // day it is sent, so two digests never count the same day-stamped report or install (review 2026-11-23).
 export function digestWindow(lastDigest, now) {
   const end = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
-  let start = lastDigest ? new Date(lastDigest) : new Date(end - 7 * DAY_MS);
+  let start = lastDigest ? new Date(lastDigest) : new Date(end - 14 * DAY_MS);
   start = Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate());
   // already sent today (a second run of the cron, or a retry): nothing new to cover; sending would repeat the
-  // previous week (Sol review 2026-11-24)
+  // previous fortnight (Sol review 2026-11-24)
   if (!(start < end)) return { start: new Date(end), end: new Date(end), days: [], already: true, notCovered: 0 };
   const wanted = start;
   start = Math.max(start, end - 35 * DAY_MS);   // never list more than 5 weeks of days: the rest is said, not dropped
@@ -353,7 +424,7 @@ export function summarizeResults(metas, env) {
     fingerprint: fingerprint(APP, "result failed", g.label), environment: "production",
     message: `Latest run key ${g.key}`, release: Object.keys(g.versions).join(", "), adminLogUrl: env.ADMIN_LOG_URL || undefined }));
   const tables = [
-    { title: "Install runs this week", rows: [
+    { title: "Install runs this fortnight", rows: [
       ["Runs", `${runs}: ${outcome.ok || 0} ok, ${outcome.failed || 0} failed, ${outcome.stopped || 0} stopped by the student`],
       ...platRows,
       ["First install / re-run / update / installer", ["first", "rerun", "update", "installer"].map((k) => by((m) => m.m)[k] || 0).join(" / ")],
@@ -375,11 +446,19 @@ export async function sendDigest(env, now = new Date(), send = sendEmail) {
   if (already) return { skipped: `already sent today (${meta.lastDigest})` };   // never the same week twice
   const reports = [];
   for (const day of days) for (const k of await listAll(kv, day + "/")) reports.push(k);
-  const states = [];
-  for (const k of await listAll(kv, "alerts/state/production/")) {
-    const s = await getJson(kv, k.name);
-    if (s && new Date(s.lastSeen) >= start) states.push(s);
+  // every issue record: an issue with no new report for 14 days is resolved now (listed once under "Resolved"); the
+  // rest is open, whenever it was last seen (d-b32af8)
+  const records = await readStates(kv, "production");
+  for (const r of records) {
+    if (!r.s.resolvedAt && now - new Date(r.s.lastSeen) >= RESOLVE_AFTER_MS) {
+      r.s = { ...r.s, resolvedAt: now.toISOString() };
+      await kv.put(r.key, JSON.stringify(r.s), { expirationTtl: STATE_TTL });
+    }
   }
+  const states = records.filter((r) => !r.s.resolvedAt).map((r) => r.s);
+  const resolved = records.filter((r) => r.s.resolvedAt && new Date(r.s.resolvedAt) >= start)
+    .map((r) => ({ summary: r.s.summary, fingerprint: r.s.fingerprint, resolvedAt: r.s.resolvedAt }));
+  const opened = records.filter((r) => new Date(r.s.firstSeen) >= start && new Date(r.s.firstSeen) < end).length;   // opened in the days covered; "still open" is as of the send
   // successful installs counted by setups from before 2026-11-24 (stats/production/<day>/<platform>/<id>)
   const installs = {}; let installTotal = 0;
   for (const day of days) {
@@ -393,18 +472,19 @@ export async function sendDigest(env, now = new Date(), send = sendEmail) {
   const R = summarizeResults(metas, env);
   const by = (f) => reports.reduce((m, k) => { const v = f(k); m[v] = (m[v] || 0) + 1; return m; }, {});
   const plat = by((k) => k.name.split("/")[1]); const res = by((k) => k.name.split("/")[2]);
-  const open = [...states.map((s) => ({ app: APP, priority: "P2", summary: s.summary, explanation: "", event: "setup failed",
-    firstSeen: s.firstSeen, lastSeen: s.lastSeen, count: s.count, fingerprint: s.fingerprint, environment: "production",
-    message: `Latest report key ${s.lastKey}`, release: s.version, adminLogUrl: env.ADMIN_LOG_URL || undefined })), ...R.cards];
+  const open = [...states.map((s) => scrubIssue(issueOf(s, env))), ...R.cards];
   const fmt = (o) => Object.entries(o).map(([k, v]) => `${k} ${v}`).join(", ") || "none";
   const firstDay = days[0], lastDay = days[days.length - 1];
   const digest = renderDigest({
     app: APP, environment: "production",
     // the window ends at the UTC midnight that starts today, so the last day covered is yesterday; the renderer shows
     // dates in Vienna time, where 23:59 UTC is already the next day, so periodEnd is the START of the last day covered
-    periodStart: start.toISOString(), periodEnd: new Date(end.getTime() - DAY_MS).toISOString(), period: "weekly",
-    open, resolved: [], noise: [],
+    periodStart: start.toISOString(), periodEnd: new Date(end.getTime() - DAY_MS).toISOString(),
+    open, resolved, noise: [],
     numbers: [
+      { label: "Issues opened", value: opened },
+      { label: "Issues resolved", value: resolved.length },
+      { label: "Issues still open", value: states.length },
       { label: "Setup runs", value: R.runs },
       { label: "Successful", value: R.ok },
       { label: "Failed", value: R.failed },
@@ -429,11 +509,18 @@ export async function sendDigest(env, now = new Date(), send = sendEmail) {
       { label: "Digest cron last run", value: meta.lastCron || "none (first digest)" },
       { label: "Previous digest", value: meta.lastDigest || "none (first digest)" },
       { label: "Days covered", value: `${firstDay} to ${lastDay} (UTC, whole days)${notCovered ? `; ${notCovered} earlier day(s) since the previous digest NOT covered (more than 5 weeks)` : ""}` },
-      { label: "Resolved issues", value: "not tracked by the log box; fixes are tracked in TODO.md" },
+      { label: "Resolved issues", value: "an issue with no new report for 14 days counts as resolved; a new report reopens it (fixes themselves are tracked in TODO.md)" },
     ],
     adminUrl: env.ADMIN_LOG_URL || undefined,
   }, { folder: env.ADMIN_EMAIL_SESSION_FOLDER || "" });
-  await send(env, digest);
+  // the digest lists every open issue, so it also counts as the day's issue mail (standard §5a): after the send, the due
+  // issues are stamped mailed and the day's claim is taken, so the daily mail does not repeat them
+  const claimKey = "alerts/claim/production";
+  const prevClaim = await kv.get(claimKey);
+  await kv.put(claimKey, now.toISOString(), { expirationTtl: 3 * 24 * 3600 });
+  try { await send(env, digest); }
+  catch (e) { await kv.put(claimKey, prevClaim || "none", { expirationTtl: 3 * 24 * 3600 }); throw e; }
+  await stampMailed(kv, records.filter((r) => isDue(r.s, now)), now);
   meta.lastDigest = now.toISOString(); meta.lastCron = now.toISOString();
   await kv.put("alerts/meta", JSON.stringify(meta));
   return { reports: reports.length, issues: states.length + R.failedSteps, installs: installTotal, runs: R.runs, ok: R.ok, failed: R.failed, subject: digest.subject };

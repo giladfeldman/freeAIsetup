@@ -1,12 +1,17 @@
 /**
  * Admin-email renderer (shared reference copy, STANDARD_VERSION below). Pure functions,
  * no dependencies. index.js wires KV storage and Amazon SES around it.
- * Local change 2026-11-24 (owner request: a WEEKLY digest for this project): DigestInput.period, .tables and
- * .promptLines; the issue-alert footer says "the next digest" instead of "the fortnight digest".
+ *
+ * Synced from the shared reference renderer 2026-11-30 (STANDARD_VERSION 2). Local changes, all marked "local":
+ *  - DigestInput.tables and .promptLines (the install-result tables of the fortnight digest, src/alerts.js);
+ *  - headChars(): cut at 300 characters by code points; a plain .slice(0, 300) can leave half an emoji, and
+ *    encodeURIComponent then throws (the alert email fails);
+ *  - dayMonth(): "d Mon" with fixed English month names; toLocaleDateString("en-GB") prints "Sept" on newer ICU;
+ *  - renderIssueDigest's plain-text part carries the importance line, as the HTML does (standard §3: same content).
  */
 import { createHash } from "node:crypto";
 
-export const STANDARD_VERSION = 1;
+export const STANDARD_VERSION = 2;
 export const SESSION_URL_CAP = 1900;
 
 export type Priority = "P1" | "P2" | "P3" | "P4";
@@ -65,9 +70,39 @@ export interface DigestInput {
   numbers: { label: string; value: string | number }[];  // from the DB only
   alertingHealth: { label: string; value: string }[];
   adminUrl?: string;
-  period?: "weekly" | "fortnight";                         // default fortnight (the standard)
-  tables?: { title: string; rows: [string, string][] }[];  // extra sections after the headline numbers
-  promptLines?: string[];                                  // extra lines for the whole-digest session prompt
+  tables?: { title: string; rows: [string, string][] }[];  // local: extra sections after the headline numbers
+  promptLines?: string[];                                  // local: extra lines for the whole-digest session prompt
+}
+
+/** local: first n characters by code point, so a cut never leaves half an emoji (encodeURIComponent throws on that). */
+export function headChars(s: string, n: number): string { return Array.from(s).slice(0, n).join(""); }
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** local: "5 Sep" in Vienna time, the same on every ICU version. */
+export function dayMonth(iso: string): string {
+  const p = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "numeric", timeZone: "Europe/Vienna" }).formatToParts(new Date(iso));
+  const get = (t: string) => Number(p.find((x) => x.type === t)?.value);
+  return `${get("day")} ${MONTHS[get("month") - 1]}`;
+}
+
+/** STANDARD section 7b: one group of findings in a monthly review. */
+export interface ReviewGroup {
+  issue: AdminIssue;
+  facts: [string, string][];    // extra per-group lines (statuses, reasons, pointers)
+  sessionLines?: string[];      // extra prompt lines (how to pull the evidence)
+}
+
+/** STANDARD section 7b: monthly findings review. Never sent with zero groups. */
+export interface MonthlyReviewInput {
+  app: string;
+  environment: string;
+  month: string;                // YYYY-MM
+  source: string;               // what was reviewed, e.g. "the opt-in usage log"
+  intro: string;                // plain 2-3 sentences: what these groups are and are not
+  numbers: { label: string; value: string | number }[];
+  groups: ReviewGroup[];
+  note?: string;
+  adminUrl?: string;
+  wholeSessionLines?: string[];
 }
 
 // ---------------------------------------------------------------- helpers
@@ -129,6 +164,8 @@ export function shouldAlert(p: Priority, lastAlertedAt: Date | null,
 export function environmentLabel(env: Record<string, string | undefined> = process.env): string {
   if (env.VERCEL_ENV) return env.VERCEL_ENV;
   if (env.RAILWAY_ENVIRONMENT_NAME) return env.RAILWAY_ENVIRONMENT_NAME;
+  // Legacy: the R worker ran on Render until 2026-11-18. Kept so a Render fallback
+  // deploy still labels itself; harmless on Railway (checked above).
   if (env.RENDER) return env.IS_PULL_REQUEST === "true" ? "preview" : "production";
   return "local";
 }
@@ -153,11 +190,11 @@ export function sessionPrompt(i: AdminIssue): string {
     `${origin} from ${i.app} (${i.priority} ${PRIORITY_LABEL[i.priority]}), alerted ${new Date().toISOString()}.`,
     `Summary: ${i.summary}`,
     `Event: ${i.event} | Fingerprint: ${i.fingerprint} | Count: ${i.count} since ${i.firstSeen} | Release: ${i.release ?? "not recorded"}`,
-    `Error: ${(i.message ?? "not recorded").slice(0, 300)}`,
+    `Error: ${headChars(i.message ?? "not recorded", 300)}`,
     `Stack top: ${stackTop || "not recorded"}`,
     `Admin log: ${i.adminLogUrl ?? "not recorded"}`,
     "Investigate per the never-guess rule: reproduce locally first (never debug against production),",
-    "find the root cause, fix it with a test, then /ship. If it is not a real issue, say why and log it.",
+    "find the root cause, fix it with a test, then /release. If it is not a real issue, say why and log it.",
   ].join("\n");
 }
 
@@ -250,7 +287,7 @@ export function renderIssueAlert(i: AdminIssue, opts: { prefix?: string; folder?
     section("Priority and importance", `<div class="ink" style="color:${COLOR[i.priority]};font-weight:700;">${i.priority} ${label}</div><div class="ink" style="color:${INK};font-size:13.5px;margin-top:4px;">${esc(importanceLine(i.importance))}</div>`) +
     section("Suggested first step", `<div class="ink" style="color:${INK};">${esc(i.suggestedStep ?? "Open the session below; it will reproduce the error locally first.")}</div>${btns}`) +
     section("Error details", rows(details) + stack);
-  const footer = `${esc(i.app)} · ${esc(i.environment)} · admin email standard v${STANDARD_VERSION}<br>${i.priority} alert. This issue is muted for 24 h; further occurrences are counted and appear in the next alert or the next digest.${(opts.folder ?? process.env.ADMIN_EMAIL_SESSION_FOLDER) ? "" : "<br>ADMIN_EMAIL_SESSION_FOLDER is not set, so the session button opens without a project folder."}`;
+  const footer = `${esc(i.app)} · ${esc(i.environment)} · admin email standard v${STANDARD_VERSION}<br>${i.priority} alert. This issue is muted for 24 h; further occurrences are counted and appear in the next alert or the fortnight digest.${(opts.folder ?? process.env.ADMIN_EMAIL_SESSION_FOLDER) ? "" : "<br>ADMIN_EMAIL_SESSION_FOLDER is not set, so the session button opens without a project folder."}`;
   const html = page(subjectFor(i, prefix), COLOR[i.priority], `${i.priority} ${label} · ${i.app}`, i.summary, sections, footer, banner);
   const text = [
     banner, subjectFor(i, prefix), "", "WHAT HAPPENED", i.explanation, "",
@@ -274,12 +311,10 @@ export function renderDigest(d: DigestInput, opts: { prefix?: string; folder?: s
   const p2 = open.filter((i) => i.priority === "P2").length;
   const worst = open[0]?.priority;
   const verdict = !open.length ? "all quiet" : (p1 || p2) ? "action required" : "needs attention";
-  const fmt = (s: string) => new Date(s).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "Europe/Vienna" });
-  const weekly = d.period === "weekly";
-  const Period = weekly ? "Weekly" : "Fortnight", period = weekly ? "weekly" : "fortnight";
-  const subject = `${prefix}[${d.app}] ${Period} digest ${fmt(d.periodStart)}–${fmt(d.periodEnd)}: ${open.length} open issue${open.length === 1 ? "" : "s"} (${p1} P1, ${p2} P2) · ${verdict}`;
+  const fmt = dayMonth;
+  const subject = `${prefix}[${d.app}] Fortnight digest ${fmt(d.periodStart)}–${fmt(d.periodEnd)}: ${open.length} open issue${open.length === 1 ? "" : "s"} (${p1} P1, ${p2} P2) · ${verdict}`;
   const cards = open.map((i) => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width:100%;margin:0 0 10px 0;border:1px solid ${LINE};"><tr><td width="5" bgcolor="${COLOR[i.priority]}" style="background:${COLOR[i.priority]};width:5px;padding:0;font-size:1px;">&nbsp;</td><td class="card" bgcolor="${CARD}" style="background:${CARD};padding:10px 14px;"><span style="color:${COLOR[i.priority]};font-weight:700;font-size:12px;">${i.priority} ${PRIORITY_LABEL[i.priority]}</span><div class="ink" style="color:${INK};font-size:14.5px;">${esc(i.summary)}</div><div class="muted" style="color:${SUB};font-size:12.5px;">${esc(i.event)} · ${i.count}× · first ${esc(i.firstSeen)} · last ${esc(i.lastSeen)} · ${esc(i.fingerprint)}</div>${button(sessionUrl(sessionPrompt(i), folder), "Start a session on this issue", true)}${clear}</td></tr></table>`).join("");
-  const wholePrompt = `${Period} admin digest for ${d.app}, ${d.periodStart} to ${d.periodEnd}: ${open.length} open issues (${p1} P1, ${p2} P2).\n` +
+  const wholePrompt = `Fortnight admin digest for ${d.app}, ${d.periodStart} to ${d.periodEnd}: ${open.length} open issues (${p1} P1, ${p2} P2).\n` +
     (d.promptLines?.length ? d.promptLines.join("\n") + "\n" : "") +
     open.slice(0, 15).map((i) => `- ${i.priority} ${i.summary} [${i.fingerprint}] ${i.count}x`).join("\n") +
     `\nAdmin: ${d.adminUrl ?? "not recorded"}\nTriage these per the never-guess rule; reproduce locally, fix or log each to TODO.md with debt.py.`;
@@ -288,13 +323,13 @@ export function renderDigest(d: DigestInput, opts: { prefix?: string; folder?: s
     section("Headline numbers", nums) +
     (d.tables ?? []).map((t) => section(t.title, t.rows.length ? rows(t.rows) : `<div class="muted" style="color:${SUB};">none</div>`)).join("") +
     section(`Still open (${open.length})`, cards || `<div class="ink" style="color:${COLOR.OK};">No open issues. The alerting is alive — this digest is its proof.</div>`) +
-    section(`Resolved this ${weekly ? "week" : "fortnight"} (${d.resolved.length})`, d.resolved.length ? `<ul style="margin:0;padding-left:18px;">${d.resolved.map((r) => `<li class="ink" style="color:${INK};">${esc(r.summary)} <span class="muted" style="color:${SUB};font-size:12px;">${esc(r.fingerprint)} · ${esc(r.resolvedAt)}</span></li>`).join("")}</ul>` : "") +
+    section(`Resolved this fortnight (${d.resolved.length})`, d.resolved.length ? `<ul style="margin:0;padding-left:18px;">${d.resolved.map((r) => `<li class="ink" style="color:${INK};">${esc(r.summary)} <span class="muted" style="color:${SUB};font-size:12px;">${esc(r.fingerprint)} · ${esc(r.resolvedAt)}</span></li>`).join("")}</ul>` : "") +
     section("Low-priority noise (P4)", d.noise.length ? rows(d.noise.slice(0, 15).map((n) => [n.event, `${n.count}×`])) : "") +
     section("Health of the alerting itself", rows(d.alertingHealth.map((h) => [h.label, h.value]))) +
     section("Act on this digest", button(sessionUrl(wholePrompt, folder), "Start a session on this whole digest", true) + (d.adminUrl ? button(d.adminUrl, "Open admin") : "") + clear);
   const band = worst ? COLOR[worst] : COLOR.OK;
-  const html = page(subject, band, `${d.app} · ${period} digest`, `${fmt(d.periodStart)}–${fmt(d.periodEnd)} · ${verdict}`, sections,
-    `${esc(d.app)} · ${esc(d.environment)} · admin email standard v${STANDARD_VERSION}<br>${weekly ? "Sent every Monday" : "Sent on the 1st and 15th of each month"}. Issues are emailed as they happen; this digest covers everything else.`,
+  const html = page(subject, band, `${d.app} · fortnight digest`, `${fmt(d.periodStart)}–${fmt(d.periodEnd)} · ${verdict}`, sections,
+    `${esc(d.app)} · ${esc(d.environment)} · admin email standard v${STANDARD_VERSION}<br>Sent on the 1st and 15th of each month. Other days, issues arrive together in at most one mail a day; this digest lists every open issue.`,
     prefix ? `${prefix.trim()} — not a production digest.` : "");
   const text = [subject, "", "HEADLINE NUMBERS", ...d.numbers.map((n) => `${n.label}: ${n.value}`), "",
     ...(d.tables ?? []).flatMap((t) => [t.title.toUpperCase(), ...(t.rows.length ? t.rows.map(([k, v]) => `${k}: ${v}`) : ["none"]), ""]),
@@ -303,5 +338,138 @@ export function renderDigest(d: DigestInput, opts: { prefix?: string; folder?: s
     "", "LOW-PRIORITY NOISE", ...d.noise.slice(0, 15).map((n) => `${n.event}: ${n.count}x`),
     "", "ALERTING HEALTH", ...d.alertingHealth.map((h) => `${h.label}: ${h.value}`),
     "", `Start a session on this digest: ${sessionUrl(wholePrompt, folder)}`].join("\n");
+  return { subject, html, text };
+}
+
+/** Session prompt for one monthly-review group. Evidence lines come before the
+ *  examples so sessionUrl's trimming (from the end) drops pointers first. */
+export function reviewGroupPrompt(r: ReviewGroup, month: string, environment: string): string {
+  const i = r.issue;
+  const origin = environment === "production" ? "Monthly review finding" : `${environment.toUpperCase()} monthly review finding (NOT production)`;
+  return [
+    `${origin} from ${i.app} (${i.priority} ${PRIORITY_LABEL[i.priority]}), month ${month}.`,
+    `Summary: ${i.summary}`,
+    `Event: ${i.event} | Fingerprint: ${i.fingerprint} | Count: ${i.count} from ${i.firstSeen} to ${i.lastSeen} | Release: ${i.release ?? "not recorded"}`,
+    `Detail: ${headChars(i.message ?? "not recorded", 300)}`,
+    "This is a candidate, not a confirmed defect. Decide per the never-guess rule: reproduce locally first (never debug against production);",
+    "if the app is wrong, fix the class with regression tests, then /release; if the source is right to be flagged, say why. Log anything unfixed with debt.py.",
+    ...(r.sessionLines ?? []),
+    ...r.facts.map(([k, v]) => `${k}: ${v}`),
+    `Admin log: ${i.adminLogUrl ?? "not recorded"}`,
+  ].join("\n");
+}
+
+export function renderMonthlyReview(d: MonthlyReviewInput, opts: { prefix?: string; folder?: string } = {}):
+  { subject: string; html: string; text: string } {
+  const prefix = opts.prefix ?? "";
+  const folder = opts.folder ?? process.env.ADMIN_EMAIL_SESSION_FOLDER;
+  const order: Priority[] = ["P1", "P2", "P3", "P4"];
+  const groups = d.groups.map((g) => ({ ...g, issue: scrubIssue(g.issue), facts: g.facts.map(([k, v]) => [k, redactEmails(v)] as [string, string]) })).sort((a, b) => order.indexOf(a.issue.priority) - order.indexOf(b.issue.priority));
+  const p1 = groups.filter((g) => g.issue.priority === "P1").length;
+  const p2 = groups.filter((g) => g.issue.priority === "P2").length;
+  const verdict = (p1 || p2) ? "action required" : "needs attention";
+  const monthLabel = `${MONTHS[Number(d.month.slice(5, 7)) - 1]} ${d.month.slice(0, 4)}`;
+  const subject = `${prefix}[${d.app}] Monthly review ${monthLabel}: ${groups.length} issue group${groups.length === 1 ? "" : "s"} (${p1} P1, ${p2} P2) · ${verdict}`;
+  const urls = groups.map((g) => sessionUrl(reviewGroupPrompt(g, d.month, d.environment), folder));
+  const cards = groups.map((g, idx) => {
+    const i = g.issue;
+    return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width:100%;margin:0 0 10px 0;border:1px solid ${LINE};"><tr><td width="5" bgcolor="${COLOR[i.priority]}" style="background:${COLOR[i.priority]};width:5px;padding:0;font-size:1px;">&nbsp;</td><td class="card" bgcolor="${CARD}" style="background:${CARD};padding:10px 14px;"><span style="color:${COLOR[i.priority]};font-weight:700;font-size:12px;">${i.priority} ${PRIORITY_LABEL[i.priority]}</span><div class="ink" style="color:${INK};font-size:14.5px;">${esc(i.summary)}</div><div class="ink" style="color:${INK};font-size:13px;margin:4px 0;">${esc(i.explanation)}</div>` +
+      rows([["Rows", `${i.count} · first ${i.firstSeen} · last ${i.lastSeen}`], ...g.facts, ["Fingerprint", i.fingerprint], ["Suggested first step", i.suggestedStep ?? ""]]) +
+      `${button(urls[idx], "Start a Claude Code session on this group", true)}${clear}</td></tr></table>`;
+  }).join("");
+  const wholePrompt = [
+    `Monthly review of ${d.source} for ${d.app}, ${d.month}: ${groups.length} issue groups (${p1} P1, ${p2} P2).`,
+    "Triage each group per the never-guess rule: reproduce locally, fix the class or log it to TODO.md with debt.py.",
+    ...(d.wholeSessionLines ?? []),
+    ...groups.slice(0, 15).map((g) => `- ${g.issue.priority} ${g.issue.summary} [${g.issue.fingerprint}] ${g.issue.count}x`),
+    `Admin: ${d.adminUrl ?? "not recorded"}`,
+  ].join("\n");
+  const nums = d.numbers.map((n) => `<table role="presentation" cellpadding="0" cellspacing="0" align="left" style="margin:0 24px 10px 0;"><tr><td><div class="muted" style="font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:${SUB};">${esc(n.label)}</div><div class="ink" style="font-size:22px;font-weight:600;color:${INK};">${esc(n.value)}</div></td></tr></table>`).join("") + clear;
+  const sections =
+    section("What this is", `<div class="ink" style="color:${INK};">${esc(d.intro)}</div>`) +
+    section("Headline numbers", nums) +
+    section(`Issue groups (${groups.length})`, cards) +
+    section("Act on this review", button(sessionUrl(wholePrompt, folder), "Start a session on this whole review", true) + (d.adminUrl ? button(d.adminUrl, "Open admin log") : "") + clear +
+      (d.note ? `<div class="muted" style="color:${SUB};font-size:12.5px;margin-top:8px;">${esc(d.note)}</div>` : ""));
+  const band = groups[0] ? COLOR[groups[0].issue.priority] : COLOR.OK;
+  const html = page(subject, band, `${d.app} · monthly review`, `${monthLabel} · ${d.source} · ${verdict}`, sections,
+    `${esc(d.app)} · ${esc(d.environment)} · admin email standard v${STANDARD_VERSION}<br>Sent on the 1st of each month, only when the month has findings. Issue alerts and the fortnight digest are unchanged.${folder ? "" : "<br>ADMIN_EMAIL_SESSION_FOLDER is not set, so the session buttons open without a project folder."}`,
+    prefix ? `${prefix.trim()} — not a production review.` : "");
+  const text = [prefix ? `${prefix.trim()} — not a production review.` : "", subject, "", "WHAT THIS IS", d.intro, "",
+    "HEADLINE NUMBERS", ...d.numbers.map((n) => `${n.label}: ${n.value}`), "",
+    `ISSUE GROUPS (${groups.length})`,
+    ...groups.flatMap((g, idx) => [
+      `${g.issue.priority} ${PRIORITY_LABEL[g.issue.priority]} ${g.issue.summary} [${g.issue.fingerprint}] ${g.issue.count}x`,
+      `  ${g.issue.explanation}`,
+      ...g.facts.map(([k, v]) => `  ${k}: ${v}`),
+      `  Suggested first step: ${g.issue.suggestedStep ?? "not recorded"}`,
+      `  Start a session on this group: ${urls[idx]}`, ""]),
+    d.note ?? "", "", `Start a session on this whole review: ${sessionUrl(wholePrompt, folder)}`,
+    d.adminUrl ? `Admin log: ${d.adminUrl}` : ""].join("\n");
+  return { subject, html, text };
+}
+
+// ---------------------------------------------------------------- one daily issue mail
+/**
+ * ONE mail listing every issue waiting to be reported (owner, 2026-11-29: "only one email
+ * digest of all issues together. no more than once a day."). Replaces one mail per issue.
+ * Issues with the same summary are shown once, with their counts added (one failed board
+ * writes two failure records; they are one problem to the reader).
+ */
+export function groupIssuesBySummary(issues: AdminIssue[]): AdminIssue[] {
+  const order: Priority[] = ["P1", "P2", "P3", "P4"];
+  const by = new Map<string, AdminIssue>();
+  for (const i of issues) {
+    const prev = by.get(i.summary);
+    if (!prev) { by.set(i.summary, { ...i }); continue; }
+    const worst = order.indexOf(i.priority) < order.indexOf(prev.priority) ? i : prev;
+    by.set(i.summary, {
+      ...worst,
+      count: prev.count + i.count,
+      countSinceLastAlert: (prev.countSinceLastAlert ?? 0) + (i.countSinceLastAlert ?? 0) || undefined,
+      firstSeen: prev.firstSeen < i.firstSeen ? prev.firstSeen : i.firstSeen,
+      lastSeen: prev.lastSeen > i.lastSeen ? prev.lastSeen : i.lastSeen,
+      message: [prev.message, i.message].filter(Boolean).join(" | ").slice(0, 600),
+    });
+  }
+  return [...by.values()].sort((a, b) => order.indexOf(a.priority) - order.indexOf(b.priority));
+}
+
+export function renderIssueDigest(app: string, environment: string, issuesIn: AdminIssue[],
+  opts: { prefix?: string; folder?: string; adminUrl?: string } = {}):
+  { subject: string; html: string; text: string } {
+  const prefix = opts.prefix ?? "";
+  const folder = opts.folder ?? process.env.ADMIN_EMAIL_SESSION_FOLDER;
+  const issues = groupIssuesBySummary(issuesIn);
+  const n = (p: Priority) => issues.filter((i) => i.priority === p).length;
+  const worst = issues[0]?.priority ?? "P3";
+  const counts = (["P1", "P2", "P3"] as Priority[]).filter((p) => n(p)).map((p) => `${n(p)} ${p}`).join(", ");
+  const subject = `${prefix}[${worst} ${PRIORITY_LABEL[worst]}] ${app} · ${issues.length} issue${issues.length === 1 ? "" : "s"} today (${counts})`.slice(0, 180);
+  const cards = issues.map((i) => {
+    const seen = `${i.count}× since ${i.firstSeen.slice(0, 10)}, last ${i.lastSeen.slice(0, 16).replace("T", " ")} UTC`;
+    return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width:100%;margin:0 0 10px 0;border:1px solid ${LINE};"><tr><td width="5" bgcolor="${COLOR[i.priority]}" style="background:${COLOR[i.priority]};width:5px;padding:0;font-size:1px;">&nbsp;</td><td class="card" bgcolor="${CARD}" style="background:${CARD};padding:10px 14px;">` +
+      `<span style="color:${COLOR[i.priority]};font-weight:700;font-size:12px;">${i.priority} ${PRIORITY_LABEL[i.priority]}</span>` +
+      `<div class="ink" style="color:${INK};font-size:15px;font-weight:600;">${esc(i.summary)}</div>` +
+      `<div class="ink" style="color:${INK};font-size:13.5px;margin-top:4px;">${esc(i.explanation)}</div>` +
+      (i.suggestedStep ? `<div class="ink" style="color:${INK};font-size:13.5px;margin-top:4px;"><b>First step:</b> ${esc(i.suggestedStep)}</div>` : "") +
+      `<div class="muted" style="color:${SUB};font-size:12px;margin-top:4px;">${esc(importanceLine(i.importance))}<br>${esc(seen)} · ${esc(i.event)} · ${esc(i.fingerprint)}</div>` +
+      button(sessionUrl(sessionPrompt(i), folder), "Start a session on this issue", true) +
+      (i.adminLogUrl ? button(i.adminLogUrl, "Open admin log") : "") + clear +
+      `</td></tr></table>`;
+  }).join("");
+  const wholePrompt = `Daily issue mail for ${app}: ${issues.length} issues (${counts}).\n` +
+    issues.slice(0, 15).map((i) => `- ${i.priority} ${i.summary} [${i.fingerprint}] ${i.count}x`).join("\n") +
+    `\nAdmin: ${opts.adminUrl ?? "not recorded"}\nInvestigate per the never-guess rule: reproduce locally first, fix each with a test or log it to TODO.md with debt.py.`;
+  const sections =
+    section(`Issues (${issues.length})`, cards) +
+    section("Act on all of them", button(sessionUrl(wholePrompt, folder), "Start one session on all of these", true) + (opts.adminUrl ? button(opts.adminUrl, "Open admin") : "") + clear);
+  const footer = `${esc(app)} · ${esc(environment)} · admin email standard v${STANDARD_VERSION}<br>At most one mail like this a day, listing every issue seen since the last one. An issue that keeps happening appears again the next day (long-running drain alarms weekly).`;
+  const html = page(subject, COLOR[worst], `${app} · ${issues.length} issue${issues.length === 1 ? "" : "s"}`, counts, sections, footer,
+    prefix ? `${prefix.trim()} — not a production mail.` : "");
+  const text = [subject, "",
+    ...issues.flatMap((i) => [`${i.priority} ${PRIORITY_LABEL[i.priority]}: ${i.summary}`, i.explanation,
+      i.suggestedStep ? `First step: ${i.suggestedStep}` : "", importanceLine(i.importance), `${i.count}x since ${i.firstSeen} [${i.fingerprint}]`,
+      `Session: ${sessionUrl(sessionPrompt(i), folder)}`, ""]),
+    `Start one session on all of these: ${sessionUrl(wholePrompt, folder)}`].filter((l) => l !== undefined).join("\n");
   return { subject, html, text };
 }

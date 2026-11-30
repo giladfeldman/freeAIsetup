@@ -2,7 +2,7 @@
 // Write-only: there is no way to read logs through this address. The teacher reads them with
 // `wrangler kv key list/get` using his own Cloudflare login (see README.md).
 // A failed report also triggers an admin alert email (src/alerts.js).
-import { onFailedReport, environmentOf, runDigest, countKey, COUNT_TTL, COUNT_DAY_CAP, sendEmail, makeQueue, consistentKv,
+import { onFailedReport, environmentOf, runDigest, runDaily, isDigestDay, countKey, COUNT_TTL, COUNT_DAY_CAP, sendEmail, makeQueue, consistentKv,
   normalizeResult, storeResult, RESULT_MAX_BYTES } from "./alerts.js";
 
 const MAX_BYTES = 1_500_000;         // a full setup log is ~100-400 KB
@@ -20,6 +20,7 @@ export class AlertGate {
     // a run's result goes to the raw store (its key is new every time, nothing reads it back at once); its daily cap
     // counter lives in this object's own storage, so two runs at once cannot both pass the cap
     const out = await this.queue(() => (job.kind === "digest" ? runDigest(env, now, this.send)
+      : job.kind === "daily" ? runDaily(env, now, this.send)
       : job.kind === "result" ? storeResult(this.env.LOGS, this.state.storage, job.args, now)
       : onFailedReport(env, job.args, now, this.send)));
     return new Response(typeof out === "string" ? out : JSON.stringify(out));
@@ -129,10 +130,11 @@ export default {
     return new Response(id + "\n", { headers: { "content-type": "text/plain" } });
   },
 
-  // Cron every Monday 06:00 UTC (wrangler.toml): the weekly digest (owner request 2026-11-24; the standard is fortnightly).
+  // Cron every day 06:00 UTC (wrangler.toml), admin email standard v2: on the 1st and 15th the fortnight digest, on every
+  // other day the one issue mail (sent only when an issue is due). Both run in the AlertGate, one job at a time.
   async scheduled(event, env, ctx) {
     const now = new Date(event.scheduledTime);
-    ctx.waitUntil(toGate(env, { kind: "digest", now: now.toISOString() })
-      .catch((e) => gateFailed(env, "digest gate", e)));
+    ctx.waitUntil(toGate(env, { kind: isDigestDay(now) ? "digest" : "daily", now: now.toISOString() })
+      .catch((e) => gateFailed(env, "scheduled gate", e)));
   },
 };

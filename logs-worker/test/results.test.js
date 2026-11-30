@@ -134,8 +134,9 @@ test("resultMeta stays under KV's 1,024-byte metadata limit and a '|' in a step 
 });
 
 test("digestWindow: whole UTC days before today, next window starts where the last ended, never over 35 days", () => {
-  const w1 = digestWindow(undefined, new Date("2026-11-16T06:00:00Z"));   // a Monday, first digest
-  assert.deepEqual(w1.days, ["2026-11-09", "2026-11-10", "2026-11-11", "2026-11-12", "2026-11-13", "2026-11-14", "2026-11-15"]);
+  const w1 = digestWindow(undefined, new Date("2026-11-16T06:00:00Z"));   // the first digest covers 14 days
+  assert.equal(w1.days.length, 14);
+  assert.equal(w1.days[0], "2026-11-02"); assert.equal(w1.days.at(-1), "2026-11-15");
   const w2 = digestWindow("2026-11-16T06:00:00Z", new Date("2026-11-23T06:00:05Z"));
   assert.equal(w2.days[0], "2026-11-16");           // no gap, no overlap with w1
   assert.equal(w2.days.at(-1), "2026-11-22");
@@ -149,7 +150,7 @@ test("digestWindow: whole UTC days before today, next window starts where the la
   assert.equal(w2.notCovered, 0);
 });
 
-test("the weekly digest: runs by outcome and platform, parts chosen, each part's result, failure cards with the run key", async () => {
+test("the fortnight digest: runs by outcome and platform, parts chosen, each part's result, failure cards with the run key", async () => {
   const env = gatedEnv(); const sent = []; const send = async (_e, m) => sent.push(m);
   const at = (iso, over) => storeResult(env.LOGS, env.gate.state.storage, { environment: "production", platform: over.platform || "windows",
     rec: normalizeResult(JSON.stringify(RUN(over)), over.platform || "windows").rec }, new Date(iso));
@@ -163,7 +164,7 @@ test("the weekly digest: runs by outcome and platform, parts chosen, each part's
   const r = await sendDigest(env, new Date("2026-11-23T06:00:00Z"), send);
   assert.equal(r.runs, 4); assert.equal(r.ok, 2); assert.equal(r.failed, 2);
   const t = sent[0].text;
-  assert.match(sent[0].subject, /Weekly digest/);
+  assert.match(sent[0].subject, /Fortnight digest/);
   assert.match(t, /Runs: 4: 2 ok, 2 failed, 0 stopped/);
   assert.match(t, /windows: 2 runs: 1 ok, 1 failed/);
   assert.match(t, /mac: 2 runs: 1 ok, 1 failed/);
@@ -172,7 +173,7 @@ test("the weekly digest: runs by outcome and platform, parts chosen, each part's
   assert.match(t, /r: ok 2, failed 2/);
   assert.match(t, /R packages: 2×/);
   assert.match(t, /R packages failed in 2 runs \(r; mac 1, windows 1\)/);
-  assert.match(sent[0].subject, /16 Nov.22 Nov/);   // the days covered, not the midnight after them
+  assert.match(sent[0].subject, /9 Nov.22 Nov/);   // the days covered, not the midnight after them
   // the latest run key is in the failure card's own session button, so that session can read the run
   assert.ok(sent[0].html.includes(encodeURIComponent("results/production/2026-11-20/mac/failed/")));
   assert.match(sent[0].html, /Start a session on this whole digest/);

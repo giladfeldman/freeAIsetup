@@ -6,6 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { onFailedReport, sendDigest, consistentKv, KEEP_LOCAL_MS } from "../src/alerts.js";
+import * as A from "../src/alerts.js";
 import worker, { AlertGate } from "../src/index.js";
 
 const tick = () => new Promise((r) => setTimeout(r, 5));
@@ -25,41 +26,33 @@ function memStorage() {   // the Durable Object's own storage
 const baseEnv = () => ({ LOGS: slowKv(), ADMIN_NOTIFY_EMAIL: "admin@example.org", ADMIN_EMAIL_SESSION_FOLDER: "C:\\proj" });
 const rep = (key, body = "FAIL  Python step            DLL load failed") =>
   ({ key, platform: "windows", version: "2026.11.13.1", country: "AT", body, environment: "production" });
-const NOW = "2026-11-13T10:00:00Z";
+const NOW = "2026-11-13T10:00:00Z";   // a Friday, not a digest day
+const DAILY_AT = "2026-11-14T06:00:00Z";
 
 // the two ways to run the same work; each returns { env, sent, report(args), digest() }
 function direct() {
   const env = baseEnv(); const sent = []; const send = async (_e, m) => { await tick(); sent.push(m); };
-  return { env, sent, report: (a) => onFailedReport(env, a, new Date(NOW), send), digest: () => sendDigest(env, new Date(NOW), send) };
+  return { env, sent, report: (a) => onFailedReport(env, a, new Date(NOW), send), digest: () => sendDigest(env, new Date(NOW), send), daily: () => A.runDaily(env, new Date(DAILY_AT), send) };
 }
 function gated() {
   const env = baseEnv(); const sent = [];
   const gate = new AlertGate({ storage: memStorage() }, env);
   gate.send = async (_e, m) => { await tick(); sent.push(m); };
   const call = (job) => gate.fetch(new Request("https://gate/", { method: "POST", body: JSON.stringify(job) })).then((r) => r.text());
-  return { env, sent, report: (a) => call({ kind: "report", args: a, now: NOW }), digest: () => call({ kind: "digest", now: NOW }) };
+  return { env, sent, report: (a) => call({ kind: "report", args: a, now: NOW }), digest: () => call({ kind: "digest", now: NOW }), daily: () => call({ kind: "daily", now: DAILY_AT }) };
 }
 const json = (env, k) => JSON.parse(env.LOGS.m.get(k) || "null");
 
 const CASES = {
-  "same failure twice at once: one alert email, not two": async (w) => {
-    await Promise.all([w.report(rep("k1")), w.report(rep("k2"))]);
-    return w.sent.length === 1;
-  },
   "same failure twice at once: the issue counts 2 occurrences": async (w) => {
     await Promise.all([w.report(rep("k1")), w.report(rep("k2"))]);
     const k = [...w.env.LOGS.m.keys()].find((x) => x.startsWith("alerts/state/production/"));
     return json(w.env, k).count === 2;
   },
-  "9 emails sent today, two new failures at once: only the 10th goes out": async (w) => {
-    await w.env.LOGS.put("alerts/day/2026-11-13", JSON.stringify({ sent: 9, muted: [] }));
-    await Promise.all([w.report(rep("a", "FAIL  StepA   broke")), w.report(rep("b", "FAIL  StepB   broke"))]);
-    return w.sent.length === 1 && json(w.env, "alerts/day/2026-11-13").sent === 10;
-  },
-  "cap reached, two new failures at once: both are listed as muted": async (w) => {
-    await w.env.LOGS.put("alerts/day/2026-11-13", JSON.stringify({ sent: 10, muted: [] }));
-    await Promise.all([w.report(rep("a", "FAIL  StepA   broke")), w.report(rep("b", "FAIL  StepB   broke"))]);
-    return json(w.env, "alerts/day/2026-11-13").muted.length === 2;
+  "two daily runs at once (two cron hosts, a retry): one mail, not two": async (w) => {
+    await w.report(rep("k1"));
+    await Promise.all([w.daily(), w.daily()]);
+    return w.sent.length === 1;
   },
   "the digest and a report at once: both keep what they wrote in alerts/meta": async (w) => {
     await Promise.all([w.digest(), w.report(rep("k1"))]);

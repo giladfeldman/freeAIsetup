@@ -4,7 +4,7 @@ compatibility_date = "2026-11-01"
 compatibility_flags = ["nodejs_compat"]
 workers_dev = true
 # Free plan only: Workers 100k requests/day, KV 1,000 writes/day. Over the limit, uploads fail; nothing is billed.
-# Each failed report uses up to 4 KV writes (report, issue state, day counter, alert status); each counted install 2.
+# Each failed report uses 3 KV writes (report, issue state, alert status); each counted install 2; the daily run 1-3.
 
 # EU only (2026-11-12): created with `wrangler kv namespace create freeaisetup-logs-eu --jurisdiction=eu`, so the
 # data is stored in the EU. A jurisdiction can only be set when a namespace is created. The earlier namespace
@@ -25,12 +25,13 @@ class_name = "AlertGate"
 tag = "v1"
 new_sqlite_classes = ["AlertGate"]
 
-# Admin alerts (admin email standard): an email per new failed report (src/alerts.js), and the weekly digest
-# every Monday at 06:00 UTC (07:00/08:00 in Innsbruck; owner request 2026-11-24, the standard is the 1st and 15th).
+# Admin alerts (admin email standard v2, src/alerts.js): a failed report is only recorded; ONE cron a day at 06:00 UTC
+# (07:00/08:00 in Innsbruck) sends the one issue mail when an issue is due, and on the 1st and 15th the fortnight digest
+# instead. A quiet day sends nothing. Cost: one cron run and a few KV reads a day on the free plan (no database to wake).
 # Secrets (wrangler secret put): ADMIN_NOTIFY_EMAIL, SES_FROM, SES_ACCESS_KEY_ID, SES_SECRET_ACCESS_KEY,
 # ADMIN_EMAIL_SESSION_FOLDER, ADMIN_LOG_URL. Without them the reports are still stored, and the failure is recorded.
 [triggers]
-crons = ["0 6 * * MON"]   # the weekly digest, every Monday 06:00 UTC
+crons = ["0 6 * * *"]   # every day 06:00 UTC: the issue mail, or the fortnight digest on the 1st and 15th
 
 [vars]
 SES_REGION = "eu-west-1"

@@ -43,7 +43,7 @@ Each run is one key, `results/<environment>/<day>/<platform>/<outcome>/<random 8
 the key's metadata (so the digest needs one listing, not one read per run), deleted after 400 days. At most 400
 runs are stored per day for each environment and platform; the counter lives in the `AlertGate` Durable Object,
 so two runs at once cannot both pass it. Past the cap the answer is `capped` and nothing is written.
-The weekly digest shows the runs of the week: successful and failed by platform and OS, the parts chosen,
+The fortnight digest (1st and 15th) shows the runs of the fortnight: successful and failed by platform and OS, the parts chosen,
 each part's result (ok, warned, failed, not reached), and the failures as cards with a Claude Code session button.
 A step that failed twice in one run counts as one run; "Distinct issues" counts every failed step, also those past
 the 10 cards shown. A second digest run on the same day sends nothing, and after more than 5 weeks without a digest
@@ -66,15 +66,20 @@ and that each run sends one result. Test hooks in the setups: `MS_TEST_FAIL_AT=p
 
 ## Admin alerts (email)
 
-Each failed report also sends the teacher an alert email (admin email standard): priority, what failed,
-the report key, and a button that opens a Claude Code session on it. The same failure is emailed at most
-once per 24 hours (later ones are counted), at most 10 alert emails a day. A digest of everything arrives
-every Monday (owner request 2026-11-24; the standard is fortnightly), even when quiet (it proves the alerts still work). Code: `src/alerts.js`;
-tests: `npm test` (no network). All alert work (each failed report and the digest) runs in one Durable Object,
-`AlertGate`, one job at a time, so two reports arriving together cannot both send an email, pass the daily cap or
-lose a count (`test/race.test.js`). It is created in the EU jurisdiction, sleeps when idle, and is part of the
-Workers Free plan. `wrangler dev` cannot set a jurisdiction, so locally it runs without one and says so in a warning. The deploy's own confirming upload (version `DEPLOY-CHECK`) is emailed
-like a student's, and its text says it is the deploy check.
+Admin email standard v2 (2026-11-29): a failed report is only **recorded** on its issue; nothing is mailed at that moment.
+One cron a day (06:00 UTC, Workers Free plan, no database to wake) then sends **one** mail listing every issue that is due
+(priority, what failed, the report key, a button that opens a Claude Code session on it; issues with the same summary
+are one entry with their counts added). An issue is due when it is new, or was seen again since it was last mailed and
+22 h or more have passed. A day with nothing due sends nothing (no "all clear"), and a second cron run the same day sends
+nothing (an atomic daily claim; a failed send gives it back). On the 1st and 15th the **fortnight digest** replaces that
+mail: it lists every open issue and the install results of the fortnight, even when quiet (it proves the alerts still
+work). An issue with no new report for 14 days counts as resolved (the digest lists it once under "Resolved"); a new report
+reopens it and it is mailed again. Code: `src/alerts.js` (`onFailedReport`, `runDaily`, `sendDigest`); tests: `npm test`
+(no network). All alert work runs in one Durable Object, `AlertGate`, one job at a time, so two reports or two cron runs
+arriving together cannot both send an email or lose a count (`test/race.test.js`). It is created in the EU jurisdiction,
+sleeps when idle, and is part of the Workers Free plan. `wrangler dev` cannot set a jurisdiction, so locally it runs
+without one and says so in a warning. The deploy's own confirming upload (version `DEPLOY-CHECK`) is mailed like a
+student's, in the next daily mail, and its text says it is the deploy check.
 
 Uploads that send the header `x-freeaisetup-env: local` (tests) are stored but not emailed, and their
 install counts go under `stats/local/`, outside the digest. Students'
