@@ -48,6 +48,12 @@ fYLUKs+KlwabPzetzAsEq4vOZazV0eyeYWRWuNSATmUNAgMBAAE=
   local NOTES="$WORK/notes.txt" VER="installer"; : > "$NOTES"
   stop_report() { # $1 = step, $2 = why. Asks on the keyboard (this script itself arrives through a pipe).
     local a="" plat body id box="${MS_LOG_URL:-https://freeaisetup-logs.giladfel.workers.dev}" w
+    # names out (the same rules as setup-mac.sh scrub): home folder, then the user and computer name - 4+ letters, or
+    # 2+ when a letter is outside English (a short Chinese name; production 2026-11-30) - as plain text, any letters
+    names_out() { local t="$1" w tl='~'; t="${t//"$HOME"/$tl}"
+      for w in "$(id -un)" "$(hostname -s 2>/dev/null)"; do
+        { [ "${#w}" -ge 4 ] || { [ "${#w}" -ge 2 ] && [ -n "$(printf '%s' "$w" | LC_ALL=C tr -d ' -~')" ]; }; } && t="${t//"$w"/<name>}"
+      done; printf '%s' "$t"; }
     box="${box%/}"; plat=mac; [ "$(uname -s)" = Darwin ] || plat=linux; [ -n "${CODESPACES:-}" ] && plat=codespace
     # the anonymous result message of the setup (setup-mac.sh send_result) for a stop here: no name, no log, no ID;
     # MS_NO_COUNT=1 switches it off. Sent whatever the answer below.
@@ -55,8 +61,8 @@ fYLUKs+KlwabPzetzAsEq4vOZazV0eyeYWRWuNSATmUNAgMBAAE=
       # names removed like the setup's scrub (setup-mac.sh): home folder, user and computer name, a login inside an
       # address, e-mail addresses, other accounts' folders (Sol review 2026-11-24)
       local js os r u h; u="$(id -un)"; h="$(hostname -s 2>/dev/null)"
-      js() { local t="$1" w tl='~'; t="${t//"$HOME"/$tl}"; for w in "$u" "$h"; do [ "${#w}" -ge 4 ] && t="${t//"$w"/<name>}"; done
-        printf '%s' "$t" | sed -E -e 's#://[^/[:space:]:@]+(:[^/[:space:]@]*)?@#://<login>@#g' -e 's#[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}#<e-mail>#g' -e 's#/(Users|home)/[^/[:space:]"'"'"'<>:]+( [^/[:space:]"'"'"'<>:]+){0,3}/#/\1/<name>/#g' -e 's#/(Users|home)/[^/[:space:]"'"'"']+#/\1/<name>#g' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr -d '\000-\037'; }
+      js() { local t; t="$(names_out "$1")"
+        printf '%s' "$t" | LC_ALL=C sed -E -e 's#://[^/[:space:]:@]+(:[^/[:space:]@]*)?@#://<login>@#g' -e 's#[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}#<e-mail>#g' -e 's#/(Users|home)/[^/[:space:]"'"'"'<>:]+( [^/[:space:]"'"'"'<>:]+){0,3}/#/\1/<name>/#g' -e 's#/(Users|home)/[^/[:space:]"'"'"']+#/\1/<name>#g' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr -d '\000-\037'; }
       os="$(uname -s) $(sw_vers -productVersion 2>/dev/null || uname -r)"
       r="{\"v\":1,\"platform\":\"$plat\",\"version\":\"$VER\",\"os\":\"$(js "$os")\",\"arch\":\"$(uname -m)\",\"outcome\":\"failed\",\"stage\":\"installer\",\"mode\":\"installer\",\"parts\":\"\",\"minutes\":0,\"issues\":[[\"FAIL\",\"$(js "$1")\",\"$(js "$2")\",\"installer\"]]}"
       if [ -n "${MS_LOG_ENV:-}" ]; then printf '%s' "$r" | curl -fsS --max-time 20 -X POST -H 'x-freeaisetup: 1' -H "x-freeaisetup-env: $MS_LOG_ENV" --data-binary @- "$box/result" >/dev/null 2>&1
@@ -69,10 +75,7 @@ fYLUKs+KlwabPzetzAsEq4vOZazV0eyeYWRWuNSATmUNAgMBAAE=
     fi
     case "$a" in n|N|no) return 0 ;; esac
     body="$(printf '== installer (install.sh) ==\nFAIL  %s  %s\n\n%s %s %s, bash %s\n\n' "$1" "$2" "$(uname -s)" "$(sw_vers -productVersion 2>/dev/null || uname -r)" "$(uname -m)" "$BASH_VERSION"; cat "$NOTES")"
-    body="$(printf '%s' "$body" | sed -e "s#$HOME#~#g")"
-    for w in "$(id -un)" "$(hostname -s 2>/dev/null)"; do
-      [ "${#w}" -ge 4 ] && case "$w" in *[!A-Za-z0-9._-]*) ;; *) body="$(printf '%s' "$body" | sed "s#$w#<name>#g")" ;; esac
-    done
+    body="$(names_out "$body" | LC_ALL=C sed -E -e 's#://[^/[:space:]:@]+(:[^/[:space:]@]*)?@#://<login>@#g' -e 's#[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}#<e-mail>#g' -e 's#/(Users|home)/[^/[:space:]"'"'"'<>:]+( [^/[:space:]"'"'"'<>:]+){0,3}/#/\1/<name>/#g' -e 's#/(Users|home)/[^/[:space:]"'"'"']+#/\1/<name>#g')"
     if [ -n "${MS_LOG_ENV:-}" ]; then
       id="$(printf '%s' "$body" | curl -fsS --max-time 60 -X POST -H 'x-freeaisetup: 1' -H "x-freeaisetup-env: $MS_LOG_ENV" --data-binary @- "$box/upload?platform=$plat&version=$VER&result=failed" 2>/dev/null | tr -d '\r\n ')"
     else

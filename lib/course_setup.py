@@ -397,12 +397,21 @@ def set_global_update(log=print) -> bool:
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
         tmp = target.with_name(target.name + ".ms-tmp")
-        tmp.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8", newline="\n")
+        tmp.write_text(opencode_json(doc), encoding="utf-8", newline="\n")
         os.replace(tmp, target)
     except OSError as e:
         log(f"note: could not switch on OpenCode's automatic update in {target} ({e})")
         return False
     return True
+
+
+def opencode_json(doc: dict) -> str:
+    """OpenCode settings as text. Letters outside English stay as they are (ensure_ascii=False): OpenCode fills in
+    "{file:...}" and "{env:...}" in the raw text before it reads the JSON, so an escaped user name (C:/Users/\\u6bb5...)
+    names a folder that does not exist, and every OpenCode command stops with "bad file reference" (production report
+    2026-11-30, a Windows account with a Chinese name: AI step, report step, model list and MCP list all failed).
+    Also the student's own global settings keep their own names that way when the course switches on updates."""
+    return json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
 
 
 def key_path(pid: str) -> pathlib.Path:
@@ -424,7 +433,7 @@ def openrouter_free_list(course: pathlib.Path, key_ref: str, log=print) -> dict[
     # ignore_cleanup_errors: on Windows a killed (timed-out) opencode can still hold the folder, and a failed removal
     # must never stop the settings from being written; the folder holds no key, only its path
     with tempfile.TemporaryDirectory(prefix="ms-openrouter-", ignore_cleanup_errors=True) as tmp:
-        (pathlib.Path(tmp) / "opencode.json").write_text(json.dumps(
+        (pathlib.Path(tmp) / "opencode.json").write_text(opencode_json(
             {"provider": {"openrouter": {"options": {"apiKey": key_ref}}}}), encoding="utf-8")
         free = {m.split("/", 1)[1]: {} for m in list_models("openrouter", pathlib.Path(tmp)) if m.endswith(":free")}
     if free:
@@ -493,7 +502,7 @@ def write_config(course: pathlib.Path, log=print) -> pathlib.Path:
     target = course / "opencode.json"
     if target.exists():
         shutil.copyfile(target, target.with_suffix(".json.bak"))
-    target.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+    target.write_text(opencode_json(cfg), encoding="utf-8")
     if not oc_refuses_new_keys():   # OpenCode before 1.19 refuses the whole global file because of "update"
         set_global_update(log)
     else:
@@ -836,6 +845,32 @@ REGION_SAYS = ("region", "country", "not available in your", "unsupported locati
                "session's location", "in this location")
 
 
+def dead_env_proxy(timeout: float = 4.0) -> tuple[str, str] | None:
+    """(variable, address) of a proxy variable that OpenCode follows but where nothing answers, else None.
+    OpenCode (Bun) follows HTTPS_PROXY/HTTP_PROXY; the setups' own site checks on Windows do not (PowerShell ignores
+    them), so a VPN app that is switched off showed every site reachable while each AI try ended in ECONNREFUSED
+    (production 2026-11-30)."""
+    import socket
+    from urllib.parse import urlsplit
+    for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+        url = os.environ.get(name, "").strip()
+        if not url:
+            continue
+        try:
+            parts = urlsplit(url if "://" in url else "http://" + url)
+            host, port = parts.hostname, parts.port or (443 if parts.scheme == "https" else 80)
+        except ValueError:
+            continue
+        if not host:
+            continue
+        try:
+            socket.create_connection((host, port), timeout=timeout).close()
+        except OSError:
+            return name.upper(), f"{parts.scheme}://{host}:{port}"
+        return None   # the first proxy variable is the one used; it answers
+    return None
+
+
 def ai_hint(out: str, limited: bool) -> str:
     """The plain fix the check shows when the AI step failed, from the last try's output."""
     low = ANSI.sub("", out).lower()
@@ -862,6 +897,13 @@ def ai_hint(out: str, limited: bool) -> str:
                 "or add a free key with the -Keys option")
     if any(w in low for w in ("enotfound", "econnrefused", "econnreset", "etimedout", "unable to connect",
                               "fetch failed", "self signed certificate", "unable to get local issuer")):
+        dead = dead_env_proxy()
+        if dead:
+            name, url = dead
+            fix = ("Start menu > type \"environment variables\" > Edit environment variables for your account > "
+                   f"{name} > Delete" if IS_WIN else f"remove the line that sets {name} from ~/.zshrc or ~/.bash_profile")
+            return (f"OpenCode follows the setting {name}={url}, but nothing answers there; start your VPN or proxy "
+                    f"app, or remove the setting ({fix}), then open a new window and try the check again")
         return ("OpenCode could not reach its AI service; check the internet connection, VPN or proxy, "
                 "then try the check again")
     return "see log; try the check again later"
@@ -1022,6 +1064,12 @@ def check(course: pathlib.Path, skip_ai: bool, log_file: pathlib.Path, parts: tu
             code, out = sh(["quarto", "render", "report.qmd", "--quiet"], cwd=c, timeout=300)
             record("quarto render", code, out)
             ok = code == 0 and (c / "report.html").is_file()
+            if not ok and code != 124:
+                # --quiet also hides Quarto's error: the log of a failed render was empty (production 2026-11-30,
+                # "Report step: see log" with nothing to see). Once more, out loud, so the log says why.
+                code, out = sh(["quarto", "render", "report.qmd"], cwd=c, timeout=300)
+                record("quarto render (again, with its messages)", code, out)
+                ok = code == 0 and (c / "report.html").is_file()
             t.add("OK" if ok else "FAIL", "Report step", "Quarto + R rendered check/report.html" if ok else "see log")
         else:
             skip("Report step", "quarto" if "quarto" not in parts else "r", " (the check report needs Quarto and R)")

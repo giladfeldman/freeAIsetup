@@ -300,6 +300,28 @@ if ($gonePaths.Count -and -not $DryRun) { try {
   $key.Close(); $done += $gonePaths
 } catch { Fail 'PATH' "could not update your PATH: $($_.Exception.Message)" } }
 
+function Remove-RenvironLine($f) {
+  # lib/fix_pandoc.R adds two lines to R's ~/.Renviron (its marker, then PATH="<Quarto's pandoc folder>;${PATH}") so R
+  # uses Quarto's pandoc; once that folder is gone the lines point nowhere and go (d-3c7627). R's "~" on Windows is the
+  # Documents folder unless R_USER or HOME says otherwise, so the caller passes each of those.
+  $mk = "# MetaScience setup: R uses Quarto's pandoc (the first pandoc on PATH is broken for this account)"
+  if (-not $f -or -not (Test-Path -LiteralPath $f -PathType Leaf)) { return }
+  $lines = @([IO.File]::ReadAllLines($f))
+  $i = [array]::IndexOf($lines, $mk)
+  if ($i -lt 0) { return }
+  $next = if ($i + 1 -lt $lines.Count) { $lines[$i + 1] } else { '' }
+  $dir = if ($next -match '^PATH="([^;]*);') { $Matches[1] } else { '' }
+  if ($dir -and (Test-Path -LiteralPath $dir)) { return }
+  if ($DryRun) { Say "  [dry-run] take the setup's pandoc line out of $f"; return }
+  Copy-Item -LiteralPath $f -Destination "$f.metascience-backup" -Force
+  $keep = for ($k = 0; $k -lt $lines.Count; $k++) { if ($k -eq $i -or ($k -eq $i + 1 -and $next -match '^PATH="')) { continue }; $lines[$k] }
+  [IO.File]::WriteAllLines($f, [string[]]@($keep))
+  Ok 'R settings' "the setup's pandoc line was taken out of $f (a copy is in $f.metascience-backup)"
+}
+$renvirons = @($env:R_USER, $env:HOME, [Environment]::GetFolderPath('MyDocuments'), $env:USERPROFILE) |
+  Where-Object { $_ } | ForEach-Object { Join-Path $_ '.Renviron' } | Select-Object -Unique
+foreach ($f in $renvirons) { try { Remove-RenvironLine $f } catch { Log "could not clean $f : $_" } }
+
 # ---- keep the record true ------------------------------------------------------------------------------------
 if (-not $DryRun) {
   $left = @($items | Where-Object { $_.line -and ($done.line -notcontains $_.line) } | ForEach-Object { $_.line })

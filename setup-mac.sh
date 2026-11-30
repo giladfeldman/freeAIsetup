@@ -89,7 +89,7 @@ else PACK_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/metascience/pack"; fi   # in
 PACK_ITEMS="install-windows.cmd setup-windows.ps1 setup-mac.sh VERSION lib course-kit doctor guide update"
 # What this setup remembers for this account: the chosen parts and a record of what it installed (tests: MS_STATE_DIR)
 STATE_DIR="${MS_STATE_DIR:-$(dirname "$PACK_DIR")}"
-LOG_FILE="${TMPDIR:-/tmp}/metascience-setup-$(date +%Y%m%d-%H%M%S).log"
+LOG_FILE="${TMPDIR:-/tmp}/metascience-setup-$(date +%Y%m%d-%H%M%S)-$$-${RANDOM}.log"   # pid + random: two runs in one second never share a log (d-623861)
 RUN_START=$(( $(date +%s) - 2 ))   # a folder created after this was made by this run (PATH folders, d-c97c73)
 R_PACKAGES="rmarkdown knitr readr dplyr tidyr ggplot2 metafor statcheck irr here mcptools"
 
@@ -215,8 +215,26 @@ uv_from_pypi() { # second route for uv: the same uv program is published on the 
   done
   return 1
 }
+port_open() { # $1 host, $2 port: something answers there within 4 s
+  if [ "$PLATFORM" = mac ]; then nc -z -G 4 "$1" "$2" >/dev/null 2>&1
+  else timeout 4 bash -c ">/dev/tcp/$1/$2" >/dev/null 2>&1; fi; }
 setup_proxy() {
-  [ -n "${HTTPS_PROXY:-}${https_proxy:-}" ] && { say "  Proxy from environment: ${HTTPS_PROXY:-$https_proxy}"; return 0; }
+  local v="${HTTPS_PROXY:-${https_proxy:-${HTTP_PROXY:-${http_proxy:-}}}}" vn hp
+  if [ -n "$v" ]; then
+    # a proxy variable is followed by curl, OpenCode, uv and git alike; one pointing at a VPN app that is not running
+    # stops them all, so it is tested like the Mac's own setting (production 2026-11-30, the same on Windows)
+    if [ -n "${HTTPS_PROXY:-}" ]; then vn=HTTPS_PROXY; elif [ -n "${https_proxy:-}" ]; then vn=https_proxy
+    elif [ -n "${HTTP_PROXY:-}" ]; then vn=HTTP_PROXY; else vn=http_proxy; fi
+    hp="${v#*://}"; hp="${hp##*@}"; hp="${hp%%/*}"
+    case "$hp" in *:*) ;; *) hp="$hp:80" ;; esac
+    say "  Proxy from environment ($vn): $hp"   # the address only: a login (user:password@) never reaches screen or log
+    if ! port_open "${hp%:*}" "${hp##*:}"; then
+      warn "Proxy" "the setting $vn sends internet traffic through ${hp}, but nothing answers there; downloads and OpenCode follow it"
+      say "        If you use a VPN or proxy app (for example ClashX), start it. If you do not, remove the line that sets"
+      say "        $vn from ~/.zshrc (or ~/.bash_profile), open a new Terminal window, and run this again."
+    fi
+    return 0
+  fi
   have scutil || return 0
   local p host port
   p="$(scutil --proxy 2>/dev/null)"
@@ -224,7 +242,7 @@ setup_proxy() {
   host="$(echo "$p" | awk '/HTTPSProxy :/ {print $3}')"; port="$(echo "$p" | awk '/HTTPSPort :/ {print $3}')"
   [ -n "$host" ] || return 0
   echo "proxy: $host:$port" >> "$LOG_FILE"
-  if nc -z -G 4 "$host" "${port:-80}" >/dev/null 2>&1; then
+  if port_open "$host" "${port:-80}"; then
     export HTTPS_PROXY="http://$host:${port:-80}" HTTP_PROXY="http://$host:${port:-80}" NO_PROXY="localhost,127.0.0.1"
     ok "Proxy" "downloads go through the proxy set on this Mac ($host:$port)"
   else
@@ -235,13 +253,17 @@ setup_proxy() {
 }
 setup_network() {
   local h need bad=0 total=0
-  for h in github.com opencode.ai cloud.r-project.org pypi.org registry.npmjs.org; do
+  # raw.githubusercontent.com: Homebrew's installer comes from there, and some networks block it while github.com works
+  local hosts="github.com opencode.ai cloud.r-project.org pypi.org registry.npmjs.org"
+  [ "$PLATFORM" = mac ] && [ "$NO_BREW" = 0 ] && ! have brew && [ ! -x /opt/homebrew/bin/brew ] && [ ! -x /usr/local/bin/brew ] && hosts="$hosts raw.githubusercontent.com"
+  for h in $hosts; do
     total=$((total+1))
     site_ok "https://$h" && continue
     bad=$((bad+1)); BLOCKED="$BLOCKED$h "
     case "$h" in
       github.com) need="OpenCode, Homebrew, Python; Quarto then comes from inside RStudio, if RStudio is installed" ;; opencode.ai) need="the free AI models" ;;
-      cloud.r-project.org) need="R and R packages" ;; pypi.org) need="Python packages" ;; *) need="OpenCode (second source)" ;;
+      cloud.r-project.org) need="R and R packages" ;; pypi.org) need="Python packages" ;;
+      raw.githubusercontent.com) need="the Homebrew installer" ;; *) need="OpenCode (second source)" ;;
     esac
     warn "Blocked site" "$h cannot be reached from this network (needed for $need)"
   done
@@ -491,7 +513,16 @@ pkg_manager() {
     fi
     say "  Installing Homebrew (this also installs Apple's command line tools; 5-15 minutes)..."
     if [ "$DRY_RUN" = 1 ]; then say "  [dry-run] install Homebrew"; return 0; fi
-    NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" >> "$LOG_FILE" 2>&1
+    # the installer script is fetched first, on its own: its download error went to the screen only, and a failed
+    # download ran an empty script, so the log said nothing (production 2026-11-30: four runs, "Homebrew: installation
+    # failed" within a minute each, nothing in the log)
+    local hb_url="https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh" hb
+    if ! hb="$(curl -fsSL -m 120 "$hb_url" 2>>"$LOG_FILE")" || [ -z "$hb" ]; then
+      fail "Homebrew" "its installer could not be downloaded from raw.githubusercontent.com (this network may block it); try another network, a phone hotspot or a VPN, then run this again"
+      return 1
+    fi
+    echo "> Homebrew installer ($hb_url, $(printf '%s' "$hb" | wc -c | tr -d ' ') bytes)" >> "$LOG_FILE"
+    NONINTERACTIVE=1 /bin/bash -c "$hb" >> "$LOG_FILE" 2>&1 || echo "Homebrew installer exit code $?" >> "$LOG_FILE"
     for p in /opt/homebrew/bin/brew /usr/local/bin/brew; do [ -x "$p" ] && eval "$("$p" shellenv)" && add_path "$(dirname "$p")"; done
     have brew && { record_install core homebrew "$(brew --prefix)"; ok "Homebrew" "installed"; } || { fail "Homebrew" "installation failed, see $LOG_FILE"; return 1; }
   else
@@ -1019,6 +1050,8 @@ install_r_packages() {
   done
   # a package counts as ready only when it loads (its folder can be there while a package it needs is missing)
   local missing; missing="$(Rscript -e "pk <- strsplit('$pkgs',' ')[[1]]; miss <- pk[!vapply(pk, function(p) suppressWarnings(suppressMessages(requireNamespace(p, quietly=TRUE))), NA)]; cat(miss)" 2>/dev/null)"
+  # why each one does not load, in the log (Windows production 2026-11-30: "not loading" with no reason anywhere)
+  [ -n "$missing" ] && { echo "R packages that do not load, and why:"; Rscript -e "for (p in strsplit('$missing',' ')[[1]]) cat(p, ': ', tryCatch({ loadNamespace(p); 'loads now' }, error = function(e) conditionMessage(e)), '\n', sep = '')" 2>&1; } >> "$LOG_FILE"
   if [ "$DRY_RUN" = 1 ]; then :; elif [ -z "$missing" ]; then ok "R packages" "$(echo $pkgs | wc -w | tr -d ' ') packages ready"; else fail "R packages" "missing or not loading: $missing"; fi
 }
 
@@ -1196,25 +1229,33 @@ log_platform() { if [ -n "${CODESPACES:-}" ]; then echo codespace; else echo "$P
 upload_log() { # with the student's yes: send the log to the teacher's private log box (kept 180 days, write-only address)
   local body id
   have curl || return 0
-  body="$( { echo "== setup-report.txt =="; cat "$COURSE_DIR/setup-report.txt" 2>/dev/null; echo; echo "== setup log =="; cat "$LOG_FILE"; } | sed -e "s#$HOME#~#g" )"
-  local w; for w in "$(id -un)" "$(hostname -s 2>/dev/null)"; do   # short names would hit ordinary words: only 4+ letters
-    [ "${#w}" -ge 4 ] && case "$w" in *[!A-Za-z0-9._-]*) ;; *) body="$(printf '%s' "$body" | sed "s#$w#<name>#g")" ;; esac
-  done
+  body="$( { echo "== setup-report.txt =="; cat "$COURSE_DIR/setup-report.txt" 2>/dev/null; echo; echo "== setup log =="; cat "$LOG_FILE" 2>&1; } )"
+  # an empty log says so, with its size, instead of arriving as two bare headings (production report 54WEXP, 2026-11-30)
+  [ -s "$LOG_FILE" ] || body="$body
+(the setup log is empty or missing: $LOG_FILE, $(wc -c < "$LOG_FILE" 2>/dev/null || echo 'no file') bytes)"
+  # names out with the same rules as the result message (scrub): bash's own text replacement, which works for any
+  # letters; the old sed loop skipped a name with letters like ü or Chinese ones (d-0a67b9)
+  body="$(scrub "$body")"
   id="$(printf '%s' "$body" | log_box_post "upload?platform=$(log_platform)&version=$SETUP_VERSION&result=failed" 2>/dev/null | tr -d '\r\n ')"
   if [ -n "$id" ]; then say "  ${G}Sent.${N} Your code is ${B}$id${N}. Tell your teacher this code."
   else say "  Could not send it (no internet?). Show your teacher this file instead: $(report_file)"; fi
 }
 json_s() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr -d '\000-\037'; }   # a JSON string's inside
-scrub() { # the same removal of names as the report upload (upload_log)
+name_worth() { # a user or computer name to remove: 4+ letters, or 2+ when one is outside English (a short Chinese name;
+  # production 2026-11-30 on Windows: a 3-letter one stayed in a report). Shorter English ones would hit ordinary words.
+  [ "${#1}" -ge 4 ] && return 0
+  [ "${#1}" -ge 2 ] && [ -n "$(printf '%s' "$1" | LC_ALL=C tr -d ' -~')" ]; }
+scrub() { # names out of anything sent: the report upload (upload_log) and each result line (send_result)
   local t="$1" w tl='~'; t="${t//"$HOME"/$tl}"
   for w in "$(id -un)" "$(hostname -s 2>/dev/null)"; do
-    # quoted: the name is matched as plain text, so any name works, also one with letters like ü (upload_log's sed
-    # skips those: d-0a67b9)
-    [ "${#w}" -ge 4 ] && t="${t//"$w"/<name>}"
+    # quoted: the name is matched as plain text, so any name works, also one with letters like ü
+    name_worth "$w" && t="${t//"$w"/<name>}"
   done
   # also a login inside an address (a proxy's user:password@), any e-mail address, and another account's folder
   # (Sol review 2026-11-24; the same in install.sh)
-  printf '%s' "$t" | sed -E -e 's#://[^/[:space:]:@]+(:[^/[:space:]@]*)?@#://<login>@#g' -e 's#[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}#<e-mail>#g' -e 's#/(Users|home)/[^/[:space:]"'"'"'<>:]+( [^/[:space:]"'"'"'<>:]+){0,3}/#/\1/<name>/#g' -e 's#/(Users|home)/[^/[:space:]"'"'"']+#/\1/<name>#g'
+  # LC_ALL=C: macOS sed stops at a byte that is not valid text in the student's language setting ("illegal byte
+  # sequence"); byte by byte it cannot
+  printf '%s' "$t" | LC_ALL=C sed -E -e 's#://[^/[:space:]:@]+(:[^/[:space:]@]*)?@#://<login>@#g' -e 's#[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}#<e-mail>#g' -e 's#/(Users|home)/[^/[:space:]"'"'"'<>:]+( [^/[:space:]"'"'"'<>:]+){0,3}/#/\1/<name>/#g' -e 's#/(Users|home)/[^/[:space:]"'"'"']+#/\1/<name>#g'
 }
 send_result() { # $1 = stage (done | precheck | install | crash | stopped)
   # Owner request 2026-11-23/24: one anonymous message at the end of every full setup run, success or not, for the

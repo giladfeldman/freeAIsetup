@@ -51,6 +51,27 @@
   # nobody; student 2026-11-12). Same log box, header and redaction as setup-windows.ps1.
   $notes = New-Object Collections.ArrayList
   function Note($t) { [void]$notes.Add([string]$t) }
+  function Remove-Names($t) {   # the same rules as setup-windows.ps1 Scrub-Text (keep the two alike)
+    # a name with a letter outside English goes from 2 letters on, also in its escaped form (backslash-u codes); an English
+    # one from 4 (production 2026-11-30: a 3-letter Chinese user name stayed in an uploaded report)
+    $t = "$t" -replace [regex]::Escape($env:USERPROFILE), '~'
+    $t = $t -replace [regex]::Escape(($env:USERPROFILE -replace '\\', '/')), '~'
+    foreach ($n in @($env:USERNAME, $env:COMPUTERNAME)) {
+      if (-not $n) { continue }
+      $wide = $n -match '[^\x00-\x7F]'
+      if ($n.Length -ge 4 -or ($wide -and $n.Length -ge 2)) {
+        $t = $t -replace [regex]::Escape($n), '<name>'
+        if ($wide) { $t = $t -replace [regex]::Escape((-join ($n.ToCharArray() | ForEach-Object { '\u{0:x4}' -f [int]$_ }))), '<name>' }
+      }
+    }
+    # also a login inside an address (a proxy's user:password@), any e-mail address, and another account's folder
+    $t = $t -replace '://[^/\s:@]+(:[^/\s@]*)?@', '://<login>@'
+    $t = $t -replace '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}', '<e-mail>'
+    $t = $t -replace '(?i)\b([A-Z]:\\Users\\)(?:[^\\\s''"<>:]+(?: [^\\\s''"<>:]+){0,3}(?=\\)|[^\\\s''"]+)', '$1<name>'
+    $t = $t -replace '(?i)\b([A-Z]:\\\\Users\\\\)(?:[^\\\s''"<>:]+(?: [^\\\s''"<>:]+){0,3}(?=\\\\)|[^\\\s''"]+)', '$1<name>'
+    $t = $t -replace '/(Users|home)/(?:[^/\s''"<>:]+(?: [^/\s''"<>:]+){0,3}(?=/)|[^/\s''"]+)', '/$1/<name>'
+    return $t
+  }
   function Send-InstallerResult($step, $why) {
     # The anonymous result message of the setup (setup-windows.ps1 Send-Result), for a stop in this installer: no
     # name, no log, no ID; MS_NO_COUNT=1 switches it off. It never matters to the student whether it arrives.
@@ -59,14 +80,7 @@
       $box = if ($env:MS_LOG_URL) { $env:MS_LOG_URL.TrimEnd('/') } else { 'https://freeaisetup-logs.giladfel.workers.dev' }
       $h = @{ 'x-freeaisetup' = '1' }; if ($env:MS_LOG_ENV) { $h['x-freeaisetup-env'] = $env:MS_LOG_ENV }
       $build = [Environment]::OSVersion.Version.Build
-      $w = "$why" -replace [regex]::Escape($env:USERPROFILE), '~'
-      foreach ($n in @($env:USERNAME, $env:COMPUTERNAME)) { if ($n -and $n.Length -ge 4) { $w = $w -replace [regex]::Escape($n), '<name>' } }
-      # also a login inside an address (a proxy's user:password@), any e-mail address, and another account's
-      # folder (Sol review 2026-11-24; the same in setup-windows.ps1 Scrub and install.ps1)
-      $w = $w -replace '://[^/\s:@]+(:[^/\s@]*)?@', '://<login>@'
-      $w = $w -replace '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}', '<e-mail>'
-      $w = $w -replace '(?i)\b([A-Z]:\\Users\\)(?:[^\\\s''"<>:]+(?: [^\\\s''"<>:]+){0,3}(?=\\)|[^\\\s''"]+)', '$1<name>'
-      $w = $w -replace '/(Users|home)/(?:[^/\s''"<>:]+(?: [^/\s''"<>:]+){0,3}(?=/)|[^/\s''"]+)', '/$1/<name>'
+      $w = Remove-Names $why
       $body = @{ v = 1; platform = 'windows'; version = $(if ($manifest) { "$($manifest.version)" } else { 'installer' }); os = "Windows $(if ($build -ge 22000) { '11' } else { '10' }) $build"
                  arch = "$env:PROCESSOR_ARCHITECTURE"; outcome = 'failed'; stage = 'installer'; mode = 'installer'; parts = ''; minutes = 0
                  issues = @(, @('FAIL', "$step", $w, 'installer')) } | ConvertTo-Json -Depth 4 -Compress
@@ -81,8 +95,7 @@
     try {
       $os = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
       $txt = "== installer (install.ps1) ==`nFAIL  $step  $why`n`nWindows: $($os.Caption) build $($os.BuildNumber), $env:PROCESSOR_ARCHITECTURE, PowerShell $($PSVersionTable.PSVersion)`n`n" + ($notes -join "`n")
-      $txt = $txt -replace [regex]::Escape($env:USERPROFILE), '~'
-      foreach ($w in @($env:USERNAME, $env:COMPUTERNAME)) { if ($w -and $w.Length -ge 4) { $txt = $txt -replace [regex]::Escape($w), '<name>' } }
+      $txt = Remove-Names $txt
       $box = if ($env:MS_LOG_URL) { $env:MS_LOG_URL.TrimEnd('/') } else { 'https://freeaisetup-logs.giladfel.workers.dev' }
       $h = @{ 'x-freeaisetup' = '1' }; if ($env:MS_LOG_ENV) { $h['x-freeaisetup-env'] = $env:MS_LOG_ENV }
       $ver = if ($manifest) { $manifest.version } else { 'installer' }

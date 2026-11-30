@@ -10,43 +10,48 @@ $pass = 0; $fail = 0
 function Check($name, $ok, $detail = '') { if ($ok) { $script:pass++; "PASS $name" } else { $script:fail++; "FAIL $name  $detail" } }
 
 $t = $null; $e = $null
-$ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $Root 'setup-windows.ps1'), [ref]$t, [ref]$e)
-$defs = New-Object 'System.Collections.Generic.Dictionary[string,object]'   # case-sensitive: the word FAIL is not Fail
-foreach ($f in $ast.FindAll({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] }, $true)) { $defs[$f.Name] = $f }
-Check 'setup-windows.ps1 has functions to lift' ($defs.Count -gt 50) "found $($defs.Count)"
-
-$tests = @(Get-ChildItem -LiteralPath (Join-Path $Root 'tests') -Filter '*.ps1' | Where-Object { $_.Name -ne 'lifted-helpers.ps1' })
 $checked = 0
-foreach ($file in $tests) {
-  $text = Get-Content -LiteralPath $file.FullName -Raw
-  if ($text -notmatch 'setup-windows\.ps1' -or $text -notmatch 'FunctionDefinitionAst') { continue }
-  $ta = [Management.Automation.Language.Parser]::ParseInput($text, [ref]$t, [ref]$e)
-  # the names this test lifts: the strings in each statement that picks FunctionDefinitionAst by name, and in the
-  # assignments to the variables such a statement reads ($want = 'Log', 'Say', ...)
-  $lifted = New-Object 'System.Collections.Generic.Dictionary[string,int]'
-  $picks = @($ta.FindAll({ param($a) ($a -is [Management.Automation.Language.StatementAst]) -and (($a.Parent -is [Management.Automation.Language.NamedBlockAst]) -or ($a.Parent -is [Management.Automation.Language.StatementBlockAst])) }, $true) |
-             Where-Object { $_.Extent.Text -match 'FunctionDefinitionAst' -and $_.Extent.Text -match '\.Name' -and $_.Extent.Text.Length -lt 600 })
-  $vars = @{}
-  foreach ($pk in $picks) { foreach ($v in $pk.FindAll({ param($a) $a -is [Management.Automation.Language.VariableExpressionAst] }, $true)) { $vars[$v.VariablePath.UserPath] = 1 } }
-  $sources = @($picks) + @($ta.FindAll({ param($a) $a -is [Management.Automation.Language.AssignmentStatementAst] -and $a.Left -is [Management.Automation.Language.VariableExpressionAst] -and $vars.ContainsKey($a.Left.VariablePath.UserPath) }, $true))
-  foreach ($src in $sources) {
-    foreach ($s in $src.FindAll({ param($a) $a -is [Management.Automation.Language.StringConstantExpressionAst] }, $true)) {
-      if ($defs.ContainsKey($s.Value)) { $lifted[$s.Value] = 1 }
+# every script the tests lift functions from (2026-11-30: install.ps1's Send-InstallerResult began calling Remove-Names,
+# which exit-paths.ps1 did not lift; this check covered setup-windows.ps1 only and missed it)
+foreach ($pair in @(@('setup-windows.ps1', 50), @('install.ps1', 5), @('lib\uninstall-windows.ps1', 5))) {
+  $src = $pair[0]; $min = $pair[1]
+  $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $Root $src), [ref]$t, [ref]$e)
+  $defs = New-Object 'System.Collections.Generic.Dictionary[string,object]'   # case-sensitive: the word FAIL is not Fail
+  foreach ($f in $ast.FindAll({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] }, $true)) { $defs[$f.Name] = $f }
+  Check "$src has functions to lift" ($defs.Count -gt $min) "found $($defs.Count)"
+
+  $tests = @(Get-ChildItem -LiteralPath (Join-Path $Root 'tests') -Filter '*.ps1' | Where-Object { $_.Name -ne 'lifted-helpers.ps1' })
+  foreach ($file in $tests) {
+    $text = Get-Content -LiteralPath $file.FullName -Raw
+    if ($text -notmatch [regex]::Escape((Split-Path -Leaf $src)) -or $text -notmatch 'FunctionDefinitionAst') { continue }
+    $ta = [Management.Automation.Language.Parser]::ParseInput($text, [ref]$t, [ref]$e)
+    # the names this test lifts: the strings in each statement that picks FunctionDefinitionAst by name, and in the
+    # assignments to the variables such a statement reads ($want = 'Log', 'Say', ...)
+    $lifted = New-Object 'System.Collections.Generic.Dictionary[string,int]'
+    $picks = @($ta.FindAll({ param($a) ($a -is [Management.Automation.Language.StatementAst]) -and (($a.Parent -is [Management.Automation.Language.NamedBlockAst]) -or ($a.Parent -is [Management.Automation.Language.StatementBlockAst])) }, $true) |
+               Where-Object { $_.Extent.Text -match 'FunctionDefinitionAst' -and $_.Extent.Text -match '\.Name' -and $_.Extent.Text.Length -lt 600 })
+    $vars = @{}
+    foreach ($pk in $picks) { foreach ($v in $pk.FindAll({ param($a) $a -is [Management.Automation.Language.VariableExpressionAst] }, $true)) { $vars[$v.VariablePath.UserPath] = 1 } }
+    $sources = @($picks) + @($ta.FindAll({ param($a) $a -is [Management.Automation.Language.AssignmentStatementAst] -and $a.Left -is [Management.Automation.Language.VariableExpressionAst] -and $vars.ContainsKey($a.Left.VariablePath.UserPath) }, $true))
+    foreach ($sx in $sources) {
+      foreach ($s in $sx.FindAll({ param($a) $a -is [Management.Automation.Language.StringConstantExpressionAst] }, $true)) {
+        if ($defs.ContainsKey($s.Value)) { $lifted[$s.Value] = 1 }
+      }
     }
-  }
-  if ($lifted.Count -eq 0) { continue }
-  $checked++
-  $missing = New-Object System.Collections.Generic.List[string]
-  foreach ($n in @($lifted.Keys)) {
-    foreach ($c in $defs[$n].Body.FindAll({ param($a) $a -is [Management.Automation.Language.CommandAst] }, $true)) {
-      $callee = $c.GetCommandName()
-      if (-not $callee -or $callee -eq $n -or -not $defs.ContainsKey($callee) -or $lifted.ContainsKey($callee)) { continue }
-      # a stand-in the test defines itself (as code or inside a here-string it runs) counts as provided
-      if ($text -match ('(?im)(^|[;{])\s*function\s+' + [regex]::Escape($callee) + '\b')) { continue }
-      if (-not $missing.Contains("$n -> $callee")) { $missing.Add("$n -> $callee") }
+    if ($lifted.Count -eq 0) { continue }
+    if ($src -eq 'setup-windows.ps1') { $checked++ }
+    $missing = New-Object System.Collections.Generic.List[string]
+    foreach ($n in @($lifted.Keys)) {
+      foreach ($c in $defs[$n].Body.FindAll({ param($a) $a -is [Management.Automation.Language.CommandAst] }, $true)) {
+        $callee = $c.GetCommandName()
+        if (-not $callee -or $callee -eq $n -or -not $defs.ContainsKey($callee) -or $lifted.ContainsKey($callee)) { continue }
+        # a stand-in the test defines itself (as code or inside a here-string it runs, scope prefix or not) counts as provided
+        if ($text -match ('(?im)(^|[;{])\s*function\s+((global|script):)?' + [regex]::Escape($callee) + '\b')) { continue }
+        if (-not $missing.Contains("$n -> $callee")) { $missing.Add("$n -> $callee") }
+      }
     }
+    Check "$($file.Name) ($src): every function its lifted functions call is lifted too" ($missing.Count -eq 0) ($missing -join ', ')
   }
-  Check "$($file.Name): every setup function its lifted functions call is lifted too" ($missing.Count -eq 0) ($missing -join ', ')
 }
 # every test that lifts from the setup must be seen: a test that drops out of the check is a false green
 Check 'every lifting test was checked (exit-paths, quarto-route, r-current, signatures, uninstall, vscode)' ($checked -ge 6) "checked $checked"
