@@ -1113,8 +1113,13 @@ Re-run only the final check (up to 10 minutes):
 Commands that need the computer password (sudo) cannot be typed into the AI: ask the student to run those in Terminal.
 EOF
   model="$(free_model)"
-  printf '{ "$schema": "https://opencode.ai/config.json", "share": "disabled", "permission": { "edit": "allow", "webfetch": "allow", "external_directory": "allow", "bash": { "*": "allow", "rm *": "deny", "*rm -rf*": "deny", "sudo *": "deny", "chmod *": "deny", "chown *": "deny", "dd *": "deny", "mkfs*": "deny", "diskutil *": "deny", "Remove-Item*": "deny", "del *": "deny", "rd *": "deny", "rmdir *": "deny", "format *": "deny", "reg *": "deny", "Set-ExecutionPolicy*": "deny" } }%s }\n' \
-    "${model:+, \"model\": \"$model\"}" > "$help/opencode.json"
+  # OpenCode's own OpenRouter provider is switched off here as in the course folder (money guard): a key or sign-in
+  # the student saved could otherwise let the helper pick a paid model. OpenCode before 1.19 refuses "policies".
+  local ocv guard=', "policies": [ { "action": "provider.use", "resource": "openrouter", "effect": "deny" } ]'
+  ocv="$(oc_version "$(opencode --version 2>/dev/null | head -1)")"
+  case "$ocv" in 0.*|1.[0-9].*|1.1[0-8].*) guard="" ;; esac
+  printf '{ "$schema": "https://opencode.ai/config.json", "share": "disabled", "permission": { "edit": "allow", "webfetch": "allow", "external_directory": "allow", "bash": { "*": "allow", "rm *": "deny", "*rm -rf*": "deny", "sudo *": "deny", "chmod *": "deny", "chown *": "deny", "dd *": "deny", "mkfs*": "deny", "diskutil *": "deny", "Remove-Item*": "deny", "del *": "deny", "rd *": "deny", "rmdir *": "deny", "format *": "deny", "reg *": "deny", "Set-ExecutionPolicy*": "deny" } }%s%s }\n' \
+    "$guard" "${model:+, \"model\": \"$model\"}" > "$help/opencode.json"
   say ""
   say "  The AI helper starts now. It has read nothing on your computer except the setup log."
   say "  It runs its fix commands by itself (it is not allowed to delete files or use admin rights) and explains each one."

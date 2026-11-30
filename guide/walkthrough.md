@@ -32,7 +32,7 @@ runs out, you get an error message or a wait until the next day or month, never 
   amount **$0**, tick **"Stop usage when budget limit is reached"**, then **Create budget**. Without a card on GitHub, the Codespace simply stops when the free monthly hours are used up.
 - Seeing **"$0.00"**, "credits" or a dollar price next to a model on these websites is normal. It shows what the
   service *would* cost paying customers.
-- On OpenRouter, the setup lets OpenCode show **only the free models** (names ending in `:free`).
+- On OpenRouter, the setup lets OpenCode show **only the free models** (names ending in `:free`). This also holds for the AI setup helper.
 - If a page ever asks you for payment to continue, stop and tell your teacher.
 
 **Before you start:**

@@ -197,17 +197,26 @@ def sh(cmd: list[str], cwd: pathlib.Path | None = None, timeout: int = 120,
 
 
 _OC_MAJOR: int | None = None
+_OC_MINOR: int | None = None
 
 
 def oc_major() -> int:
     """The major version of the opencode on PATH (asked once). OpenCode 2 prints "opencode v2.4.2", 1.x "1.19.6";
     an answer we cannot read counts as 2, the version the setup installs."""
-    global _OC_MAJOR
+    global _OC_MAJOR, _OC_MINOR
     if _OC_MAJOR is None:
         code, out = sh(["opencode", "--version"], timeout=60)
-        m = re.search(r"(\d+)\.\d+", out) if code == 0 else None
-        _OC_MAJOR = int(m.group(1)) if m else 2
+        m = re.search(r"(\d+)\.(\d+)", out) if code == 0 else None
+        _OC_MAJOR, _OC_MINOR = (int(m.group(1)), int(m.group(2))) if m else (2, None)
     return _OC_MAJOR
+
+
+def oc_refuses_new_keys() -> bool:
+    """True for an OpenCode older than 1.19: it answers "Configuration is invalid ... Unrecognized key" to "policies",
+    "providers" and (global settings) "update" and then starts in no folder (1.18.11 tested 2026-11-30; 1.19.6 and 2.x
+    accept them). An unreadable version counts as accepting."""
+    oc_major()
+    return _OC_MAJOR == 1 and _OC_MINOR is not None and _OC_MINOR < 19
 
 
 def oc(sub: list[str], rest: list[str] = (), logs: bool = False) -> list[str]:
@@ -222,8 +231,15 @@ def oc(sub: list[str], rest: list[str] = (), logs: bool = False) -> list[str]:
 def list_models(provider: str, cwd: pathlib.Path, record=None) -> list[str]:
     """The models OpenCode offers for one provider. OpenCode 2's "models <provider>" prints its help instead, so it
     lists every provider and the lines are filtered here; 1.x takes the provider name."""
-    code, out = sh(oc(["models"]) if oc_major() >= 2 else ["opencode", "models", provider], cwd=cwd, timeout=120)
-    mine = [ln.strip() for ln in out.splitlines() if ln.strip().startswith(provider + "/")]
+    # OpenCode 2 in a fresh home lists a provider of ours (openrouter-free) only from its 3rd listing on: it sets the
+    # provider up in the background (measured 2026-11-30: 0, 0, 10, 10 models). An empty list is asked again, twice.
+    # Re-measured 2026-11-30 (review, fresh home, 2.4.2): 0,0,0,10,10,0,10,0, so three listings can all be empty
+    # (the test_openrouter_whitelist run failed 3 of 3); our own provider gets up to 8 listings, any other 3.
+    for _ in range(8 if provider == OPENROUTER_FREE_ID else 3):
+        code, out = sh(oc(["models"]) if oc_major() >= 2 else ["opencode", "models", provider], cwd=cwd, timeout=120)
+        mine = [ln.strip() for ln in out.splitlines() if ln.strip().startswith(provider + "/")]
+        if mine or code != 0:
+            break
     if record:   # the provider's list goes to the log, so a missing model can be traced (bad key, names not in the list)
         record(f"models {provider}", code, "\n".join(mine) if code == 0 else out)
     return mine if code == 0 else []
@@ -468,12 +484,21 @@ def write_config(course: pathlib.Path, log=print) -> pathlib.Path:
                 providers[pid] = {"options": {"apiKey": ref}}
     if providers:
         cfg["provider"] = providers
-    cfg.update(guard)   # "policies" always (a sign-in made in OpenCode itself is switched off too), "providers" with a key
+    # "policies" always (a sign-in made in OpenCode itself is switched off too), "providers" with a key. OpenCode
+    # before 1.19 refuses a settings file with either (oc_refuses_new_keys), so it gets only the whitelist above.
+    if oc_refuses_new_keys():
+        guard.pop("policies", None)
+        guard.pop("providers", None)
+    cfg.update(guard)
     target = course / "opencode.json"
     if target.exists():
         shutil.copyfile(target, target.with_suffix(".json.bak"))
     target.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
-    set_global_update(log)
+    if not oc_refuses_new_keys():   # OpenCode before 1.19 refuses the whole global file because of "update"
+        set_global_update(log)
+    else:
+        log("note: OpenCode on this computer is older than 1.19, which refuses the automatic-update setting; it is "
+            "switched on after the course update installs OpenCode 2")
     (course / "MCP-TOOLS.txt").write_text(
         "MCP tools available in this course (all switched OFF).\n"
         "To switch one on: open opencode.json, find the tool under \"mcp\", change\n"

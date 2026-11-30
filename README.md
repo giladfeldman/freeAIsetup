@@ -139,7 +139,7 @@ Everything is free, for students and teacher. Every service used charges only th
 billing account on the user's own account there; a free account without one gets an error or a wait at its limit,
 never a bill. Students should never enter a card anywhere, and use a separate free account where they already pay
 for a service (or, for Codespaces, set a $0 budget with "Stop usage"). The setup only uses free models; on
-OpenRouter, OpenCode is limited to the `:free` models. The optional website tools work with free plans (Vercel
+OpenRouter, OpenCode is limited to the `:free` models (OpenCode 2: its own `openrouter` provider is switched off by a `policies` rule in the course folder and in the AI setup helper's folder; OpenCode older than 1.19 refuses that rule and the automatic-update setting, so it gets only the `:free` whitelist until the course update installs OpenCode 2). The optional website tools work with free plans (Vercel
 Hobby, Neon Free, Railway's trial and Free plan), which pause at their limits. Codex and Claude Code are only for
 students who already pay for ChatGPT or Claude; nobody needs them, and the setup recommends no. A Claude plan is used
 only in Anthropic's own Claude Code: Anthropic does not allow other tools to offer Claude plan sign-in without its

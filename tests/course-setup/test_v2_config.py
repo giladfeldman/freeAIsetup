@@ -151,6 +151,22 @@ def test_write_config_writes_no_autoupdate(cs, monkeypatch, tmp_path):
     assert "autoupdate" not in cfg
 
 
+def test_openCode_1x_gets_no_keys_it_refuses(cs, monkeypatch, tmp_path):
+    """Real OpenCode 1.18.11 (1.19.6 and 2.x accept them) answers "Configuration is invalid ... Unrecognized key(s)" to "policies", "providers"
+    (course settings) and "update" (global settings), so a 1.x on this computer gets none of them (review 2026-11-30)."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setattr(cs, "KEY_DIR", tmp_path / "keys")
+    cs.save_key("openrouter", "sk-or-v1-test-not-a-real-key")
+    monkeypatch.setattr(cs, "openrouter_free_models", lambda timeout=60: {"a/b:free": {}})
+    cs._OC_MAJOR = None
+    monkeypatch.setattr(cs, "sh", FakeOpenCode(version="1.18.11", answers={"opencode/deepseek-v4.1-flash-free": PONG}))
+    cfg = json.loads(cs.write_config(tmp_path / "course", log=lambda m: None).read_text(encoding="utf-8"))
+    assert "policies" not in cfg and "providers" not in cfg
+    assert cfg["provider"]["openrouter"]["whitelist"] == ["a/b:free"]   # the 1.x money guard stays
+    assert not (tmp_path / "xdg" / "opencode" / "opencode.json").exists()
+    cs._OC_MAJOR = None
+
+
 # ------------------------------------------------------------------ every opencode call fits the installed version
 def test_commands_for_v2_and_v1(cs, monkeypatch, tmp_path):
     fake = FakeOpenCode()
