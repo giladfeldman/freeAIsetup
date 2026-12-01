@@ -50,7 +50,7 @@ export function countKey(environment, platform, now = new Date(), rnd = crypto.r
 // Every full setup run (and every stop of the one-line installers) sends one anonymous message at its end, success or
 // not: platform, OS version, processor type, pack version, the parts chosen, minutes, and the name and short reason of
 // each step that failed or warned. No name, no log, no ID that links two runs (README "Privacy"). One KV key per run
-// (results/<environment>/<day>/<platform>/<outcome>/<random>), the whole summary in its metadata, so the weekly digest
+// (results/<environment>/<day>/<platform>/<outcome>/<random>), the whole summary in its metadata, so the fortnight digest
 // reads everything from key listings, without one read per run. The daily cap counter lives in the AlertGate Durable
 // Object's own storage (strongly consistent, and not a second KV write per run: KV allows 1,000 writes a day).
 export const RESULT_TTL = 400 * 24 * 3600;
@@ -441,7 +441,7 @@ export function summarizeResults(metas, env) {
   return { runs, ok: outcome.ok || 0, failed: outcome.failed || 0, stopped: outcome.stopped || 0, tables, cards, failedSteps: groups.length };
 }
 
-// Weekly digest: every report, issue and install result of the window. Sent even when quiet (it proves the alerting is alive).
+// Fortnight digest (1st and 15th): every report, issue and install result of the window. Sent even when quiet (it proves the alerting is alive).
 export async function sendDigest(env, now = new Date(), send = sendEmail) {
   const kv = env.LOGS;
   const meta = (await getJson(kv, "alerts/meta")) || {};
