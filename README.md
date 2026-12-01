@@ -124,7 +124,9 @@ scheduled task, no background check, no program that starts with the computer.
   course folder is kept unless the student types DELETE; with `-Uninstall -Yes -RemoveCourse` (Windows) or
   `--uninstall --yes --remove-course` (Mac) it is deleted too, without asking. A folder the setup created and added
   to the PATH is removed once it is empty; the sign-in folders of the website tools, Codex and Claude Code are
-  removed only when the setup installed that tool and the folder did not exist before.
+  removed only when the setup installed that tool and the folder did not exist before. The two lines the setup adds to
+  R's `.Renviron` so that R uses Quarto's pandoc are taken out once Quarto's folder is gone (a `.metascience-backup`
+  copy of the file is kept).
 - **Opened inside the zip (Windows):** if `install-windows.cmd` is double-clicked inside `metascience-setup.zip`
   without unpacking it, it finds the zip (Downloads, Desktop, Documents, OneDrive), unpacks it into a new folder next
   to it (never over an existing one) and starts the setup from there; if it cannot find the zip, it explains how to
@@ -139,7 +141,7 @@ Everything is free, for students and teacher. Every service used charges only th
 billing account on the user's own account there; a free account without one gets an error or a wait at its limit,
 never a bill. Students should never enter a card anywhere, and use a separate free account where they already pay
 for a service (or, for Codespaces, set a $0 budget with "Stop usage"). The setup only uses free models; on
-OpenRouter, OpenCode is limited to the `:free` models. The optional website tools work with free plans (Vercel
+OpenRouter, OpenCode is limited to the `:free` models (OpenCode 2: its own `openrouter` provider is switched off by a `policies` rule in the course folder and in the AI setup helper's folder; OpenCode older than 1.19 refuses that rule and the automatic-update setting, so it gets only the `:free` whitelist until the course update installs OpenCode 2). The optional website tools work with free plans (Vercel
 Hobby, Neon Free, Railway's trial and Free plan), which pause at their limits. Codex and Claude Code are only for
 students who already pay for ChatGPT or Claude; nobody needs them, and the setup recommends no. A Claude plan is used
 only in Anthropic's own Claude Code: Anthropic does not allow other tools to offer Claude plan sign-in without its
@@ -157,15 +159,17 @@ e-mail service in Ireland. The small program that receives the messages runs on 
   system's name and version (for example "Windows 11 Home 26100"), the processor type, whether it worked, how
   far it got, whether it was a first install, a re-run or an update, which optional parts were chosen, how many
   minutes it took, and the name of each step that failed or warned with its short reason (the user name,
-  computer name and home folder removed from it, and so are a login inside an address, e-mail addresses and the
-  folder names of other accounts; the log box removes those once more when the result arrives). No name, no e-mail, no computer name, no files, no log, and no
+  computer name and home folder removed from it, in every way a path can be written, and so are a login inside an address, e-mail addresses and the
+  folder names of other accounts; a name with letters outside English is removed from 2 letters on, also in its
+  escaped `\u` form, an English one from 4; the log box removes those once more when the result arrives). No name, no e-mail, no computer name, no files, no log, and no
   number that would link two runs of the same computer. The log box stores neither the internet address nor the
   country. These messages are kept for 400 days and tell us which parts work on which computers.
   To switch them off, set the environment variable `MS_NO_COUNT=1` before running the setup.
 - **Error reports, only with your yes.** If the setup or the installer stops with a problem, it asks whether
   to send the setup report to the teacher. Only on yes, the report and log go to the log box, with the user
-  name, computer name and home folder removed (of your VS Code add-ons, only the course's are named; your own
-  are only counted). They are used only to find and fix setup problems, and are
+  name, computer name and home folder removed by the same rules (of your VS Code add-ons, only the course's are named; your own
+  are only counted). The log also holds, for a failed step, the program's own error message (for example Quarto's, or why an R
+  package does not load) and the address of a proxy setting that does not answer (never a login in it). They are used only to find and fix setup problems, and are
   deleted automatically after 180 days. The log box also records the country the report came from (from the
   network, not an address), which helps with network blocks in some countries.
 

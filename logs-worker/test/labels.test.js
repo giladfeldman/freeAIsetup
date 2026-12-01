@@ -35,7 +35,7 @@ function stepNames() {
 const PART = {
   // the setup itself (OpenCode, Git, uv, the pack copy, the old update job)
   "Git": "core", "git": "core", "Git, R": "core", "uv": "core", "opencode": "core", "OpenCode command line": "core",
-  "OpenCode desktop app": "core", "OpenCode restarted": "core", "OpenCode settings": "core", "Pack copy": "core",
+  "OpenCode desktop app": "core", "OpenCode (older copy)": "core", "OpenCode restarted": "core", "OpenCode settings": "core", "Pack copy": "core",
   "Updates": "core", "Old daily update task": "core", "Old daily update check": "core", "Test stop": "core",
   "R": "r", "Rscript": "r", "R on PATH": "r", "R packages": "r", "Pandoc for R": "r", "R step": "r",
   "RStudio": "rstudio", "Quarto": "quarto", "quarto": "quarto", "Report step": "quarto",

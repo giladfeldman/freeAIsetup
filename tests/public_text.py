@@ -14,7 +14,9 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 # folder shapes from the owner's own computer; each is a whole path segment, so ordinary words do not match
 # The folder names are read at run time (the two folders this checkout sits in, and the home folder of whoever
 # runs the test), so no private name is written into this public file.
-OUTER = [ROOT.parent.name, ROOT.parent.parent.name]
+BASE = ROOT.parent.parent.parent if (ROOT.parent.name, ROOT.parent.parent.name) == ("worktrees", ".claude") else ROOT
+# (a worktree sits in <checkout>/.claude/worktrees/<name>: its own two outer folders are not private, the checkout's are)
+OUTER = [BASE.parent.name, BASE.parent.parent.name]
 HOME = pathlib.Path.home().name
 PATTERNS = [(re.compile(r"\bLectures/\d\d-"), "a course lecture folder")] + [
     (re.compile(r"(?<![\w.-])" + re.escape(d) + r"[\\/]"), "a folder this checkout sits in") for d in OUTER] + [

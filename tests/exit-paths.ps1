@@ -113,7 +113,7 @@ try {
   #      one-element list of lists, which would send ["FAIL","R step",...] instead of [["FAIL","R step",...]].
   $tokens = $null; $errs = $null
   $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'setup-windows.ps1'), [ref]$tokens, [ref]$errs)
-  $defs = $ast.FindAll({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -in 'Send-Result', 'Scrub', 'LogBox-Headers', 'Log' }, $true) | ForEach-Object { $_.Extent.Text }
+  $defs = $ast.FindAll({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -in 'Send-Result', 'Scrub', 'Scrub-Text', 'LogBox-Headers', 'Log' }, $true) | ForEach-Object { $_.Extent.Text }
   foreach ($k in @(@{ n = 'one FAIL'; check = $false }, @{ n = 'one FAIL and one check WARN'; check = $true })) {
     Clear-Content -LiteralPath $rec
     $lf = Join-Path $work 'res.log'
@@ -143,7 +143,7 @@ try {
   # the installer's own result (install.ps1 Send-InstallerResult) removes the same things (Sol review 2026-11-24)
   Clear-Content -LiteralPath $rec
   $iast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'install.ps1'), [ref]$tokens, [ref]$errs)
-  $idef = $iast.FindAll({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq 'Send-InstallerResult' }, $true) | ForEach-Object { $_.Extent.Text }
+  $idef = $iast.FindAll({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -in 'Send-InstallerResult', 'Remove-Names' }, $true) | ForEach-Object { $_.Extent.Text }
   & ([scriptblock]::Create("$idef`n`$manifest = `$null; Send-InstallerResult 'Installer files' ('could not write ' + `$env:USERPROFILE + '\x on ' + `$env:COMPUTERNAME + ' via http://bob:s3cretpw@proxy.example:8080 jane.doe@uni.example C:\Users\Other Person\x')"))
   $ib = @(Records | Where-Object { $_.path -eq '/result' })
   Check 'installer result (in-process): sent, no names, no proxy password, e-mail address or other account''s folder' ($ib.Count -eq 1 -and (Private-Free $ib[0].body) -and -not ($ib[0].body -match 's3cretpw|bob:|jane\.doe|Other|Person')) "$($ib | ConvertTo-Json -Compress)"

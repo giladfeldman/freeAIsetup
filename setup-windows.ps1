@@ -52,7 +52,7 @@ $CourseDir = if ($env:METASCIENCE_DIR) { $env:METASCIENCE_DIR } else { Join-Path
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $KitDir    = Join-Path $ScriptDir 'course-kit'
 $script:RunStart = (Get-Date).AddSeconds(-2)   # a folder created after this was made by this run (PATH folders, d-c97c73)
-$LogFile   = Join-Path $env:TEMP ("metascience-setup-{0}.log" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$LogFile   = Join-Path $env:TEMP ("metascience-setup-{0}-{1}.log" -f (Get-Date -Format 'yyyyMMdd-HHmmss'), ([guid]::NewGuid().ToString('N').Substring(0, 6)))
 $RPackages = 'rmarkdown knitr readr dplyr tidyr ggplot2 metafor statcheck irr here mcptools'
 $script:Failed = 0
 if ($FromUpdate) { $Yes = $true }
@@ -539,8 +539,14 @@ function Test-Site($url, $t = 12) {
 function Setup-Proxy {
   $is = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -ErrorAction SilentlyContinue
   if ($is.AutoConfigURL) { Log "proxy auto-config script set: $($is.AutoConfigURL)" }
-  $proxy = $env:HTTPS_PROXY
+  # A proxy can come from two places, and they reach different programs: an HTTPS_PROXY/HTTP_PROXY variable of the
+  # account is followed by OpenCode, uv, npm and git but ignored by PowerShell's own downloads (so the site check below
+  # passes), the Windows setting the other way round. Production 2026-11-30: HTTPS_PROXY pointed at a VPN app that was
+  # not running; every site "reachable", yet OpenCode got ECONNREFUSED on every try.
+  $proxy = $env:HTTPS_PROXY; $var = 'HTTPS_PROXY'
+  if (-not $proxy) { $proxy = $env:HTTP_PROXY; $var = 'HTTP_PROXY' }
   if (-not $proxy -and $is.ProxyEnable -eq 1 -and $is.ProxyServer) {
+    $var = $null
     $proxy = [string]$is.ProxyServer
     if ($proxy -match 'https=([^;]+)') { $proxy = $Matches[1] } elseif ($proxy -match '(^|;)http=([^;]+)') { $proxy = $Matches[2] }
   }
@@ -551,15 +557,23 @@ function Setup-Proxy {
   try { $u = [Uri]$proxy; $c = New-Object Net.Sockets.TcpClient; $ar = $c.BeginConnect($u.Host, $u.Port, $null, $null)
         $open = $ar.AsyncWaitHandle.WaitOne(4000) -and $c.Connected; $c.Close() } catch {}
   if (-not $open) {
-    Warn 'Proxy' "Windows is set to send internet traffic through $proxy, but nothing answers there."
     $script:DeadProxy = $proxy
-    Say  '        If you use a VPN or proxy app (for example Clash or v2rayN), start it. If you do not,'
-    Say  '        open Settings > Network & internet > Proxy and switch off "Use a proxy server". Then run this again.'
+    if ($var) {
+      Warn 'Proxy' "the setting $var of this account sends internet traffic through $proxy, but nothing answers there; OpenCode follows it and cannot reach the AI."
+      Say  '        If you use a VPN or proxy app (for example Clash or v2rayN), start it. If you do not, remove the setting:'
+      Say  "        Start menu > type ""environment variables"" > Edit environment variables for your account > $var > Delete > OK."
+      Say  '        Then close this window and run the setup again.'
+    } else {
+      Warn 'Proxy' "Windows is set to send internet traffic through $proxy, but nothing answers there."
+      Say  '        If you use a VPN or proxy app (for example Clash or v2rayN), start it. If you do not,'
+      Say  '        open Settings > Network & internet > Proxy and switch off "Use a proxy server". Then run this again.'
+    }
     return
   }
   foreach ($n in 'HTTP_PROXY', 'HTTPS_PROXY') { if (-not [Environment]::GetEnvironmentVariable($n)) { Set-Item "env:$n" $proxy } }
   if (-not $env:NO_PROXY) { $env:NO_PROXY = 'localhost,127.0.0.1' }
-  Ok 'Proxy' "downloads go through the proxy set in Windows ($proxy)"
+  if ($var) { Ok 'Proxy' "downloads go through the proxy in this account's $var setting ($proxy)" }
+  else { Ok 'Proxy' "downloads go through the proxy set in Windows ($proxy)" }
 }
 function Setup-Network {
   # what each site is needed for; a blocked site is replaced by a mirror where one exists
@@ -1269,6 +1283,12 @@ function Install-RPackages {
   $missing = (& Rscript -e "pk <- strsplit('$pkgs',' ')[[1]]; miss <- pk[!vapply(pk, function(p) suppressWarnings(suppressMessages(requireNamespace(p, quietly=TRUE))), NA)]; cat(miss)") 2>$null
   foreach ($pk in @("$((& Rscript -e $listLib) 2>$null)" -split '\s+' | Where-Object { $_ })) { if ($before -notcontains $pk) { Record-Install 'r' 'rpkg' $pk } }
   if ($DryRun) { return }
+  if ($missing) {
+    # why each one does not load, in the log: "missing or not loading" alone left a production report unexplained
+    # (2026-11-30: languageserver unpacked fine yet did not load, and nothing said why)
+    $why = (& Rscript -e "for (p in strsplit('$("$missing".Trim())',' ')[[1]]) cat(p, ': ', tryCatch({ loadNamespace(p); 'loads now' }, error = function(e) conditionMessage(e)), '\n', sep = '')") 2>&1 | Out-String
+    Log "R packages that do not load, and why:`n$why"
+  }
   if (-not $missing) { Ok 'R packages' "$(($pkgs -split ' ').Count) packages ready" } else { Fail 'R packages' "missing or not loading: $missing" }
 }
 function Fix-Pandoc {
@@ -1414,8 +1434,12 @@ function Start-Doctor {
   )
   Set-Content -LiteralPath (Join-Path $help 'SETUP-INFO.txt') -Value $info -Encoding UTF8
   $model = Free-Model
+  # OpenCode's own OpenRouter provider is switched off here as in the course folder (money guard): a key or sign-in
+  # the student saved could otherwise let the helper pick a paid model. OpenCode before 1.19 refuses "policies".
+  $ocv = OpenCode-ExeVersion 'opencode'
+  $guard = if ($ocv -and ([version]$ocv -lt [version]'1.19.0')) { '' } else { ', "policies": [ { "action": "provider.use", "resource": "openrouter", "effect": "deny" } ]' }
   $cfg = '{ "$schema": "https://opencode.ai/config.json", "share": "disabled", ' +
-         '"permission": { "edit": "allow", "webfetch": "allow", "external_directory": "allow", "bash": { "*": "allow", "rm *": "deny", "*rm -rf*": "deny", "sudo *": "deny", "chmod *": "deny", "chown *": "deny", "dd *": "deny", "mkfs*": "deny", "diskutil *": "deny", "Remove-Item*": "deny", "del *": "deny", "rd *": "deny", "rmdir *": "deny", "format *": "deny", "reg *": "deny", "Set-ExecutionPolicy*": "deny" } }' + $(if ($model) { ", `"model`": `"$model`"" } else { '' }) + ' }'
+         '"permission": { "edit": "allow", "webfetch": "allow", "external_directory": "allow", "bash": { "*": "allow", "rm *": "deny", "*rm -rf*": "deny", "sudo *": "deny", "chmod *": "deny", "chown *": "deny", "dd *": "deny", "mkfs*": "deny", "diskutil *": "deny", "Remove-Item*": "deny", "del *": "deny", "rd *": "deny", "rmdir *": "deny", "format *": "deny", "reg *": "deny", "Set-ExecutionPolicy*": "deny" } }' + $guard + $(if ($model) { ", `"model`": `"$model`"" } else { '' }) + ' }'
   [IO.File]::WriteAllText((Join-Path $help 'opencode.json'), $cfg, (New-Object Text.UTF8Encoding($false)))
   Say ''
   Say '  The AI helper starts now. It has read nothing on your laptop except the setup log.'
@@ -1498,8 +1522,7 @@ function Send-Log {
     $rep = Join-Path $CourseDir 'setup-report.txt'
     $txt = "== setup-report.txt ==`n" + $(if (Test-Path -LiteralPath $rep) { [IO.File]::ReadAllText($rep) } else { '' }) +
            "`n== setup log ==`n" + [IO.File]::ReadAllText($LogFile)
-    $txt = $txt -replace [regex]::Escape($env:USERPROFILE), '~'
-    foreach ($w in @($env:USERNAME, $env:COMPUTERNAME)) { if ($w -and $w.Length -ge 4) { $txt = $txt -replace [regex]::Escape($w), '<name>' } }
+    $txt = Scrub-Text $txt
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     $url = "$LogBox/upload?platform=windows&version=$SetupVersion&result=failed"
     $r = Invoke-WebRequest -Uri $url -Method Post -UseBasicParsing -TimeoutSec 60 -Headers (LogBox-Headers) `
@@ -1509,15 +1532,33 @@ function Send-Log {
   } catch { Log "upload failed: $($_.Exception.Message)" }
   Say "  Could not send it (no internet?). Show your teacher this file instead: $(Report-File)"
 }
-function Scrub($t) {   # the same removal of names as the report upload (Send-Log)
+function Scrub-Text($t) {   # names out of anything sent: the whole report (Send-Log) and each result line (Scrub)
+  # Production 2026-11-30: a 3-letter Chinese user name stayed in an uploaded report three ways: a name under 4 letters
+  # was never removed, the report upload skipped the folder rules below, and a settings file wrote it escaped
+  # (C:/Users/\u6bb5...). A name with a letter outside English is removed from 2 letters on (such a short run of those
+  # letters is no ordinary English word); an English one from 4 (shorter would hit ordinary words).
   $t = "$t" -replace [regex]::Escape($env:USERPROFILE), '~'
-  foreach ($w in @($env:USERNAME, $env:COMPUTERNAME)) { if ($w -and $w.Length -ge 4) { $t = $t -replace [regex]::Escape($w), '<name>' } }
+  $t = $t -replace [regex]::Escape(($env:USERPROFILE -replace '\\', '/')), '~'
+  $t = $t -replace [regex]::Escape(($env:USERPROFILE -replace '\\', '\\')), '~'   # JSON's doubled backslashes (a profile outside C:\Users)
+  foreach ($w in @($env:USERNAME, $env:COMPUTERNAME)) {
+    if (-not $w) { continue }
+    $wide = $w -match '[^\x00-\x7F]'
+    if ($w.Length -ge 4 -or ($wide -and $w.Length -ge 2)) {
+      $t = $t -replace [regex]::Escape($w), '<name>'
+      if ($wide) { $t = $t -replace [regex]::Escape((-join ($w.ToCharArray() | ForEach-Object { '\u{0:x4}' -f [int]$_ }))), '<name>' }
+    }
+  }
   # also a login inside an address (a proxy's user:password@), any e-mail address, and another account's
-  # folder (Sol review 2026-11-24; the same in setup-windows.ps1 Scrub and install.ps1)
+  # folder (Sol review 2026-11-24; the same in install.ps1, setup-mac.sh scrub and install.sh)
   $t = $t -replace '://[^/\s:@]+(:[^/\s@]*)?@', '://<login>@'
   $t = $t -replace '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}', '<e-mail>'
   $t = $t -replace '(?i)\b([A-Z]:\\Users\\)(?:[^\\\s''"<>:]+(?: [^\\\s''"<>:]+){0,3}(?=\\)|[^\\\s''"]+)', '$1<name>'
+  $t = $t -replace '(?i)\b([A-Z]:\\\\Users\\\\)(?:[^\\\s''"<>:]+(?: [^\\\s''"<>:]+){0,3}(?=\\\\)|[^\\\s''"]+)', '$1<name>'
   $t = $t -replace '/(Users|home)/(?:[^/\s''"<>:]+(?: [^/\s''"<>:]+){0,3}(?=/)|[^/\s''"]+)', '/$1/<name>'
+  return $t
+}
+function Scrub($t) {   # one result line: names out, at most 200 characters
+  $t = Scrub-Text $t
   if ($t.Length -gt 200) { $t = $t.Substring(0, 200) }
   return $t
 }

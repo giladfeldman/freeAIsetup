@@ -243,6 +243,18 @@ if [ -n "$(printf '%s' "$gone" | tr -d '\n')" ] && [ "$DRY_RUN" = 0 ]; then
   done
   ok "PATH" "the lines the setup had added for removed folders were taken out of the shell start-up files"
 fi
+renviron_cleanup() { # $1 = the .Renviron file. lib/fix_pandoc.R adds two lines (its marker, then PATH="<Quarto's pandoc
+  # folder>:${PATH}") so R uses Quarto's pandoc; once that folder is gone the lines point nowhere and go (d-3c7627)
+  local f="$1" mk="# MetaScience setup: R uses Quarto's pandoc (the first pandoc on PATH is broken for this account)" dir
+  [ -f "$f" ] && grep -qxF "$mk" "$f" || return 1
+  dir="$(awk -v M="$mk" 'p { if ($0 ~ /^PATH="/) { s = substr($0, 7); sub(/:.*/, "", s); print s }; exit } $0 == M { p = 1 }' "$f")"
+  [ -n "$dir" ] && [ -d "$dir" ] && return 1
+  [ "$DRY_RUN" = 1 ] && { say "  [dry-run] take the setup's pandoc line out of $f"; return 0; }
+  cp "$f" "$f.metascience-backup"
+  awk -v M="$mk" 'skip { skip = 0; if ($0 ~ /^PATH="/) next } $0 == M { skip = 1; next } { print }' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+  ok "R settings" "the setup's pandoc line was taken out of $f (a copy is in $f.metascience-backup)"
+}
+renviron_cleanup "$HOME/.Renviron" || true
 [ -n "$HOMEBREW_NOTE" ] && say "  Homebrew ($HOMEBREW_NOTE) was installed by the setup and is left in place: other programs may use it. To remove it, see https://docs.brew.sh/FAQ#how-do-i-uninstall-homebrew"
 
 # ---- keep the record true ------------------------------------------------------------------------------------

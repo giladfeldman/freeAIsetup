@@ -84,7 +84,7 @@ def setup(home):
     control = folder(h, "control", {"provider": {"openrouter": {"options": {"apiKey": ref}}}})
     guarded = folder(h, "guarded", cs.money_guard(ref, free))
     paid: list[str] = []
-    for _ in range(3):   # a fresh home fetches OpenCode's catalogue first; one slow fetch lists no OpenRouter (seen once)
+    for _ in range(8):   # a fresh home fetches OpenCode's catalogue first; one slow fetch lists no OpenRouter (seen once)
         listed = run(BIN[2], control, h, ["models", "--standalone"]).split()
         paid = [m for m in listed if m.startswith("openrouter/") and not m.endswith(":free")]
         if paid:
@@ -95,8 +95,11 @@ def setup(home):
 
 def test_guarded_listing_has_only_free_openrouter_models(setup):
     h, free, _control, guarded, _paid = setup
-    listed = run(BIN[2], guarded, h, ["models", "--standalone"]).split()
-    ours = [m for m in listed if m.startswith(cs.OPENROUTER_FREE_ID + "/")]
+    for _ in range(8):   # OpenCode 2 lists our own provider on only some listings in a fresh home (0,0,0,10,10,0,10,0; 2026-11-30)
+        listed = run(BIN[2], guarded, h, ["models", "--standalone"]).split()
+        ours = [m for m in listed if m.startswith(cs.OPENROUTER_FREE_ID + "/")]
+        if ours:
+            break
     print(f"\n  guarded: {len(ours)} OpenRouter models listed, all free; built-in openrouter models listed: "
           f"{sum(m.startswith('openrouter/') for m in listed)}")
     assert not [m for m in listed if m.startswith("openrouter/")]

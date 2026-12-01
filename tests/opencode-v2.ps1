@@ -176,7 +176,7 @@ $After
   else {
     $d = Join-Path $work 'c1\local\Programs\opencode-cli'; New-Item -ItemType Directory -Force -Path $d | Out-Null
     Copy-Item -LiteralPath $v1real -Destination (Join-Path $d 'opencode.exe')
-    $after = @'
+    $afterScript = @'
 $w = Join-Path $env:USERPROFILE 'course'; New-Item -ItemType Directory -Force $w | Out-Null; Set-Location $w
 "version=$(& opencode --version 2>&1 | Select-Object -First 1)"
 foreach ($m in 'opencode/deepseek-v4.1-flash-free', 'opencode/mimo-v2.6-flash-free') {
@@ -185,7 +185,7 @@ foreach ($m in 'opencode/deepseek-v4.1-flash-free', 'opencode/mimo-v2.6-flash-fr
 }
 "leftover=$(@(Get-CimInstance Win32_Process -Filter "Name='opencode.exe'" | Where-Object { $_.ExecutablePath -like "$env:USERPROFILE*" }).Count)"
 '@
-    $r = Run-Case 'c1' @('<c>\local\Programs\opencode-cli') -NoGui -Real -After $after -records @("core`tdir`t<c>\local\Programs\opencode-cli", "core`tpath`t<c>\local\Programs\opencode-cli")
+    $r = Run-Case 'c1' @('<c>\local\Programs\opencode-cli') -NoGui -Real -After $afterScript -records @("core`tdir`t<c>\local\Programs\opencode-cli", "core`tpath`t<c>\local\Programs\opencode-cli")
     $new = Join-Path $r.dir 'profile\.opencode\bin\opencode.exe'
     Check 'C real: the download from GitHub passed the signature check (Anomaly Innovations)' ($r.log -match "signed by 'Anomaly Innovations, Inc https://anoma.ly/'" -and $r.log -notmatch 'NOT SIGNED|is not signed') $r.log
     Check 'C real: OpenCode 2.4.2 installed in .opencode\bin, the real 1.19.6 removed' ((Test-Path $new) -and -not (Test-Path (Join-Path $d 'opencode.exe')) -and $r.log -match 'OK OpenCode command line installed 2\.4\.2') $r.log
