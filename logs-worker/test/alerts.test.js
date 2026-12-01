@@ -312,3 +312,33 @@ test("the digest reports successful installs counted by older setups in its peri
   assert.equal(r.installs, 3);
   assert.match(sent[0].text, /windows 2, mac 1/);
 });
+
+// Review 2026-12-01 (Opus seat + reproduced): two members of "a mail state decided by comparing clocks / windows"
+test("an issue resolved once is listed under Resolved in ONE digest, not in the next one too", async () => {
+  const e = env(); const { sent, send } = mails();
+  await onFailedReport(e, rep("k1"), at("2026-11-02T10:00:00Z"));
+  await daily(e, "2026-11-03T06:00:00Z", send);
+  await sendDigest(e, at("2026-11-15T06:00:00Z"), send);
+  await sendDigest(e, at("2026-12-01T06:00:00Z"), send);   // resolves it
+  await sendDigest(e, at("2026-12-15T06:00:00Z"), send);   // must not list it again
+  assert.match(sent[2].text, /RESOLVED \(1\)/i);
+  assert.match(sent[3].text, /RESOLVED \(0\)/i);
+  assert.match(sent[3].text, /Issues resolved: 0/);
+});
+
+test("due-ness follows the report count, not two clocks: a report recorded around the cron's nominal time is mailed exactly once", async () => {
+  const e = env(); const { sent, send } = mails();
+  await onFailedReport(e, rep("k1"), at("2026-11-12T10:00:00Z"));
+  await daily(e, "2026-11-13T06:00:00Z", send);
+  // recorded 30 s after the nominal 06:00 but before the (delayed) job runs: that job mails it, tomorrow must not repeat it
+  await onFailedReport(e, rep("k2"), at("2026-11-17T06:00:30Z"));
+  await daily(e, "2026-11-17T06:00:00Z", send);
+  assert.equal(sent.length, 2);
+  await daily(e, "2026-11-18T06:00:00Z", send);
+  assert.equal(sent.length, 2, "the same report was mailed twice");
+  // the other direction: recorded at 05:59:59 but processed after the 06:00 job: the next daily run mails it
+  await daily(e, "2026-11-19T06:00:00Z", send);
+  await onFailedReport(e, rep("k3"), at("2026-11-19T05:59:59Z"));
+  await daily(e, "2026-11-20T06:00:00Z", send);
+  assert.equal(sent.length, 3, "a report recorded just before the cron time was never mailed");
+});

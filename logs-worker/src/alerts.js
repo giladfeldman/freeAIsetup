@@ -269,7 +269,7 @@ export async function onFailedReport(env, { key, platform, version, country, bod
     const issue = issueFor({ key, platform, version, country, body, environment, now, state, env });
     const next = { fingerprint: issue.fingerprint, summary: issue.summary, firstSeen: issue.firstSeen, lastSeen: issue.lastSeen,
       count: issue.count, countSinceAlert: (state?.countSinceAlert || 0) + 1, lastAlertedAt: state?.lastAlertedAt || null,
-      resolvedAt: null, lastKey: key, environment, platform, version, issue };
+      resolvedAt: null, mailedCount: state?.mailedCount, lastKey: key, environment, platform, version, issue };
     await kv.put(stateKey, JSON.stringify(next), { expirationTtl: STATE_TTL });
     const policy = emailPolicy(environment, env);
     const outcome = !policy.send ? `not emailed (${environment}, non-production)`
@@ -293,7 +293,10 @@ export function isDue(s, now) {
   const p = s.issue?.priority || "P2";
   if (p === "P4") return false;
   if (!s.lastAlertedAt) return true;
-  return new Date(s.lastSeen) > new Date(s.lastAlertedAt) && now - new Date(s.lastAlertedAt) >= CLAIM_MIN_MS;
+  // seen again = more reports than were mailed (a count, not two clocks: the cron's nominal time and a report's upload time
+  // can fall either way round); a record from before mailedCount existed falls back to the timestamps
+  const again = s.mailedCount !== undefined ? s.count > s.mailedCount : new Date(s.lastSeen) > new Date(s.lastAlertedAt);
+  return again && now - new Date(s.lastAlertedAt) >= CLAIM_MIN_MS;
 }
 // The issue as the mail shows it, with the counts of its record. A record written before 2026-11-30 holds no issue.
 function issueOf(s, env) {
@@ -313,7 +316,7 @@ async function readStates(kv, environment) {
 }
 async function stampMailed(kv, due, now) {
   for (const { key, s } of due) {
-    await kv.put(key, JSON.stringify({ ...s, lastAlertedAt: now.toISOString(), countSinceAlert: 0 }), { expirationTtl: STATE_TTL });
+    await kv.put(key, JSON.stringify({ ...s, lastAlertedAt: now.toISOString(), countSinceAlert: 0, mailedCount: s.count }), { expirationTtl: STATE_TTL });
   }
 }
 
@@ -456,7 +459,7 @@ export async function sendDigest(env, now = new Date(), send = sendEmail) {
     }
   }
   const states = records.filter((r) => !r.s.resolvedAt).map((r) => r.s);
-  const resolved = records.filter((r) => r.s.resolvedAt && new Date(r.s.resolvedAt) >= start)
+  const resolved = records.filter((r) => r.s.resolvedAt && new Date(r.s.resolvedAt) > (meta.lastDigest ? new Date(meta.lastDigest) : start))
     .map((r) => ({ summary: r.s.summary, fingerprint: r.s.fingerprint, resolvedAt: r.s.resolvedAt }));
   const opened = records.filter((r) => new Date(r.s.firstSeen) >= start && new Date(r.s.firstSeen) < end).length;   // opened in the days covered; "still open" is as of the send
   // successful installs counted by setups from before 2026-11-24 (stats/production/<day>/<platform>/<id>)
