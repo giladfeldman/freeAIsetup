@@ -114,6 +114,7 @@ Open work for this project, one line per item: severity, urgency, value, size, t
 ## Log worker
 
 - [x] [LOW · later · val:med · S · sonnet-medium] Worker /count has no cap or per-address limit: junk posts inflate the install count and use up KV writes that failure reports need (src: logs-worker/src/index.js:20) ^d-ba70a8 (fixed 2026-11-12: logs-worker/test/count.test.js (cap 500/day per environment+platform, countcap key 3-day TTL): FAIL with cap disabled, PASS restored; npm test 18/18, 2026-11-12)
+- [ ] [LOW · later · val:low · S · sonnet-medium] Digest session prompt shows its period as '2026-11-30T00:00:00.000Z to 2026-11-30T00:00:00.000Z' for a one-day window (periodEnd is the start of the last day); print whole UTC days instead (src: src/admin-email.ts renderDigest wholePrompt; digest of 2026-12-01) ^d-9c0eb2
 
 ## Public repo hygiene
 
@@ -211,6 +212,7 @@ Open work for this project, one line per item: severity, urgency, value, size, t
 - [ ] [MED · soon · val:med · S · sonnet-medium] Windows runs the old desktop app uninstaller before the new app installs; a failed /S leaves the student with no app: install first, uninstall old only on success (src: setup-windows.ps1 Install-OpenCode; Mac already copies first; review 2026-11-30) (src: setup-windows.ps1:1149) ^d-cc698e
 - [ ] [MED · soon · val:med · M · sonnet-medium] Codespace with OpenCode 1.x can stay on 1.x when update.sh finds no newer pack or times out; start page then says Restart OpenCode forever: run setup directly and show a too-old notice (src: .devcontainer/start.sh, update/update.sh, startpage/server.py; review 2026-11-30) (src: .devcontainer/start.sh:70) ^d-1a4dcf
 - [ ] [LOW · later · val:med · M · sonnet-medium] Smaller members of the OpenCode-floor class: unreadable --version output overwrites an auto-updated newer opencode with 2.4.2 (win/mac installers); free-ai-switch.js has no load-failure signal on a newer plugin API; Groq/Google/NVIDIA keys expose paid models of those providers; Windows Remove-OldOpenCode skips the installed.tsv record check Mac has; OpenRouter catalogue fallback entries lack tools capability (review 2026-11-30) (src: setup-windows.ps1:77, course-kit/.opencode/plugins/free-ai-switch.js:73, lib/course_setup.py:475) ^d-1716fb
+- [ ] [LOW · later · val:med · S · sonnet-medium] Key: OpenRouter check says 'the service may be busy' when the real cause is a dead proxy (127.0.0.1:7890 not answering); name the proxy in that line when the proxy WARN fired (src: logs: 2026-11-30/windows/failed/S2Z5DZ) ^d-7ef3ce
 
 ## OpenCode 2
 

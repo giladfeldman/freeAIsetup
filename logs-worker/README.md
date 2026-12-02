@@ -42,7 +42,11 @@ user name and computer name removed, and also a login inside an address (`user:p
 other accounts' folder names (removed by the setup, and again here by `redact` in `src/alerts.js`). No log, no install ID, no country, no address is stored.
 
 Each run is one key, `results/<environment>/<day>/<platform>/<outcome>/<random 8 letters>`, its numbers also in
-the key's metadata (so the digest needs one listing, not one read per run), deleted after 400 days. At most 400
+the key's metadata, deleted after 400 days. This store is in the EU jurisdiction, where a key listing returns names
+only, without metadata (measured 2026-12-02), so the digest counts every run from its key name (platform, outcome)
+and reads each run's metadata one key at a time, at most 600 reads per digest; any run beyond that or unreadable is
+still counted and the digest says how many were not read. `wrangler kv key list` therefore shows names only; use
+`wrangler kv key get --binding LOGS --remote <key>` for one run. At most 400
 runs are stored per day for each environment and platform; the counter lives in the `AlertGate` Durable Object,
 so two runs at once cannot both pass it. Past the cap the answer is `capped` and nothing is written.
 The fortnight digest (1st and 15th) shows the runs of the fortnight: successful and failed by platform and OS, the parts chosen,

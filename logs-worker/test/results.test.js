@@ -4,26 +4,33 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import worker, { AlertGate } from "../src/index.js";
 import { normalizeResult, componentOf, componentStatus, resultMeta, storeResult, digestWindow, summarizeResults,
-  sendDigest, RESULT_DAY_CAP, RESULT_MAX_BYTES } from "../src/alerts.js";
+  sendDigest, resultMetas, RESULT_DAY_CAP, RESULT_MAX_BYTES } from "../src/alerts.js";
 
-function fakeKv() {   // like KV: list returns each key's metadata
+// Like the production store: list() returns key NAMES only, without their metadata (measured 2026-12-02 on the live
+// EU namespace: 0 of 41 listed result keys carried metadata, while reading one key gave it; the 2026-12-01 digest
+// counted 0 of 13 runs because of it). getWithMetadata() reads one key with its metadata. listMetadata: true gives the
+// other behaviour (list with metadata, as Cloudflare documents it), so the digest is tested both ways.
+function fakeKv({ listMetadata = false } = {}) {
   const m = new Map();
-  return {
-    m,
-    async get(k) { return m.has(k) ? m.get(k).v : null; },
+  const kv = {
+    m, reads: 0,
+    async get(k) { kv.reads++; return m.has(k) ? m.get(k).v : null; },
+    async getWithMetadata(k) { kv.reads++; return m.has(k) ? { value: m.get(k).v, metadata: m.get(k).metadata ?? null } : { value: null, metadata: null }; },
     async put(k, v, opts = {}) {   // KV refuses metadata over 1,024 bytes (serialized), so does this fake
       if (opts.metadata && new TextEncoder().encode(JSON.stringify(opts.metadata)).length > 1024) throw new Error("KV metadata over 1024 bytes");
       m.set(k, { v, metadata: opts.metadata });
     },
     async list({ prefix = "" } = {}) {
-      return { keys: [...m.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name, metadata: m.get(name).metadata })), list_complete: true };
+      return { keys: [...m.keys()].filter((k) => k.startsWith(prefix))
+        .map((name) => (listMetadata && m.get(name).metadata ? { name, metadata: m.get(name).metadata } : { name })), list_complete: true };
     },
   };
+  return kv;
 }
 function memStorage() { const m = new Map(); return { m, async get(k) { return m.get(k); }, async put(k, v) { m.set(k, v); } }; }
 // env whose ALERTS namespace runs a real AlertGate in-process (EU jurisdiction recorded)
-function gatedEnv() {
-  const env = { LOGS: fakeKv(), ADMIN_NOTIFY_EMAIL: "admin@example.org", ADMIN_EMAIL_SESSION_FOLDER: "C:\\proj" };
+function gatedEnv(kvOpts) {
+  const env = { LOGS: fakeKv(kvOpts), ADMIN_NOTIFY_EMAIL: "admin@example.org", ADMIN_EMAIL_SESSION_FOLDER: "C:\\proj" };
   const gate = new AlertGate({ storage: memStorage() }, env);
   const ns = { jurisdiction(j) { ns.j = j; return ns; }, idFromName: (n) => n, get: () => gate };
   env.ALERTS = ns; env.gate = gate;
@@ -35,6 +42,8 @@ const RUN = (over = {}) => ({ v: 1, platform: "windows", version: "2026.11.24.1"
 const post = (body, headers = {}) => new Request("https://box.example/result", { method: "POST",
   headers: { "x-freeaisetup": "1", ...headers }, body: typeof body === "string" ? body : JSON.stringify(body) });
 const results = (env, prefix = "results/") => [...env.LOGS.m.keys()].filter((k) => k.startsWith(prefix));
+// the session prompts behind the mail's buttons (claude://code/new?q=...), decoded: the digest's reading instructions live there
+const prompts = (mail) => [...mail.html.matchAll(/claude:\/\/code\/new\?q=([^&"]+)/g)].map((m) => decodeURIComponent(m[1])).join("\n");
 
 test("POST /result stores one key per run, through the EU gate, with the summary in its metadata", async () => {
   const env = gatedEnv();
@@ -150,8 +159,8 @@ test("digestWindow: whole UTC days before today, next window starts where the la
   assert.equal(w2.notCovered, 0);
 });
 
-test("the fortnight digest: runs by outcome and platform, parts chosen, each part's result, failure cards with the run key", async () => {
-  const env = gatedEnv(); const sent = []; const send = async (_e, m) => sent.push(m);
+for (const listMetadata of [false, true]) test(`the fortnight digest (list ${listMetadata ? "with" : "WITHOUT"} metadata): runs by outcome and platform, parts chosen, each part's result, failure cards with the run key`, async () => {
+  const env = gatedEnv({ listMetadata }); const sent = []; const send = async (_e, m) => sent.push(m);
   const at = (iso, over) => storeResult(env.LOGS, env.gate.state.storage, { environment: "production", platform: over.platform || "windows",
     rec: normalizeResult(JSON.stringify(RUN(over)), over.platform || "windows").rec }, new Date(iso));
   await at("2026-11-17T10:00:00Z", { outcome: "ok", issues: [], parts: "r,python" });
@@ -177,6 +186,99 @@ test("the fortnight digest: runs by outcome and platform, parts chosen, each par
   // the latest run key is in the failure card's own session button, so that session can read the run
   assert.ok(sent[0].html.includes(encodeURIComponent("results/production/2026-11-20/mac/failed/")));
   assert.match(sent[0].html, /Start a session on this whole digest/);
+});
+
+// 2026-12-01 production digest: "0 setup runs" while 13 were stored for its one day. Each test below fails on the
+// code before the fix (the digest skipped every listed key that came without metadata).
+test("the digest run by the cron (through the AlertGate and its store wrapper) counts runs whose list entry has no metadata", async () => {
+  const env = gatedEnv(); const sent = []; env.gate.send = async (_e, m) => sent.push(m);
+  const store = (iso, over) => storeResult(env.LOGS, env.gate.state.storage, { environment: "production", platform: over.platform || "windows",
+    rec: normalizeResult(JSON.stringify(RUN(over)), over.platform || "windows").rec }, new Date(iso));
+  await store("2026-11-30T10:00:00Z", { outcome: "ok", issues: [] });
+  await store("2026-11-30T11:00:00Z", { platform: "mac", issues: [["FAIL", "Homebrew", "installation failed"]] });
+  await store("2026-11-30T12:00:00Z", {});
+  await env.LOGS.put("alerts/meta", JSON.stringify({ lastDigest: "2026-11-30T06:00:00Z" }));
+  const r = await env.gate.fetch(new Request("https://alert-gate/", { method: "POST", body: JSON.stringify({ kind: "digest", now: "2026-12-01T06:00:00Z" }) }));
+  const out = JSON.parse(await r.text());
+  assert.equal(out.runs, 3); assert.equal(out.ok, 1); assert.equal(out.failed, 2);
+  assert.match(prompts(sent[0]), /Install results 2026-11-30 to 2026-11-30: 3 setup runs, 1 ok, 2 failed/);
+  assert.match(sent[0].text, /Setup runs: 3/);
+  assert.match(sent[0].text, /Homebrew/);
+  assert.doesNotMatch(sent[0].text, /details not read/);
+});
+
+test("a run whose summary cannot be read is still counted (platform and outcome come from its key) and the digest says so", async () => {
+  const env = gatedEnv(); const sent = []; const send = async (_e, m) => sent.push(m);
+  await env.LOGS.put("results/production/2026-11-30/mac/failed/aaaaaaaa", "not json");          // no metadata, unreadable value
+  await env.LOGS.put("results/production/2026-11-30/windows/ok/bbbbbbbb", JSON.stringify({ outcome: "ok" }));   // no metadata, value lacks fields
+  await storeResult(env.LOGS, env.gate.state.storage, { environment: "production", platform: "windows",
+    rec: normalizeResult(JSON.stringify(RUN({ outcome: "ok", issues: [], minutes: 7 })), "windows").rec }, new Date("2026-11-30T10:00:00Z"));
+  await env.LOGS.put("alerts/meta", JSON.stringify({ lastDigest: "2026-11-30T06:00:00Z" }));
+  const r = await sendDigest(env, new Date("2026-12-01T06:00:00Z"), send);
+  assert.equal(r.runs, 3); assert.equal(r.ok, 2); assert.equal(r.failed, 1);
+  assert.match(sent[0].text, /mac: 1 runs: 0 ok, 1 failed/);
+  assert.match(sent[0].text, /2 run\(s\) counted from their key only, details not read/);
+  assert.match(sent[0].text, /Minutes \(median, successful runs\)\W+7/);   // an unread run is not a 0-minute run
+});
+
+test("resultMetas reads at most its cap of keys one by one, and counts the rest from their names", async () => {
+  const kv = fakeKv();
+  for (let i = 0; i < 5; i++) await storeResult(kv, memStorage(), { environment: "production", platform: "windows",
+    rec: normalizeResult(JSON.stringify(RUN({ issues: [["FAIL", "R packages", "x"]] })), "windows").rec }, new Date("2026-11-30T10:00:00Z"));
+  const { metas, unread } = await resultMetas(kv, ["2026-11-30"], 3);
+  assert.equal(metas.length, 5); assert.equal(unread, 2); assert.equal(kv.reads, 3);
+  assert.equal(metas.filter((m) => m.f === "R packages").length, 3);
+  assert.ok(metas.every((m) => m.o === "failed" && m.platform === "windows"));
+});
+
+// Sonnet consult 2026-12-02 (findings 1, 3, 4, 6, 7): each test below failed on the first version of the fix
+test("past the read cap, failed runs are the ones read (their failed steps reach the cards); ok runs are left unread", async () => {
+  const kv = fakeKv();
+  const put = (day, outcome, i, issues) => storeResult(kv, memStorage(), { environment: "production", platform: "windows",
+    rec: normalizeResult(JSON.stringify(RUN({ outcome, issues })), "windows").rec }, new Date(`${day}T10:0${i}:00Z`));
+  for (let i = 0; i < 3; i++) await put("2026-11-28", "ok", i, []);
+  for (let i = 0; i < 2; i++) await put("2026-11-30", "failed", i, [["FAIL", "AI step", "x"]]);
+  const { metas, unread } = await resultMetas(kv, ["2026-11-28", "2026-11-30"], 2);
+  assert.equal(unread, 3);
+  assert.equal(metas.filter((m) => m.f === "AI step").length, 2);
+  assert.ok(metas.filter((m) => m.o === "ok").every((m) => m.unread));
+});
+
+test("a KV error while reading one run does not abort the digest: the rest is counted from names and the digest says so", async () => {
+  const env = gatedEnv(); const sent = []; const send = async (_e, m) => sent.push(m);
+  for (let i = 0; i < 3; i++) await storeResult(env.LOGS, env.gate.state.storage, { environment: "production", platform: "mac",
+    rec: normalizeResult(JSON.stringify(RUN({ platform: "mac" })), "mac").rec }, new Date(`2026-11-30T10:0${i}:00Z`));
+  let n = 0; const real = env.LOGS.getWithMetadata;
+  env.LOGS.getWithMetadata = async (k) => { if (++n === 2) throw new Error("KV GET failed: 429 Too Many Requests"); return real(k); };
+  await env.LOGS.put("alerts/meta", JSON.stringify({ lastDigest: "2026-11-30T06:00:00Z" }));
+  const r = await sendDigest(env, new Date("2026-12-01T06:00:00Z"), send);
+  assert.equal(r.runs, 3); assert.equal(sent.length, 1);
+  assert.equal(n, 2);   // no further reads after the failure
+  assert.match(sent[0].text, /Setup runs read\W+1 of 3 \(2 run\(s\) counted from their key only, details not read: a read failed/);
+});
+
+test("parts chosen are counted against the runs read, and all-unread ok runs say 'not read', not 'no successful run'", () => {
+  const read = resultMeta(normalizeResult(JSON.stringify(RUN({ outcome: "failed", parts: "r,python" })), "windows").rec, new Date("2026-11-30T10:00:00Z"));
+  const R = summarizeResults([{ ...read, platform: "windows", key: "a" },
+    { o: "ok", platform: "windows", key: "b", unread: true }, { o: "ok", platform: "mac", key: "c", unread: true }], {});
+  const parts = Object.fromEntries(R.tables.find((t) => t.title.startsWith("Parts chosen")).rows);
+  assert.equal(parts.r, "1 of 1 runs read");
+  assert.equal(R.tables[0].rows.find((x) => x[0].startsWith("Minutes"))[1], "not read");
+});
+
+test("a valid run stored without metadata is rebuilt from its value, failed steps included", async () => {
+  const kv = fakeKv();
+  const rec = normalizeResult(JSON.stringify(RUN({ issues: [["FAIL", "Homebrew", "x"]] })), "mac").rec;
+  await kv.put("results/production/2026-11-30/mac/failed/cccccccc", JSON.stringify(rec));   // no metadata
+  const { metas, unread } = await resultMetas(kv, ["2026-11-30"]);
+  assert.equal(unread, 0); assert.equal(metas[0].f, "Homebrew"); assert.equal(metas[0].v, rec.version);
+});
+
+test("the digest's reading instructions do not promise metadata that wrangler's list does not show", async () => {
+  const env = gatedEnv(); const sent = []; const send = async (_e, m) => sent.push(m);
+  await sendDigest(env, new Date("2026-12-01T06:00:00Z"), send);
+  assert.doesNotMatch(prompts(sent[0]), /each key's metadata is the run's summary/);
+  assert.match(prompts(sent[0]), /kv key get --binding LOGS --remote <key>/);
 });
 
 test("summarizeResults on an empty week says so instead of inventing numbers", () => {
