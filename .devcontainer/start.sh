@@ -72,6 +72,23 @@ if command -v opencode >/dev/null && [ "${oc_major:-0}" -lt 2 ] && [ -x "$PACK/u
   pkill -f "^opencode (web|serve)" 2>/dev/null
   MS_START_UPGRADE=1 timeout 1200 bash "$PACK/update/update.sh" --auto > /tmp/update.log 2>&1
   echo "update finished ($?): OpenCode now $(opencode --version 2>/dev/null | head -1)"; hash -r; UPDATED_FIRST=1
+  # The update does nothing when this Codespace already has the newest course pack (it says "up to date"), so a pack
+  # that arrived without its setup finishing left OpenCode 1.x for ever (d-1a4dcf). Then the pack's own setup runs
+  # once more, directly; it replaces an older OpenCode.
+  oc_major="$(opencode --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 | cut -d. -f1)"
+  if [ "${oc_major:-0}" -lt 2 ] && [ -f "$PACK/setup-mac.sh" ]; then
+    echo "OpenCode is still older than 2 after the update: running the course setup directly"
+    MS_UPDATE_BY_HAND=1 timeout 1500 bash "$PACK/setup-mac.sh" --yes --from-update >> /tmp/update.log 2>&1
+    echo "setup finished ($?): OpenCode now $(opencode --version 2>/dev/null | head -1)"; hash -r
+  fi
+fi
+# Still too old: the start page says so (it would otherwise offer an OpenCode without free models as "ready")
+TOO_OLD="$HOME/.local/state/metascience/opencode-too-old"
+oc_now="$(opencode --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
+if command -v opencode >/dev/null && [ "${oc_now%%.*}" -lt 2 ] 2>/dev/null; then
+  mkdir -p "$(dirname "$TOO_OLD")"; echo "$oc_now" > "$TOO_OLD"; echo "OpenCode $oc_now is too old: the start page says so"
+else
+  rm -f "$TOO_OLD"
 fi
 # OpenCode's web interface (the same assistant as the desktop app), working in the course folder.
 # OpenCode 2 has no "opencode web": "opencode serve" runs its server and web page together, and every request needs

@@ -78,9 +78,34 @@ check "old OpenCode: no second background update" '[ "$(grep -c "^update " "$O/c
 check "old OpenCode: the log says what happened" 'grep -q "older than 2: updating the course pack" "$O/log" && grep -q "OpenCode now opencode v2.4.2" "$O/log"'
 # 6. OpenCode 2 already there: no update in the foreground, the usual background check
 : > "$O/calls"; : > "$O/log"
+mkdir -p "$O/home/.local/state/metascience"; echo 1.19.5 > "$O/home/.local/state/metascience/opencode-too-old"   # left over
 env -u MS_START_UPDATED PATH="$O/stubs:$PATH" HOME="$O/home" METASCIENCE_DIR="$O/course" XDG_DATA_HOME="$O/home/data" \
   MS_START_LOG="$O/log" bash "$O/repo/.devcontainer/start.sh"
 check "OpenCode 2: no foreground update, the background check as before" '! grep -q "^update " "$O/calls" && grep -q "setsid -f bash .*update.sh --auto" "$O/calls"'
+check "OpenCode 2: a left-over too-old notice is removed" '[ ! -e "$O/home/.local/state/metascience/opencode-too-old" ]'
+
+# 7. stuck on OpenCode 1.x with the newest pack already here (d-1a4dcf): the update finds nothing newer and does
+#    nothing, so the pack's setup runs directly, once, and OpenCode 2 starts
+P="$T/stuck"; mkdir -p "$P/home/.local/bin" "$P/home/data/metascience/pack/update" "$P/course"
+cp -r "$O/stubs" "$P/stubs"; cp "$O/home/.local/bin/opencode" "$P/home/.local/bin/"
+sed "s|$O/calls|$P/calls|" "$O/stubs/setsid" > "$P/stubs/setsid"; sed "s|$O/calls|$P/calls|" "$O/stubs/pkill" > "$P/stubs/pkill"
+printf '#!/bin/bash\necho "update $* (up to date)" >> "%s/calls"\n' "$P" > "$P/home/data/metascience/pack/update/update.sh"
+cat > "$P/home/data/metascience/pack/setup-mac.sh" <<EOF
+echo "setup \$* MS_UPDATE_BY_HAND=\${MS_UPDATE_BY_HAND:-}" >> "$P/calls"
+[ -n "\${MS_STUCK_FAIL:-}" ] && exit 1
+mkdir -p "\$HOME/.opencode/bin"; printf '#!/bin/bash\necho "opencode v2.4.2"\n' > "\$HOME/.opencode/bin/opencode"; chmod +x "\$HOME/.opencode/bin/opencode"
+EOF
+chmod +x "$P/stubs/"* "$P/home/data/metascience/pack/update/update.sh"
+stuck() { : > "$P/calls"; : > "$P/log"; env -u MS_START_UPDATED PATH="$P/stubs:$PATH" HOME="$P/home" METASCIENCE_DIR="$P/course" \
+  XDG_DATA_HOME="$P/home/data" MS_START_LOG="$P/log" "$@" bash "$O/repo/.devcontainer/start.sh"; }
+stuck env MS_STUCK_FAIL=1
+check "stuck, setup fails too: the setup was tried once, directly, after the update" \
+  '[ "$(grep -c "^setup --yes --from-update MS_UPDATE_BY_HAND=1" "$P/calls")" = 1 ] && [ "$(grep -n "^update " "$P/calls" | cut -d: -f1)" -lt "$(grep -n "^setup " "$P/calls" | cut -d: -f1)" ]'
+check "stuck, setup fails too: the start page gets the too-old notice" 'grep -qx 1.19.5 "$P/home/.local/state/metascience/opencode-too-old"'
+check "stuck, setup fails too: the start continues to the end" 'grep -q "^port 4000" "$P/log"'
+stuck env
+check "stuck: the direct setup brings OpenCode 2, which is the one started" 'grep -q "^setup --yes --from-update" "$P/calls" && grep -q "opencode serve --port 4096.*(opencode=$P/home/.opencode/bin/opencode)" "$P/calls"'
+check "stuck: no too-old notice once OpenCode 2 is there" '[ ! -e "$P/home/.local/state/metascience/opencode-too-old" ]'
 # the updater lets that one run through: it would otherwise wait for ever for "OpenCode or RStudio is open"
 check "updater: MS_START_UPGRADE skips the wait for open programs" 'grep -q "\[ -z \"\${MS_START_UPGRADE:-}\" \] && pgrep -if \"opencode|rstudio\"" "$ROOT/update/update.sh"'
 
