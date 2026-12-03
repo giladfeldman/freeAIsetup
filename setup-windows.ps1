@@ -1198,17 +1198,22 @@ function Install-OpenCode {
   $got = Download "$base/$app" $setup
   if ($got -and -not (Signed-By $setup 'OpenCode')) { Not-Signed 'OpenCode' $setup 'OpenCode desktop app'; $script:Failed++; return }
   if (-not $got) { Fail 'OpenCode desktop app' 'download failed'; return }
-  # an older app (1.x) in another folder than the 2.x app's: its own uninstaller first, so two apps are not left
-  foreach ($e in $entries) {
-    $cmd = "$($e.QuietUninstallString)"
-    if (-not $cmd -or $cmd -match '\\ai\.opencode\.desktop\\') { continue }
-    if ("$($e.PSPath)" -like '*HKEY_LOCAL_MACHINE*') { Log "older OpenCode app for all accounts kept (needs administrator): $($e.DisplayName)"; continue }
-    if ($cmd -match '^\s*"([^"]+)"\s*(.*)$') { $uexe = $Matches[1]; $rest = $Matches[2] } else { $uexe = ($cmd -split ' ', 2)[0]; $rest = "$(($cmd -split ' ', 2)[1])" }
-    $uc = Run-Native $uexe @($rest -split '\s+' | Where-Object { $_ }) 600
-    Log "older OpenCode app $($e.DisplayName) $($e.DisplayVersion): its uninstaller returned $uc"
-  }
   $code = Run-Native $setup @('/S') 600     # per-user silent install, no administrator needed
   if ($code -eq 0) {
+    # an older app (1.x) in another folder than the 2.x app's: removed only now that the new app is in place (d-cc698e:
+    # a failed install used to leave the student with no app), so two apps are not left
+    $removed = 0
+    foreach ($e in $entries) {
+      $cmd = "$($e.QuietUninstallString)"
+      if (-not $cmd -or $cmd -match '\\ai\.opencode\.desktop\\') { continue }
+      if ("$($e.PSPath)" -like '*HKEY_LOCAL_MACHINE*') { Log "older OpenCode app for all accounts kept (needs administrator): $($e.DisplayName)"; continue }
+      if ($cmd -match '^\s*"([^"]+)"\s*(.*)$') { $uexe = $Matches[1]; $rest = $Matches[2] } else { $uexe = ($cmd -split ' ', 2)[0]; $rest = "$(($cmd -split ' ', 2)[1])" }
+      $uc = Run-Native $uexe @($rest -split '\s+' | Where-Object { $_ }) 600
+      Log "older OpenCode app $($e.DisplayName) $($e.DisplayVersion): its uninstaller returned $uc"
+      $removed++
+    }
+    # the old uninstaller may remove a Start-menu entry of the same name: the new installer once more puts it back
+    if ($removed) { $code2 = Run-Native $setup @('/S') 600; if ($code2 -ne 0) { Log "OpenCode app re-run after removing the old app: exit $code2" } }
     if (-not $theirs) { Record-Install 'core' 'app' 'OpenCode*' }
     Ok 'OpenCode desktop app' $(if ($entries.Count) { "updated to $OpenCodeMin (it updates itself from now on)" } else { 'installed (Start menu: OpenCode)' })
   } else { Fail 'OpenCode desktop app' "installer exit code $code" }

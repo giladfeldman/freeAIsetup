@@ -74,7 +74,7 @@ try {
   $zip = Join-Path $work 'opencode-windows-x64-baseline.zip'
   Compress-Archive -Path (Join-Path $zipDir 'opencode.exe') -DestinationPath $zip
 
-  function Run-Case($case, [string[]]$userPath, $desktop = '@()', [switch]$NoGui, [string[]]$records = @(), [switch]$Real, [string]$After = '') {
+  function Run-Case($case, [string[]]$userPath, $desktop = '@()', [switch]$NoGui, [string[]]$records = @(), [switch]$Real, [string]$After = '', [int]$InstallerExit = 0) {
     $c = Join-Path $work $case; New-Item -ItemType Directory -Force -Path (Join-Path $c 'profile'), (Join-Path $c 'local'), (Join-Path $c 'state'), (Join-Path $c 'temp') | Out-Null
     $up = ($userPath | ForEach-Object { $_.Replace('<c>', $c) }) -join ';'
     Set-Content -LiteralPath (Join-Path $c 'userpath.txt') -Value $up -Encoding UTF8 -NoNewline
@@ -97,7 +97,7 @@ function Set-UserPathRaw([string]`$value) { Set-Content -LiteralPath '$c\userpat
 function Download(`$url, `$dest) { Add-Content -LiteralPath '$c\downloads.txt' -Value `$url; if (`$url -like '*/opencode-windows-x64-baseline.zip') { Copy-Item -LiteralPath '$zip' -Destination `$dest; return `$true }; if (`$url -like '*/opencode-desktop-win-x64.exe') { Set-Content -LiteralPath `$dest -Value 'x'; return `$true }; return `$false }
 function Signed-By(`$file, `$name) { `$true }
 function Not-Signed(`$name, `$file, `$label = `$name) { Log "NOT SIGNED `$file" }
-function Run-Native(`$exe, [string[]]`$argList, `$timeoutSec = 1800) { Add-Content -LiteralPath '$c\runs.txt' -Value ("`$exe " + (`$argList -join ' ')); 0 }
+function Run-Native(`$exe, [string[]]`$argList, `$timeoutSec = 1800) { Add-Content -LiteralPath '$c\runs.txt' -Value ("`$exe " + (`$argList -join ' ')); if (`$exe -like '*opencode-desktop-win-*') { $InstallerExit } else { 0 } }
 function OpenCode-DesktopEntries { $desktop }
 $lib
 $(if ($Real) { $realLib })
@@ -154,18 +154,24 @@ $After
   $v1app = '[pscustomobject]@{ DisplayName = ''OpenCode''; DisplayVersion = ''1.19.5''; QuietUninstallString = ''"C:\old\OpenCode\uninstall.exe" /S''; PSPath = ''Microsoft.PowerShell.Core\Registry::HKEY_CURRENT_USER\x'' }'
   Plant 'b5' 'profile\.opencode\bin' 'v2'
   $r = Run-Case 'b5' @('<c>\profile\.opencode\bin') "@($v1app)" -records @("core`tapp`tOpenCode*")
-  Check 'B5 desktop app 1.19.5: the 2.4.2 installer is downloaded and run silently' (($r.dl -match '/v2\.4\.2/opencode-desktop-win-x64\.exe$').Count -eq 1 -and ($r.runs -match 'opencode-desktop-win-x64\.exe /S$').Count -eq 1) "$($r.dl -join ' ') / $($r.runs -join ' | ')"
-  Check 'B5 ... the 1.x app in its other folder is uninstalled first' ($r.runs.Count -eq 2 -and $r.runs[0] -eq 'C:\old\OpenCode\uninstall.exe /S') ($r.runs -join ' | ')
+  Check 'B5 desktop app 1.19.5: the 2.4.2 installer is downloaded and run silently' (($r.dl -match '/v2\.4\.2/opencode-desktop-win-x64\.exe$').Count -eq 1 -and ($r.runs -match 'opencode-desktop-win-x64\.exe /S$').Count -eq 2) "$($r.dl -join ' ') / $($r.runs -join ' | ')"
+  # d-cc698e: the new app first; the old one's uninstaller only after that worked; then the new installer once more,
+  # so a Start-menu entry the old uninstaller removed (same name) is put back
+  Check 'B5 ... the new app installed first, the 1.x app in its other folder uninstalled after it' ($r.runs.Count -eq 3 -and $r.runs[0] -match 'opencode-desktop-win-x64\.exe /S$' -and $r.runs[1] -eq 'C:\old\OpenCode\uninstall.exe /S' -and $r.runs[2] -match 'opencode-desktop-win-x64\.exe /S$') ($r.runs -join ' | ')
   Check 'B5 ... reported as updated' ($r.log -match 'OK OpenCode desktop app updated to 2\.4\.2') $r.log
   foreach ($dv in '2.4.2', '2.5.0') {
     $case = "b6-$dv"; Plant $case 'profile\.opencode\bin' 'v2'
     $r = Run-Case $case @('<c>\profile\.opencode\bin') "@([pscustomobject]@{ DisplayName = 'OpenCode $dv'; DisplayVersion = '$dv'; QuietUninstallString = '""C:\u\Programs\ai.opencode.desktop\Uninstall OpenCode.exe"" /currentuser /S' })"
     Check "B6 desktop app $($dv): kept, nothing downloaded or run" ($r.dl.Count -eq 0 -and $r.runs.Count -eq 0 -and $r.log -match "OK OpenCode desktop app version $([regex]::Escape($dv)) already installed") "$($r.dl -join ' ') / $($r.runs -join ' | ') / $($r.log)"
   }
+  # B8 (d-cc698e): the new installer fails: the old app is left in place (never uninstalled), and the failure is named
+  Plant 'b8' 'profile\.opencode\bin' 'v2'
+  $r = Run-Case 'b8' @('<c>\profile\.opencode\bin') "@($v1app)" -records @("core`tapp`tOpenCode*") -InstallerExit 1
+  Check 'B8 new app installer fails: the 1.x app is not uninstalled' (($r.runs -match 'uninstall\.exe').Count -eq 0 -and $r.log -match 'FAIL OpenCode desktop app installer exit code 1') "$($r.runs -join ' | ') / $($r.log)"
   # B7: a student's own older app (not in the record): updated, but not recorded as the setup's
   Plant 'b7' 'profile\.opencode\bin' 'v2'
   $r = Run-Case 'b7' @('<c>\profile\.opencode\bin') "@($v1app)"
-  Check 'B7 the student''s own 1.x app: updated, not recorded as the setup''s' (($r.runs -match '/S$').Count -eq 2 -and ($r.rec -notcontains "core`tapp`tOpenCode*")) "$($r.runs -join ' | ') / $($r.rec -join ' | ')"
+  Check 'B7 the student''s own 1.x app: updated, not recorded as the setup''s' (($r.runs -match '/S$').Count -eq 3 -and ($r.rec -notcontains "core`tapp`tOpenCode*")) "$($r.runs -join ' | ') / $($r.rec -join ' | ')"
 
   # ---------- C (MS_TEST_REAL_OPENCODE=1): the real thing in a scratch profile ----------
   # The real OpenCode 1.19.6 where older setups put it, then the setup's real download from GitHub, its real signature
