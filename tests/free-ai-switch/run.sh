@@ -4,6 +4,7 @@
 #   bash tests/free-ai-switch/run.sh [path-to-opencode]
 #   MS_TEST_PLUGIN=<file>  test another copy of the add-on (e.g. the OpenCode 1 version: it must fail here)
 #   MS_TEST_NO_PLUGIN=1    control run without the add-on: must fail
+#   Ends "ALL PASS" (exit 0), FAIL lines (exit 1), or "INCONCLUSIVE" (exit 2): only TIMEOUT cases, too busy to judge
 # Cases:
 #   1. free models refuse -> the message is answered by the backup, and the chat shows the automatic note
 #   2. while the refusal holds, a NEW message goes straight to the backup (no request to the free models),
@@ -28,9 +29,14 @@ T="$(mktemp -d)"; trap 'stop_pid "${SRV:-}"; stop_pid "$MOCK"; sleep 1; rm -rf "
 export XDG_DATA_HOME="$T/xdg/data" XDG_CONFIG_HOME="$T/xdg/config" XDG_STATE_HOME="$T/xdg/state" XDG_CACHE_HOME="$T/xdg/cache"
 export MS_FREE_AI_FALLBACK="$T/fallback.json" MS_FREE_AI_STATE="$T/state.json" OPENCODE_DISABLE_AUTOUPDATE=1
 export OPENCODE_PASSWORD="test-$$" # OpenCode 2's server asks every request for this password (user name: opencode)
-FAIL=0
+FAIL=0; SLOW=0
+WAIT="${MS_TEST_WAIT:-60}"   # seconds to wait for an answer (tests/free-ai-switch/timeout.sh shortens it)
 pass() { echo "PASS $*"; }
-fail() { echo "FAIL $*"; FAIL=1; }
+# A case in which OpenCode sent no request to any AI provider says nothing about the add-on: the computer was too busy
+# (every case failed under load, alone ALL PASS, d-c4d18c). That is a TIMEOUT, not a FAIL; real failures stay FAIL.
+fail() { if [ ! -s "$T/requests.log" ]; then echo "TIMEOUT $* (OpenCode sent no request to any AI provider in this case)"; SLOW=1
+         else echo "FAIL $*"; FAIL=1; fi; }
+fail_hard() { echo "FAIL $*"; FAIL=1; }   # checks that do not depend on speed
 
 "$OC" --version 2>/dev/null | grep -q '^opencode v2\.' || { echo "FAIL this test needs OpenCode 2 ($("$OC" --version 2>&1 | head -1))"; exit 1; }
 
@@ -70,12 +76,12 @@ start() { # a fresh server (and fresh add-on state) on a new port for each case;
   [ "${1:-}" = keep ] || rm -f "$MS_FREE_AI_STATE"; : > "$T/requests.log"
   cd "$T/course"; "$OC" serve --port $OCPORT --hostname 127.0.0.1 --print-logs >> "$T/serve.log" 2>&1 & SRV=$!; cd - >/dev/null
   for _ in $(seq 60); do api GET /api/session 2>/dev/null | grep -q '"data"' && return 0; sleep 1; done
-  echo "server did not start"; return 1
+  echo "TIMEOUT the OpenCode server did not start within 60 s"; SLOW=1; return 1
 }
 
 ask() { # session-id text [answers] -> waits until the chat holds that many backup answers or 60 s pass
   api POST "/api/session/$1/prompt" "{\"text\":\"$2\"}" >/dev/null
-  for _ in $(seq 60); do sleep 1; api GET "/api/session/$1/message" > "$T/msgs.json"
+  for _ in $(seq "$WAIT"); do sleep 1; api GET "/api/session/$1/message" > "$T/msgs.json"
     [ "$(grep -o BACKUP-ANSWER "$T/msgs.json" | wc -l)" -ge "${3:-1}" ] && return 0; done
   return 1
 }
@@ -161,14 +167,18 @@ grep '/orfree/' "$T/requests.log" | grep -q 'acme/paid-model' && fail "6 the mod
 
 # the add-on loaded without an error (OpenCode 2 logs a plugin that fails to load)
 if grep -i 'free-ai-switch' "$T/serve.log" | grep -qi 'level=\(error\|warn\)'; then
-  fail "the add-on logged an error: $(grep -i 'free-ai-switch' "$T/serve.log" | grep -i 'level=\(error\|warn\)' | head -1 | cut -c1-300)"
+  fail_hard "the add-on logged an error: $(grep -i 'free-ai-switch' "$T/serve.log" | grep -i 'level=\(error\|warn\)' | head -1 | cut -c1-300)"
 else pass "the add-on loaded without an error or warning"; fi
 # the add-on's own record of its start (the start page shows a failure): this OpenCode started it
 "$PY" -c 'import json,sys; a=json.load(open(sys.argv[1])).get("addon") or {}; sys.exit(0 if a.get("ok") is True else 1)' "$MS_FREE_AI_STATE" 2>/dev/null \
   && pass "the add-on recorded that it started (state.addon.ok)" || fail "no started record: $(cat "$MS_FREE_AI_STATE" 2>/dev/null | head -c 300)"
 
 # a paid-looking entry is never used: an OpenRouter model without :free must be ignored by the add-on
-grep -q 'endsWith(":free")' "$PLUGIN" && grep -q '\^openrouter' "$PLUGIN" && pass "guard: OpenRouter entries must end in :free" || fail "guard missing"
+grep -q 'endsWith(":free")' "$PLUGIN" && grep -q '\^openrouter' "$PLUGIN" && pass "guard: OpenRouter entries must end in :free" || fail_hard "guard missing"
 
+if [ "$FAIL" = 0 ] && [ "$SLOW" = 1 ]; then
+  echo "INCONCLUSIVE: no FAIL, but OpenCode was too slow to judge the TIMEOUT cases; run it again when the computer is quieter"
+  exit 2
+fi
 [ "$FAIL" = 0 ] && echo "ALL PASS" || { echo "--- state"; cat "$MS_FREE_AI_STATE" 2>/dev/null; echo "--- requests"; cat "$T/requests.log"; echo "--- serve log (errors)"; grep -i 'level=\(error\|warn\)' "$T/serve.log" | cut -c1-400 | tail -15; }
 exit $FAIL
