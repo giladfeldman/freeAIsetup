@@ -395,6 +395,21 @@ function Is-VSCodeCli($p) {   # true when $p is VS Code's own code command (its 
   Log "not VS Code's code command (its --help starts '$v', not 'Visual Studio Code'): $p"
   $false
 }
+# What each tool answers to --version (read from each tool, 2026-12-03). A command name alone can belong to another
+# program (VS Code's "code" was taken by another editor, d-b3f7bf); these are checked by their answer (d-adf45b).
+$ToolIds = @{ node = '^v\d+\.\d+'; gh = '^gh version \d'; codex = '^codex-cli \d'; vercel = '^Vercel CLI \d'
+              neonctl = '^\d+\.\d+\.\d+$'; railway = '^railway(-cli)? \d'; claude = '^\d+\.\d+\.\d+ \(Claude Code\)' }
+function Is-Tool($n) {   # $n is on PATH and answers --version as that tool (any of its first 5 lines)
+  if (-not (Have $n)) { return $false }
+  if (-not $ToolIds.ContainsKey($n)) { return $true }
+  $out = @(try { & $n --version 2>&1 | Select-Object -First 5 | ForEach-Object { "$_".Trim() } } catch { "$_" })
+  if (@($out | Where-Object { $_ -match $ToolIds[$n] }).Count) { return $true }
+  Log "not $n itself: '$n --version' said '$(@($out)[0])' ($((Get-Command $n | Select-Object -First 1).Source))"
+  $false
+}
+function Not-Tool($n, $name) {   # the name is taken by another program: say so, leave it, add nothing over it
+  Warn $name "a program called $n is already on this computer but it is not $name (it does not answer like $name), so it was left as it is and $name was not added; see $LogFile"
+}
 function Recorded-Exts {   # the add-ons an earlier run of this setup added (installed.tsv)
   $f = Join-Path $StateDir 'installed.tsv'
   @(if (Test-Path -LiteralPath $f) { Get-Content -LiteralPath $f | Where-Object { $_ -match "^vscode`tvsext`t" } | ForEach-Object { ($_ -split "`t")[2].ToLowerInvariant() } })
@@ -733,7 +748,8 @@ function Find-Tool($t) {
   # it counts only when it is VS Code's own, else VS Code's standard folders are looked in
   if ($t.cmd -and (Have $t.cmd)) {
     $pd = Split-Path -Parent (Get-Command $t.cmd).Source
-    if ($t.name -ne 'VS Code' -or (Is-VSCodeCli (Join-Path $pd 'code.cmd'))) { return $pd }
+    if ($t.name -eq 'VS Code') { if (Is-VSCodeCli (Join-Path $pd 'code.cmd')) { return $pd } }
+    elseif (Is-Tool $t.cmd) { return $pd }   # another program with the same name: look in the tool's own folders
   }
   $roots = @($env:ProgramFiles, ${env:ProgramFiles(x86)}, (Join-Path $env:LOCALAPPDATA 'Programs')) | Where-Object { $_ }
   foreach ($root in $roots) {
@@ -1239,7 +1255,8 @@ function Node-Version {   # the Node.js version here as [version], or $null
   return $null
 }
 function Install-GhCli {
-  if (Have 'gh') { Ok 'GitHub CLI' 'already installed'; return }
+  if (Is-Tool 'gh') { Ok 'GitHub CLI' 'already installed'; return }
+  if (Have 'gh') { Not-Tool 'gh' 'GitHub CLI'; return }
   $dir = Join-Path $env:LOCALAPPDATA 'Programs\GitHubCLI'
   if ($DryRun) { Say "  [dry-run] download GitHub CLI $GhVersion into $dir"; return }
   if ($script:Blocked -contains 'github.com') { Warn 'GitHub CLI' 'GitHub is blocked on this network; run the setup again on another network to add it'; return }
@@ -1278,7 +1295,7 @@ function Npm-Install($part, [string[]]$pkgs) {   # $true when npm installed them
   return ($code -eq 0)
 }
 function Install-NpmTools($part, $tools, $minNode) {   # $tools: @{ pkg; cmd; name } each; a tool already here is kept as it is
-  $todo = @(); foreach ($t in $tools) { if (Have $t.cmd) { Ok $t.name 'already installed' } else { $todo += $t } }
+  $todo = @(); foreach ($t in $tools) { if (Is-Tool $t.cmd) { Ok $t.name 'already installed' } elseif (Have $t.cmd) { Not-Tool $t.cmd $t.name } else { $todo += $t } }
   if (-not $todo.Count) { return }
   $nv = Node-Version
   if (-not $DryRun -and -not ($nv -and $nv -ge [version]$minNode)) {

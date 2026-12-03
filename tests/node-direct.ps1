@@ -11,7 +11,7 @@ function Check($name, [bool]$ok, $detail = '') { if ($ok) { "PASS $name"; $scrip
 $tokens = $null; $errs = $null
 $setup = Join-Path $root 'setup-windows.ps1'
 $ast = [Management.Automation.Language.Parser]::ParseFile($setup, [ref]$tokens, [ref]$errs)
-$want = 'Install-NodeDirect', 'Install-NpmTools', 'Winget-Install', 'Log', 'Say', 'Warn', 'Fail', 'Ok', 'Row', 'Signed-By', 'Not-Signed'
+$want = 'Install-NodeDirect', 'Install-NpmTools', 'Is-Tool', 'Not-Tool', 'Winget-Install', 'Log', 'Say', 'Warn', 'Fail', 'Ok', 'Row', 'Signed-By', 'Not-Signed'
 $def = ($ast.FindAll({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -in $want }, $true) | ForEach-Object { $_.Extent.Text }) -join "`n"
 $def += "`n`$script:Rows = New-Object System.Collections.ArrayList"
 $def += "`n" + (@($ast.FindAll({ param($a) $a -is [Management.Automation.Language.AssignmentStatementAst] -and $a.Left.Extent.Text -eq '$Signers' }, $true))[0].Extent.Text)
@@ -76,7 +76,7 @@ function Download(`$u, `$d) { Add-Content -LiteralPath '$work\urls.txt' -Value `
   Check 'winget: a cancelled admin prompt is recorded' ($r -eq $true) "got $r"
 
   # 7. a website tool when Node.js is missing: no "never upgrades" line (nothing was here to upgrade)
-  $nt = "function Have(`$c) { `$false }`nfunction Node-Version { `$null }`n"
+  $nt = "function Have(`$c) { `$false }`nfunction Node-Version { `$null }`nfunction Npm-Install { `$false }`n"
   $out = & ([scriptblock]::Create("$def`n$(Stubs $goodSums)`n$nt Install-NpmTools 'web' @(@{ pkg = 'vercel'; cmd = 'vercel'; name = 'Vercel CLI' }) '20.19.0'")) 6>&1 | Out-String
   $log = Get-Content -LiteralPath "$work\t.log" -Raw
   $line = ($log -split "`n" | Where-Object { $_ -match 'FAIL\s+Vercel CLI' } | Select-Object -Last 1)

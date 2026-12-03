@@ -83,6 +83,7 @@ Open work for this project, one line per item: severity, urgency, value, size, t
 ## Setup scripts
 
 - [x] [HIGH · now · val:high · M · opus-medium] Mac setup fails on Intel Macs: Homebrew installer now aborts on x86_64 (Apple Silicon only); add a non-Homebrew path or a clear early message (src: QEMU macOS 15.8.2 x86_64 run 2026-11-09; student-setup/tests/mac/04-log-apple-silicon-only.png; Homebrew install.sh lines 170-172) ^d-cce4b1 (fixed 2026-11-12: 792096f (Intel Macs: every tool from its maker); tests/mac-stub-intel.sh 10/10 on 2026-11-12; a real Intel Mac not re-run)
+- [ ] [LOW · later · val:low · S · sonnet-medium] Identity check by --version (d-adf45b) not yet applied to uv and quarto on the Mac/Linux setup, and the size estimates (part_gb / Part-Gb) still count a same-named program as the tool (src: d-adf45b class enumeration 2026-12-03) ^d-d6c02f
 
 ## Mac setup
 
@@ -209,6 +210,7 @@ Open work for this project, one line per item: severity, urgency, value, size, t
 ## Background windows
 
 - [ ] [HIGH · soon · val:high · S · opus-medium] Find what opened a window 'every few minutes' on the students' Windows computers: the removed update task ran once a day (12:30, plus once at start-up if missed), so ask one affected student for a screenshot or Task Scheduler list and check for any other source (src: owner report 2026-11-24; old task XML in ca38028:setup-windows.ps1) ^d-ab776b
+- [ ] [LOW · later · val:low · S · sonnet-medium] OpenCode desktop app 2.2.6 leaves its opencode-cli sidecar ('serve --service') running after the app window is gone (seen twice on Windows 2026-12-03, ~100 s CPU over 35 min); check on the current app version and tell students or report upstream (src: d-ab776b watch 2026-12-03 (process list after OpenCode.exe exited)) ^d-589c2a
 
 ## Course setup
 

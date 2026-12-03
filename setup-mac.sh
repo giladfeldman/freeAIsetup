@@ -160,6 +160,20 @@ run()   { # run a command, log its output; in dry-run only print it
   echo "\$ $*" >> "$LOG_FILE"; "$@" >> "$LOG_FILE" 2>&1
 }
 have()  { command -v "$1" >/dev/null 2>&1; }
+# What each tool answers to --version (read from each tool, 2026-12-03). A command name alone can belong to another
+# program (VS Code's "code" was taken by another editor, d-b3f7bf); these are checked by their answer (d-adf45b).
+tool_id() { case "$1" in
+  node) echo '^v[0-9]+[.][0-9]+' ;; gh) echo '^gh version [0-9]' ;; codex) echo '^codex-cli [0-9]' ;;
+  vercel) echo '^Vercel CLI [0-9]' ;; neonctl) echo '^[0-9]+[.][0-9]+[.][0-9]+$' ;; railway) echo '^railway(-cli)? [0-9]' ;;
+  claude) echo '^[0-9]+[.][0-9]+[.][0-9]+ [(]Claude Code[)]' ;; esac; }
+is_tool() { # $1 = command: on PATH and answers --version as that tool (any of its first 5 lines)
+  have "$1" || return 1
+  local pat out; pat="$(tool_id "$1")"; [ -n "$pat" ] || return 0
+  out="$("$1" --version 2>&1 | head -5 | tr -d '\r')"
+  printf '%s\n' "$out" | grep -Eq "$pat" && return 0
+  echo "not $1 itself: '$1 --version' said '$(printf '%s\n' "$out" | head -1)' ($(command -v "$1"))" >> "$LOG_FILE"; return 1; }
+not_tool() { # $1 = command, $2 = name: the name is taken by another program; say so, leave it, add nothing over it
+  warn "$2" "a program called $1 is already on this computer but it is not $2 (it does not answer like $2), so it was left as it is and $2 was not added; see $LOG_FILE"; }
 retry() { # retry a command up to 3 times (flaky Wi-Fi)
   local n=1; while :; do run "$@" && return 0; [ $n -ge 3 ] && return 1; say "  retrying ($n/3)..."; n=$((n+1)); sleep 5; done
 }
@@ -577,7 +591,8 @@ node_direct() { # $1 = temp folder. Node.js: the official current 22.x build, un
   local t="$1" pat
   case "$PLATFORM-$ARCH_ID" in mac-*) pat="darwin-$ARCH_ID" ;; linux-x64) pat="linux-x64" ;; linux-arm64) pat="linux-arm64" ;; esac
   if ! has_part node; then skip "node"
-  elif have node; then ok "node" "already installed"
+  elif is_tool node; then ok "node" "already installed"
+  elif have node; then not_tool node Node.js
   elif [ "$DRY_RUN" = 1 ]; then say "  [dry-run] install Node.js"
   else
     local nb="https://nodejs.org/dist/latest-v22.x" sums nf
@@ -789,7 +804,8 @@ install_tools() {
     local f fp; for f in git node uv; do
       fp=core; [ "$f" = node ] && fp=node
       if [ "$f" = node ] && ! has_part node; then skip "node"
-      elif have "$f"; then ok "$f" "already installed"
+      elif is_tool "$f"; then ok "$f" "already installed"
+      elif [ "$f" = node ] && have node; then not_tool node Node.js
       elif [ "$DRY_RUN" = 0 ] && brew_compiles "$f"; then   # no ready-built package: the maker's own download instead
         say "  Homebrew has no ready-built $f for macOS $(sw_vers -productVersion 2>/dev/null) (it would compile it for hours); downloading it from its maker instead."
         case "$f" in
@@ -966,7 +982,8 @@ node_at_least() { # $1 = minimum major.minor, e.g. 20.19: Node.js here is at lea
   [ -n "$v" ] && [ "$(printf '%s\n%s\n' "$v" "$1" | sort -t. -k1,1n -k2,2n | head -1)" = "$1" ]
 }
 install_gh() {
-  if have gh; then ok "GitHub CLI" "already installed"; return 0; fi
+  if is_tool gh; then ok "GitHub CLI" "already installed"; return 0; fi
+  if have gh; then not_tool gh "GitHub CLI"; return 0; fi
   local prefix="$HOME/.local/share/metascience-web" os ext asset tmp
   if [ "$DRY_RUN" = 1 ]; then say "  [dry-run] download GitHub CLI $GH_VERSION into $prefix/bin"; return 0; fi
   case "$BLOCKED" in *" github.com "*) warn "GitHub CLI" "GitHub is blocked on this network; run the setup again on another network to add it"; return 0 ;; esac
@@ -991,7 +1008,9 @@ npm_tools() { # $1 = part, $2 = minimum Node.js (major.minor), $3 = name for mes
   local part="$1" min="$2" label="$3" prefix="$HOME/.local/share/metascience-$1" todo="" item reg cache code=1
   shift 3
   for item in "$@"; do
-    if have "${item##*:}"; then ok "${item##*:}" "already installed"; else todo="$todo $item"; fi
+    if is_tool "${item##*:}"; then ok "${item##*:}" "already installed"
+    elif have "${item##*:}"; then not_tool "${item##*:}" "${item##*:}"
+    else todo="$todo $item"; fi
   done
   [ -n "$todo" ] || return 0
   if [ "$DRY_RUN" = 1 ]; then say "  [dry-run] npm install --global --prefix $prefix$(for item in $todo; do printf ' %s' "${item%:*}"; done)"; return 0; fi

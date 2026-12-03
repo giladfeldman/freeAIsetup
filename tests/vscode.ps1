@@ -153,7 +153,7 @@ exit 0
   Check "A9b another editor's code command: not used, VS Code's own folder used" ($r.log -match "its --help starts 'Cursor 1\.2\.3'" -and @($forkCalls -match 'install-extension').Count -eq 0 -and @(Calls | Where-Object { $_ -match '--install-extension sst-dev\.opencode' }).Count -ge 1) "$($r.log) | fork: $($forkCalls -join '; ')"
   # Find-Tool (the setup's own): another editor's code command on PATH is not VS Code (production 2026-11-19, a Mac with
   # Cursor and no VS Code: "VS Code already installed", then no add-ons); with VS Code in its own folder, that folder
-  $ft = @($ast.FindAll({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -in 'Have', 'Find-Tool', 'Is-VSCodeCli', 'Log' }, $true))
+  $ft = @($ast.FindAll({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -in 'Have', 'Find-Tool', 'Is-VSCodeCli', 'Is-Tool', 'Log' }, $true))
   function Find-VSCode($pathFirst) {
     $s = Join-Path $work 'ft.ps1'
     Set-Content -LiteralPath $s -Encoding UTF8 -Value @"
@@ -165,7 +165,7 @@ $(($ft | ForEach-Object { $_.Extent.Text }) -join "`n")
     "$(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $s 2>&1)"
   }
   $got = Find-VSCode $fork
-  Check "A9c Find-Tool: VS Code in its own folder, another editor's code first on PATH: VS Code's folder" ($ft.Count -eq 4 -and $got -eq "[$(Join-Path $fakeLocal 'Programs\Microsoft VS Code\bin')]") $got
+  Check "A9c Find-Tool: VS Code in its own folder, another editor's code first on PATH: VS Code's folder" ($ft.Count -eq 5 -and $got -eq "[$(Join-Path $fakeLocal 'Programs\Microsoft VS Code\bin')]") $got
   Remove-Item -LiteralPath $fakeLocal -Recurse -Force
   $got = Find-VSCode $fork
   Check "A9d Find-Tool: only another editor's code command, no VS Code: not found (so the setup installs VS Code)" ($got -eq '[]') $got

@@ -46,7 +46,7 @@ foreach ($pair in @(@('setup-windows.ps1', 50), @('install.ps1', 5), @('lib\unin
         $callee = $c.GetCommandName()
         if (-not $callee -or $callee -eq $n -or -not $defs.ContainsKey($callee) -or $lifted.ContainsKey($callee)) { continue }
         # a stand-in the test defines itself (as code or inside a here-string it runs, scope prefix or not) counts as provided
-        if ($text -match ('(?im)(^|[;{])\s*function\s+((global|script):)?' + [regex]::Escape($callee) + '\b')) { continue }
+        if ($text -match ('(?im)(^|[;{"]|`n)\s*function\s+((global|script):)?' + [regex]::Escape($callee) + '\b')) { continue }
         if (-not $missing.Contains("$n -> $callee")) { $missing.Add("$n -> $callee") }
       }
     }
