@@ -409,6 +409,19 @@ def test_new_opencode_keeps_the_update_setting(cs, monkeypatch, tmp_path):
     assert json.loads(g.read_text(encoding="utf-8")) == {"update": "auto"}
 
 
+# ------------------------------------------------------------------ no GitHub Copilot from a GITHUB_TOKEN (d-8bf626)
+# OpenCode 1.19.6 with GITHUB_TOKEN set (every Codespace) offered a "github-copilot" provider using that token; a
+# policies deny did not remove it, "disabled_providers" did (local probe 2026-12-03). 2.4.4 accepts the key too.
+@pytest.mark.parametrize("version,want", [("opencode v2.4.4", True), ("1.19.6", True), ("1.18.11", False)])
+def test_copilot_is_switched_off_where_the_setting_is_read(cs, monkeypatch, tmp_path, version, want):
+    cs._OC_MAJOR = None
+    monkeypatch.setattr(cs, "sh", FakeOpenCode(version=version, answers={"opencode/deepseek-v4.1-flash-free": PONG}))
+    cs.write_config(tmp_path / "course", log=lambda m: None)
+    cfg = json.loads((tmp_path / "course" / "opencode.json").read_text(encoding="utf-8"))
+    cs._OC_MAJOR = None
+    assert ("github-copilot" in cfg.get("disabled_providers", [])) is want
+
+
 # ------------------------------------------------------------------ key check: refused network vs bad key (d-b247bc)
 # What OpenCode 2.4.4 printed for a key check against a fake service (local probe 2026-12-03): a 403 with a JSON error
 # "Forbidden" (as Groq answered Hong Kong), a 403 with a plain "Access denied" (as Groq answered a Singapore VPN), a

@@ -59,6 +59,8 @@ PONG_PROMPT = "Reply with exactly the word PONG"
 # 1.x "whitelist" that did this before (its documentation: "V1 provider fields id, whitelist, and blacklist" are ignored).
 OPENROUTER_FREE_ID = "openrouter-free"
 OPENROUTER_API = "https://openrouter.ai/api/v1"
+# providers OpenCode must never offer in the course folder: Copilot would use (and show) a Codespace's GITHUB_TOKEN
+DISABLED_PROVIDERS = ["github-copilot"]
 
 # Optional providers: id, display name, key page, model-name hints for the key test (first match wins)
 PROVIDERS = [
@@ -548,6 +550,11 @@ def write_config(course: pathlib.Path, log=print) -> pathlib.Path:
         guard.pop("policies", None)
         guard.pop("providers", None)
     cfg.update(guard)
+    # GitHub Copilot is switched off: OpenCode 1.x offers it from the GITHUB_TOKEN every Codespace has, and its server
+    # shows that token in Copilot's key field (/config/providers; 1.19.6 tested 2026-12-03, d-8bf626). The setting
+    # removes both; OpenCode 2.4 accepts it without a warning. Not given to OpenCode before 1.19 (untested there).
+    if not oc_refuses_new_keys():
+        cfg["disabled_providers"] = list(DISABLED_PROVIDERS)
     target = course / "opencode.json"
     if target.exists():
         shutil.copyfile(target, target.with_suffix(".json.bak"))
