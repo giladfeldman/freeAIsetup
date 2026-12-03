@@ -35,6 +35,8 @@ STATE = pathlib.Path(os.environ.get("MS_FREE_AI_STATE", pathlib.Path.home() / ".
 FALLBACK = pathlib.Path(os.environ.get("MS_FREE_AI_FALLBACK", cs.FALLBACK_FILE))
 # written by create.sh while the first setup runs (15-25 minutes); the page says so instead of offering dead buttons
 SETUP_MARK = pathlib.Path(os.environ.get("MS_SETUP_MARK", pathlib.Path.home() / ".local/state/metascience/setup-running"))
+# written by start.sh when OpenCode is still older than 2 after the update and a direct setup (d-1a4dcf)
+TOO_OLD = pathlib.Path(os.environ.get("MS_OPENCODE_TOO_OLD", pathlib.Path.home() / ".local/state/metascience/opencode-too-old"))
 JOB_LOG = pathlib.Path("/tmp/startpage-job.log") if os.name != "nt" else pathlib.Path(os.environ.get("TEMP", ".")) / "startpage-job.log"
 
 PKCE: dict[str, str] = {}   # state -> verifier, for the OpenRouter sign-in in progress
@@ -146,7 +148,23 @@ def ai_status() -> dict:
     until = time.strftime("%H:%M", time.localtime(st["limitedUntil"] / 1000)) if limited else ""
     return {"limited": limited, "until": until, "backups": [b.get("name") for b in backups if isinstance(b, dict)],
             "keys": keys, "last": st.get("lastEvent", ""), "job": JOB,
-            "setup": setup_minutes()}
+            "setup": setup_minutes(), "too_old": too_old(), "addon_error": addon_error(st)}
+
+
+def too_old() -> str | None:
+    """The OpenCode version start.sh found too old to get the free models, or None."""
+    try:
+        return html.escape(TOO_OLD.read_text(encoding="utf-8").strip()[:40]) or "1.x"
+    except OSError:
+        return None
+
+
+def addon_error(st: dict) -> str | None:
+    """Why the free-AI add-on did not start (free-ai-switch.js writes state.addon at each load), or None."""
+    a = st.get("addon")
+    if isinstance(a, dict) and a.get("ok") is False:
+        return html.escape(str(a.get("error") or "unknown reason")[:300])
+    return None
 
 
 def run_job(title: str, steps: list[list[str]]) -> None:
@@ -214,6 +232,11 @@ async function upd(){
    if(!s.backups.length)c='warn';}
   if(s.job.running)h+='<p>Working: '+s.job.title+' ...</p>';
   else if(s.job.done)h+='<p><small>'+s.job.title+': '+(s.job.ok?'done':'did not fully work, see /tmp/startpage-job.log')+' ('+s.job.done+')</small></p>';
+  if(s.addon_error){if(c==='ok')c='warn';h+='<p><b>The automatic switch to your own free account is off</b> ('+s.addon_error+'). '+
+     'The built-in free models still work; if they run out, choose your OpenRouter model in OpenCode by hand, and tell your teacher.</p>';}
+  if(s.too_old){c='bad';h='<b>OpenCode in this Codespace is too old ('+s.too_old+') and could not be updated.</b> '+
+     'It no longer gets the free AI models. Make a new Codespace from the course page (the setup then installs the current '+
+     'OpenCode), or show this message to your teacher.';}
   if(s.setup!==null){c='warn';h='<b>AI:</b> its status shows here once the setup is finished.';}
   el.className='card '+c;el.innerHTML=h;
   const su=document.getElementById('setup');su.hidden=s.setup===null;

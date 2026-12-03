@@ -163,6 +163,9 @@ grep '/orfree/' "$T/requests.log" | grep -q 'acme/paid-model' && fail "6 the mod
 if grep -i 'free-ai-switch' "$T/serve.log" | grep -qi 'level=\(error\|warn\)'; then
   fail "the add-on logged an error: $(grep -i 'free-ai-switch' "$T/serve.log" | grep -i 'level=\(error\|warn\)' | head -1 | cut -c1-300)"
 else pass "the add-on loaded without an error or warning"; fi
+# the add-on's own record of its start (the start page shows a failure): this OpenCode started it
+"$PY" -c 'import json,sys; a=json.load(open(sys.argv[1])).get("addon") or {}; sys.exit(0 if a.get("ok") is True else 1)' "$MS_FREE_AI_STATE" 2>/dev/null \
+  && pass "the add-on recorded that it started (state.addon.ok)" || fail "no started record: $(cat "$MS_FREE_AI_STATE" 2>/dev/null | head -c 300)"
 
 # a paid-looking entry is never used: an OpenRouter model without :free must be ignored by the add-on
 grep -q 'endsWith(":free")' "$PLUGIN" && grep -q '\^openrouter' "$PLUGIN" && pass "guard: OpenRouter entries must end in :free" || fail "guard missing"
