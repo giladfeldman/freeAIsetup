@@ -57,7 +57,7 @@ run_setup() { # the student's own run (or a Codespace's start-up), so the setup 
   local rc
   if [ "$AUTO" = 1 ]; then MS_UPDATE_BY_HAND=1 bash "$PACK/setup-mac.sh" --yes --from-update >> "$STATE" 2>&1; rc=$?
   else MS_UPDATE_BY_HAND=1 bash "$PACK/setup-mac.sh" --yes --from-update; rc=$?; fi
-  note "setup after update finished (exit $rc)"
+  note "setup after update finished (exit $rc)"; return "$rc"
 }
 applied_behind() { # an update an older updater copied in unseen, whose setup did nothing yet (setup-mac.sh)
   local a; a="$(head -1 "$BASE/applied-version.txt" 2>/dev/null | tr -d '\r ')"
@@ -90,13 +90,18 @@ for s in "${SRC[@]}"; do
   fi
   MANIFEST="$WORK/manifest.json"; FILEURL="$furl"; break
 done
-[ -n "$MANIFEST" ] || { note "no update source reachable; nothing changed"; exit 0; }
+# an update an older updater copied in, whose setup did nothing: finished also when no update source answers now (the
+# pack is already here); the setup's own exit code is this run's (d-4de127)
+if [ -z "$MANIFEST" ]; then
+  if [ "$CHECK_ONLY" = 0 ] && applied_behind; then note "no update source reachable; pack $CURRENT is here but its tools were not brought up to date yet; running the setup now"; run_setup; exit $?; fi
+  note "no update source reachable; nothing changed"; exit 0
+fi
 
 # the manifest is signed JSON; read it with Python if present, else with a strict line parser
 LATEST="$(sed -n 's/^ *"version": *"\([0-9.]*\)".*/\1/p' "$MANIFEST" | head -1)"
 NOTES="$(sed -n 's/^ *"notes": *"\(.*\)",$/\1/p' "$MANIFEST" | head -1)"
 if ! vercmp_gt "$LATEST" "$CURRENT"; then
-  if [ "$CHECK_ONLY" = 0 ] && applied_behind; then note "pack $CURRENT is here but its tools were not brought up to date yet; running the setup now"; run_setup; exit 0; fi
+  if [ "$CHECK_ONLY" = 0 ] && applied_behind; then note "pack $CURRENT is here but its tools were not brought up to date yet; running the setup now"; run_setup; exit $?; fi
   note "up to date ($CURRENT)"; exit 0
 fi
 [ "$CHECK_ONLY" = 1 ] && { note "update available: $CURRENT -> $LATEST"; exit 0; }
@@ -123,6 +128,6 @@ rm -rf "$PREV"; sync_dir "$PACK" "$PREV"
 sync_dir "$STAGE" "$PACK"
 note "updated $CURRENT -> $LATEST ($CHANGED files)"
 [ -n "${MS_UPDATE_NO_SETUP:-}" ] && { note "test mode: setup re-run skipped"; exit 0; }
-run_setup
+run_setup; code=$?
 mkdir -p "$COURSE_DIR" && echo "$(date '+%Y-%m-%d')  updated the course pack to $LATEST. Notes: $NOTES" >> "$COURSE_DIR/UPDATES.txt"
-exit 0
+exit "$code"

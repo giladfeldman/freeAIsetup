@@ -113,13 +113,18 @@ foreach ($src in $Sources) {
     $manifest = [Text.Encoding]::UTF8.GetString($mBytes) | ConvertFrom-Json; $fileUrl = $fUrl; break
   } catch { Note "could not reach $($mUrl -replace '/release/.*$', '') : $($_.Exception.Message)" }
 }
-if (-not $manifest) { Note 'no update source reachable; nothing changed'; exit 0 }
+# an update copied in by an older updater's background run, whose setup did nothing (setup-windows.ps1): finish it,
+# also when no update source answers now (the pack is already here); the setup's own exit code is this run's (d-4de127)
+$behind = -not $CheckOnly -and (Applied-Version) -lt $current -and (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $Pack) 'installed.tsv'))
+if (-not $manifest) {
+  if ($behind) { Note "no update source reachable; pack $current is here but its tools were not brought up to date yet; running the setup now"; exit (Run-Setup) }
+  Note 'no update source reachable; nothing changed'; exit 0
+}
 $latest = Version-Of $manifest.version
 if ($latest -le $current) {
-  # an update copied in by an older updater's background run, whose setup did nothing (setup-windows.ps1): finish it
-  if (-not $CheckOnly -and (Applied-Version) -lt $current -and (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $Pack) 'installed.tsv'))) {
+  if ($behind) {
     Note "pack $current is here but its tools were not brought up to date yet; running the setup now"
-    $null = Run-Setup; exit 0
+    exit (Run-Setup)
   }
   Note "up to date ($current)"; exit 0
 }
@@ -158,9 +163,9 @@ Sync-Folder $stage $Pack
 Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
 Note "updated $current -> $latest ($changed files)"
 # 4. re-run the setup, in this window, so new tools and course files arrive
-$null = Run-Setup
+$code = Run-Setup
 try {
   New-Item -ItemType Directory -Force -Path $CourseDir | Out-Null
   Add-Content -LiteralPath (Join-Path $CourseDir 'UPDATES.txt') -Encoding UTF8 -Value ("{0}  updated the course pack to {1}. Notes: {2}" -f (Get-Date -Format 'yyyy-MM-dd'), $latest, $manifest.notes)
 } catch {}
-exit 0
+exit $code

@@ -132,6 +132,26 @@ def main() -> int:
           "up to date" in (r.stdout + r.stderr) and "running the setup" not in (r.stdout + r.stderr), r.stdout + r.stderr)
     (state / "applied-version.txt").unlink()
 
+    # d-4de127, as a class: every place the updater runs the setup gives the setup's exit code back (catch-up with a
+    # source, catch-up with no source reachable, and after a real update, below), and the catch-up runs also when no
+    # source answers. A stand-in setup that fails (exit 3) is put in the pack; the real one is put back after.
+    setup_name = "setup-mac.sh" if shell else "setup-windows.ps1"
+    real_setup = (pack / setup_name).read_bytes()
+    (pack / setup_name).write_text("exit 3\n" if shell else "param([switch]$Yes, [switch]$FromUpdate)\nexit 3\n")
+    (state / "installed.tsv").write_text("core\tpack\tx\n")
+    run_setup = {"MS_UPDATE_NO_SETUP": None}
+    r = run_updater(pack, home, sources, shell, env_extra=run_setup)
+    check("catch-up: the setup's failure (exit 3) is the updater's exit code", r.returncode == 3, f"exit {r.returncode} " + r.stdout + r.stderr)
+    r = run_updater(pack, home, "http://127.0.0.1:9/main/release/manifest.json|http://127.0.0.1:9/v{V}/{P}", shell, env_extra=run_setup)
+    out = r.stdout + r.stderr
+    check("catch-up with no update source reachable: the setup still runs, its exit code given back",
+          "running the setup now" in out and r.returncode == 3, f"exit {r.returncode} " + out)
+    (state / "applied-version.txt").write_text("2026.1.1.1\n")
+    r = run_updater(pack, home, "http://127.0.0.1:9/main/release/manifest.json|http://127.0.0.1:9/v{V}/{P}", shell, env_extra=run_setup)
+    check("no source reachable, tools up to date: nothing runs, exit 0", r.returncode == 0 and "running the setup" not in (r.stdout + r.stderr), r.stdout + r.stderr)
+    (pack / setup_name).write_bytes(real_setup)
+    (state / "installed.tsv").unlink(); (state / "applied-version.txt").unlink()
+
     # v2: one file changed, one added, one removed
     v2 = tmp / "v2"; shutil.copytree(v1, v2)
     (v2 / "course-kit" / "prompts").mkdir(parents=True, exist_ok=True)
@@ -217,6 +237,14 @@ def main() -> int:
     r = run_updater(pack, home, sources, shell, "--rollback" if shell else "-Rollback")
     check("rollback restores v1", (pack / "VERSION").read_text().strip() == "2026.1.1.1"
           and not (pack / "course-kit" / "prompts" / "week2.md").exists(), r.stdout + r.stderr)
+
+    # d-4de127, the last member: after a real update the new pack's setup runs; a v3 whose setup fails (exit 3)
+    v3 = tmp / "v3-failing-setup"; shutil.copytree(v1, v3)
+    (v3 / setup_name).write_text("exit 3\n" if shell else "param([switch]$Yes, [switch]$FromUpdate)\nexit 3\n")
+    publish(v3, srv, "2026.1.5.1", key)
+    r = run_updater(pack, home, sources, shell, env_extra=run_setup)
+    check("after a real update: the new setup's failure (exit 3) is the updater's exit code",
+          (pack / "VERSION").read_text().strip() == "2026.1.5.1" and r.returncode == 3, f"exit {r.returncode} " + r.stdout + r.stderr)
 
     httpd.shutdown()
     print(f"\n{len(FAILS)} failure(s)" + (": " + ", ".join(FAILS) if FAILS else ""))
