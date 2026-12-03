@@ -136,6 +136,8 @@ To start the AI helper again later:
 
 **Software you already have is safe.** If R, Git or another tool is already on the computer (also when another user account installed it), the setup uses it as it is. It never upgrades or removes it. Three exceptions: VS Code add-ons the course uses (OpenCode, Python, R) are added if missing and updated if older than the course needs; OpenCode is brought up to the version the free models need and then keeps itself up to date; and the course packages need R 4.5 or newer, so next to an older R the setup installs the current R (on Windows just for your account; on a Mac it asks for your password). Your old R stays.
 
+**Older Macs (macOS 13 and earlier):** Homebrew no longer supplies ready-built packages for these and would compile Node.js and uv from source, which can take hours and fill the disk. When the setup sees that, it says *"Homebrew has no ready-built … downloading it from its maker instead"* and downloads Node.js (nodejs.org) and uv (astral.sh) directly. Nothing for you to do.
+
 To re-run only the check:
 
 - **Windows:** in PowerShell, paste: `& "$env:LOCALAPPDATA\MetaScience\pack\install-windows.cmd" -Check`

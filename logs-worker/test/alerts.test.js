@@ -342,3 +342,17 @@ test("due-ness follows the report count, not two clocks: a report recorded aroun
   await daily(e, "2026-11-20T06:00:00Z", send);
   assert.equal(sent.length, 3, "a report recorded just before the cron time was never mailed");
 });
+
+test("the admin link comes from today's setting, not the one saved with the issue (d-a00dc1: the store moved to the EU)", async () => {
+  const e = env(); const { sent, send } = mails();
+  e.ADMIN_LOG_URL = "https://dash.example/old-namespace";
+  await onFailedReport(e, rep("2026-11-12/windows/failed/AAAAAA"), at("2026-11-12T10:00:00Z"));
+  e.ADMIN_LOG_URL = "https://dash.example/eu-namespace";                // the setting is corrected after the issue was saved
+  await daily(e, "2026-11-13T06:00:00Z", send);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].text, /eu-namespace/);
+  assert.doesNotMatch(sent[0].text + sent[0].html, /old-namespace/);
+  await A.runDigest(e, at("2026-11-15T06:00:00Z"), send);              // the fortnight digest lists the same open issue
+  assert.equal(sent.length, 2);
+  assert.doesNotMatch(sent[1].text + sent[1].html, /old-namespace/);
+});

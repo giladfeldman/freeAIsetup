@@ -200,4 +200,23 @@ oc1 "$HOME/.local/bin/opencode" 1.19.5; plist /Applications/OpenCode.app 1.19.5
 y "own OpenCode 1.19.5: 2.4.2 installed in ~/.opencode/bin" 'grep -q "OK.*OpenCode command line.*installed 2\.4\.2" /tmp/run9.log && [ -x "$HOME/.opencode/bin/opencode" ]'
 y "... the student's own copy is kept (guard)"            '[ -x "$HOME/.local/bin/opencode" ]'
 y "... the student's own OpenCode.app 1.19.5 is updated, not recorded as the setup's" 'grep -q "OK.*OpenCode desktop app.*updated to 2\.4\.2" /tmp/run9.log && ! grep -q "	dir	/Applications/OpenCode.app" "$REC" 2>/dev/null'
+# ---- A macOS Homebrew no longer builds packages for (report V6G6QG, macOS 13.3, 2026-12-02): brew install uv compiled
+# llvm and rust for 3 hours and filled the disk. A formula Homebrew would compile comes from its maker instead. ----
+mk brew 'if [ "$1" = --version ]; then echo "Homebrew 5.0.0"; exit 0; fi
+if [ "$1" = list ]; then exit 1; fi
+case "$*" in "install --formula --dry-run uv"|"install --formula --dry-run node") printf "==> Would install 1 formula:\n%s 1.0\n==> 1 homebrew/core formula that would build from source\n%s\n" "$4" "$4";; esac; exit 0'
+rm -rf "$HOME" "$STUB/uv" "$STUB/node"; mkdir -p "$HOME"; : > "$CALLS"
+bash setup-mac.sh --yes --skip-ai --components=node > /tmp/run10.log 2>&1
+y "no ready-built uv: Homebrew never compiles it"      '! grep -q "^brew install uv" "$CALLS"'
+y "... uv comes from astral.sh instead"                'grep -q "^curl .*astral\.sh/uv/install\.sh" "$CALLS"'
+y "no ready-built node: Homebrew never compiles it"    '! grep -q "^brew install node" "$CALLS"'
+y "... Node.js comes from nodejs.org instead"          'grep -q "^curl .*nodejs\.org/dist" "$CALLS"'
+y "... the student is told why"                        'grep -q "Homebrew has no ready-built uv" /tmp/run10.log'
+# control: when Homebrew has a ready-built package it is still used
+mk brew 'if [ "$1" = --version ]; then echo "Homebrew 5.0.0"; exit 0; fi
+if [ "$1" = list ]; then exit 1; fi
+case "$*" in "install uv") printf "#!/bin/bash\nexit 0\n" > '"$STUB"'/uv; chmod +x '"$STUB"'/uv;; esac; exit 0'
+rm -rf "$HOME" "$STUB/uv"; mkdir -p "$HOME"; : > "$CALLS"
+bash setup-mac.sh --yes --skip-ai --components=none > /tmp/run11.log 2>&1
+y "ready-built uv (control): Homebrew installs it"     'grep -q "^brew install uv" "$CALLS" && ! grep -q "astral\.sh" "$CALLS"'
 echo "RESULT pass=$pass miss=$failn"; [ $failn = 0 ]

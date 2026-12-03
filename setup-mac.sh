@@ -147,6 +147,13 @@ recorded_paths() { # the short modes (--check, --fix, --keys) may run in a shell
   done < "$STATE_DIR/installed.tsv"; export PATH; return 0
 }
 brew_had() { brew list "$@" >/dev/null 2>&1; }   # Homebrew already has it (maybe not on PATH): a later brew install says "ok" and installs nothing, so it is not ours to record
+brew_compiles() { # $1 = formula. True when Homebrew has no ready-built package for this Mac and would compile it.
+  # On a macOS Homebrew no longer supports (macOS 13 since 2026, "Tier 3") every formula builds from source: report
+  # V6G6QG (2026-12-02) spent 3 hours compiling llvm and rust for uv and filled the disk. Wording from Homebrew's
+  # own test (Library/Homebrew/test/cmd/install_spec.rb): "==> 1 homebrew/core formula that would build from source".
+  local out; out="$(brew install --formula --dry-run "$1" 2>&1)"; printf '%s\n' "$out" >> "$LOG_FILE"
+  printf '%s\n' "$out" | grep -q "would build from source"
+}
 run()   { # run a command, log its output; in dry-run only print it
   if [ "$DRY_RUN" = 1 ]; then say "  [dry-run] $*"; return 0; fi
   echo "\$ $*" >> "$LOG_FILE"; "$@" >> "$LOG_FILE" 2>&1
@@ -781,7 +788,16 @@ install_tools() {
     local f fp; for f in git node uv; do
       fp=core; [ "$f" = node ] && fp=node
       if [ "$f" = node ] && ! has_part node; then skip "node"
-      elif have "$f"; then ok "$f" "already installed"; elif had=0; brew_had --formula "$f" && had=1; retry brew install "$f"; then [ "$had" = 0 ] && { record_install "$fp" brew "$f"; [ "$f" = uv ] && record_uv; }; ok "$f" "installed"
+      elif have "$f"; then ok "$f" "already installed"
+      elif [ "$DRY_RUN" = 0 ] && brew_compiles "$f"; then   # no ready-built package: the maker's own download instead
+        say "  Homebrew has no ready-built $f for macOS $(sw_vers -productVersion 2>/dev/null) (it would compile it for hours); downloading it from its maker instead."
+        case "$f" in
+          node) local nt; nt="$(mktemp -d)"; node_direct "$nt"; rm -rf "$nt" ;;
+          uv) curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh >> "$LOG_FILE" 2>&1; add_path "$HOME/.local/bin"
+            if have uv; then record_uv; ok "uv" "installed (from astral.sh)"; elif uv_from_pypi; then record_uv; ok "uv" "installed (direct download)"; else fail "uv" "installer failed"; fi ;;
+          *) fail "$f" "Homebrew would have to compile $f on this macOS: run  xcode-select --install  then run the setup again" ;;
+        esac
+      elif had=0; brew_had --formula "$f" && had=1; retry brew install "$f"; then [ "$had" = 0 ] && { record_install "$fp" brew "$f"; [ "$f" = uv ] && record_uv; }; ok "$f" "installed"
       elif [ "$f" = uv ] && uv_from_pypi; then record_uv; ok "uv" "installed (direct download)"; else fail "$f" "brew install $f failed"; fi
     done
     # R older than 4.5: the course packages no longer come ready-built for it, so all of them fail (class 2026-11-09:

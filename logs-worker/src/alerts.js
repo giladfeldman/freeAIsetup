@@ -305,7 +305,9 @@ function issueOf(s, env) {
   const base = s.issue || { app: APP, priority: "P2", summary: s.summary, explanation: "A student's setup failed; open the report for the steps.", event: "setup failed",
     message: `Latest report key ${s.lastKey}`, errorClass: s.platform, environment: s.environment, platform: "cloudflare worker", release: s.version,
     fingerprint: s.fingerprint, adminLogUrl: env.ADMIN_LOG_URL || undefined };
-  return { ...base, firstSeen: s.firstSeen, lastSeen: s.lastSeen, count: s.count, countSinceLastAlert: s.lastAlertedAt ? s.countSinceAlert : undefined };
+  // the admin link is today's setting, never the one saved with the issue: the store moved to the EU (2026-11-12) and
+  // issues saved before the setting was corrected kept linking the old one (d-a00dc1)
+  return { ...base, adminLogUrl: env.ADMIN_LOG_URL || base.adminLogUrl, firstSeen: s.firstSeen, lastSeen: s.lastSeen, count: s.count, countSinceLastAlert: s.lastAlertedAt ? s.countSinceAlert : undefined };
 }
 
 async function readStates(kv, environment) {
