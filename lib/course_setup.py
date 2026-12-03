@@ -59,6 +59,8 @@ PONG_PROMPT = "Reply with exactly the word PONG"
 # 1.x "whitelist" that did this before (its documentation: "V1 provider fields id, whitelist, and blacklist" are ignored).
 OPENROUTER_FREE_ID = "openrouter-free"
 OPENROUTER_API = "https://openrouter.ai/api/v1"
+# providers OpenCode must never offer in the course folder: Copilot would use (and show) a Codespace's GITHUB_TOKEN
+DISABLED_PROVIDERS = ["github-copilot"]
 
 # Optional providers: id, display name, key page, model-name hints for the key test (first match wins)
 PROVIDERS = [
@@ -405,6 +407,36 @@ def set_global_update(log=print) -> bool:
     return True
 
 
+def clear_global_update(log=print) -> bool:
+    """Remove "update" from the student's global OpenCode settings, keeping every other setting: OpenCode before 1.19
+    refuses the whole file with it ("Configuration is invalid ... Unrecognized key: update", 1.18.x, d-62f48e), and
+    then every OpenCode command fails. A file that is not plain JSON is left as it is, with a note when it names the
+    setting. True when the file no longer holds the setting."""
+    target = global_opencode_config()
+    if not target.is_file():
+        return True
+    raw = target.read_text(encoding="utf-8-sig", errors="replace")
+    try:
+        doc = json.loads(raw) if raw.strip() else {}
+    except ValueError:
+        if re.search(r'"update"\s*:', raw):
+            log(f'note: {target} is not plain JSON and holds "update", which this OpenCode refuses; remove that line')
+            return False
+        return True
+    if not isinstance(doc, dict) or "update" not in doc:
+        return True
+    del doc["update"]
+    try:
+        tmp = target.with_name(target.name + ".ms-tmp")
+        tmp.write_text(opencode_json(doc), encoding="utf-8", newline="\n")
+        os.replace(tmp, target)
+    except OSError as e:
+        log(f'note: could not remove "update" from {target} ({e}); this OpenCode refuses that file')
+        return False
+    log(f'note: removed "update" from {target}: OpenCode on this computer is older than 1.19 and refuses it')
+    return True
+
+
 def opencode_json(doc: dict) -> str:
     """OpenCode settings as text. Letters outside English stay as they are (ensure_ascii=False): OpenCode fills in
     "{file:...}" and "{env:...}" in the raw text before it reads the JSON, so an escaped user name (C:/Users/\\u6bb5...)
@@ -451,10 +483,25 @@ def openrouter_free_list(course: pathlib.Path, key_ref: str, log=print) -> dict[
             free = {m: {} for m in old["provider"]["openrouter"]["whitelist"] if isinstance(m, str) and m.endswith(":free")}
         except (KeyError, TypeError):
             free = {}
-    log(f"note: OpenRouter's free models could not be listed now; kept {len(free)} from the previous settings")
+    log(f"note: OpenRouter's free models could not be listed now; kept {len(free)} from the previous settings"
+        + dead_proxy_note())
     if not free:
         log("WARNING: no OpenRouter free models found; OpenRouter stays hidden until the next run of the setup")
     return free
+
+
+def previous_free_model(course: pathlib.Path, listed: list[str]) -> str | None:
+    """The model of the course's previous settings (it answered when they were written), when it is still one to use:
+    an OpenCode free model, not EU-unavailable or withdrawn, and listed by OpenCode now (when OpenCode listed any)."""
+    try:
+        m = json.loads((course / "opencode.json").read_text(encoding="utf-8")).get("model")
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not isinstance(m, str) or not m.startswith("opencode/") or not m.endswith("-free"):
+        return None
+    if any(x in m for x in EU_UNAVAILABLE + WITHDRAWN) or (listed and m not in listed):
+        return None
+    return m
 
 
 def write_config(course: pathlib.Path, log=print) -> pathlib.Path:
@@ -463,22 +510,26 @@ def write_config(course: pathlib.Path, log=print) -> pathlib.Path:
     # gone from OpenCode's server (glm-5.3-flash-free, our first choice, 2026-11-29)
     default, free = free_model(log)
     if default is None:
-        default = next(iter(free_model_candidates(free)), DEFAULT_MODEL_PREFERENCE[0])
-        log(f"note: no free model answered the test now; using {default} (the check tries again)")
+        # never a model that did not answer: the course list's first choice may be withdrawn by now (d-5392e7). The
+        # model of the previous settings answered when they were written; without one OpenCode picks its own default
+        default = previous_free_model(course, free)
+        log(f"note: no free model answered the test now; "
+            + (f"kept {default} from the previous settings" if default else "no model is set (OpenCode picks one)")
+            + f" (the check tries again){dead_proxy_note()}")
     elif default != DEFAULT_MODEL_PREFERENCE[0]:
         log(f"note: using {default} (it answered the test; models before it in the course's list did not)")
-    cfg: dict = {
-        "$schema": "https://opencode.ai/config.json",
-        "model": default,
+    cfg: dict = {"$schema": "https://opencode.ai/config.json"}
+    if default:
         # the helper model OpenCode uses for titles and summaries: the same free model, never one picked by itself
-        "small_model": default,
+        cfg.update(model=default, small_model=default)
+    cfg.update({
         "instructions": ["AGENTS.md"],
         "share": "disabled",
         # no "autoupdate": OpenCode updates itself (owner decision 2026-11-29); OpenCode 2 reads that setting only from
         # the student's global settings, see set_global_update
         "mcp": {name: {"type": "local", "command": cmd, "enabled": False}
                 for name, (cmd, _desc) in MCP_SERVERS.items()},
-    }
+    })
     providers = {}
     guard = money_guard(None, {})
     for pid, _name, _url, _hints in PROVIDERS:
@@ -499,6 +550,11 @@ def write_config(course: pathlib.Path, log=print) -> pathlib.Path:
         guard.pop("policies", None)
         guard.pop("providers", None)
     cfg.update(guard)
+    # GitHub Copilot is switched off: OpenCode 1.x offers it from the GITHUB_TOKEN every Codespace has, and its server
+    # shows that token in Copilot's key field (/config/providers; 1.19.6 tested 2026-12-03, d-8bf626). The setting
+    # removes both; OpenCode 2.4 accepts it without a warning. Not given to OpenCode before 1.19 (untested there).
+    if not oc_refuses_new_keys():
+        cfg["disabled_providers"] = list(DISABLED_PROVIDERS)
     target = course / "opencode.json"
     if target.exists():
         shutil.copyfile(target, target.with_suffix(".json.bak"))
@@ -506,6 +562,8 @@ def write_config(course: pathlib.Path, log=print) -> pathlib.Path:
     if not oc_refuses_new_keys():   # OpenCode before 1.19 refuses the whole global file because of "update"
         set_global_update(log)
     else:
+        # one written earlier (OpenCode 2 installed then, a 1.x first on PATH now) makes every OpenCode command fail
+        clear_global_update(log)
         log("note: OpenCode on this computer is older than 1.19, which refuses the automatic-update setting; it is "
             "switched on after the course update installs OpenCode 2")
     (course / "MCP-TOOLS.txt").write_text(
@@ -514,7 +572,7 @@ def write_config(course: pathlib.Path, log=print) -> pathlib.Path:
         "\"enabled\": false  to  \"enabled\": true, save, and restart OpenCode.\n\n"
         + "\n".join(f"  {n:<11} {d}" for n, (_c, d) in MCP_SERVERS.items()) + "\n",
         encoding="utf-8")
-    log(f"wrote {target} (default model {default}; optional providers: {', '.join(providers) or 'none'})")
+    log(f"wrote {target} (default model {default or 'not set'}; optional providers: {', '.join(providers) or 'none'})")
     return target
 
 
@@ -772,11 +830,21 @@ def test_keys(course: pathlib.Path, t: "Table", record) -> list[dict]:
             prov, _, mid = model.partition("/")
             backups.append({"providerID": prov, "modelID": mid, "name": f"{name}: {mid}", "free": True})
         else:
-            low = out.lower()
+            low = ANSI.sub("", out).lower()
+            keys_cmd = "install-windows.cmd -Keys" if IS_WIN else "bash setup-mac.sh --keys"
+            others = ", ".join(n for p, n, _u, _h in PROVIDERS if p != pid)
             if pid == "openrouter" and ("data policy" in low or "no endpoints found" in low):
                 why = "OpenRouter blocks free models for this account: open https://openrouter.ai/settings/privacy and allow free models"
-            elif "401" in out or "invalid" in low or "unauthorized" in low or "user not found" in low:
+            elif REFUSED_403.search(low) or any(w in low for w in REGION_SAYS):
+                # a refused network, not a wrong key (Groq answers 403 to Hong Kong, 401 to a bad key)
+                why = (f"{name} is not available in your region or on this network (it refused the connection: "
+                       f"403 Forbidden); use another free service instead ({others}): {keys_cmd}")
+            elif re.search(r"\b401\b", low) or "invalid" in low or "unauthorized" in low or "user not found" in low:
                 why = "the key was not accepted; run the key step again and connect or paste a new key"
+            elif any(w in low for w in NET_FAIL_SAYS):
+                # not a busy service: nothing answered. A dead proxy is named (production log 2026-11-30, 127.0.0.1:7890)
+                why = f"saved but {name} could not be reached" + (
+                    dead_proxy_note() or "; check the internet connection, VPN or proxy, then run the check again")
             else:
                 why = "saved but did not answer (the service may be busy); see the log"
             t.add("WARN", f"Key: {name}", why)
@@ -840,7 +908,9 @@ def update_cmd() -> str:
 # withdrawn model and "Upstream request failed: Model is unavailable." when the server has none (both seen 2026-11-29).
 TOO_OLD = ("no longer supports free models", "or newer is required", "update to the latest version")
 WITHDRAWN_SAYS = ("model is unavailable", "model unavailable", "model not found", "modelnotfound")
-OLD_CHAT_SAYS = ("no model is available for session", "session not found")
+# An older chat is not refused as such: OpenCode 2.4.4 continued a 1.x chat, and a chat whose model is gone said
+# "Error: Model unavailable: <provider>/<model>", the same words as a withdrawn model (local probe 2026-12-03), so the
+# withdrawn fix below also says to start a new chat.
 REGION_SAYS = ("region", "country", "not available in your", "unsupported location", "location is not supported",
                "session's location", "in this location")
 
@@ -871,6 +941,46 @@ def dead_env_proxy(timeout: float = 4.0) -> tuple[str, str] | None:
     return None
 
 
+# what OpenCode (Bun) says when it cannot reach a service at all (no answer, refused, certificate of a filter in between)
+NET_FAIL_SAYS = ("enotfound", "econnrefused", "econnreset", "etimedout", "unable to connect", "fetch failed",
+                 "self signed certificate", "unable to get local issuer", "err_proxy", "proxy refused")
+# a service that answered but refuses this network or region (Groq from Hong Kong: 403 "Forbidden"/"Access denied",
+# Globalping 2026-11-30); a wrong key is 401
+REFUSED_403 = re.compile(r"\b403\b|forbidden|access denied", re.I)
+
+
+def dead_proxy_note() -> str:
+    """'' or a sentence naming a proxy setting OpenCode follows where nothing answers: every line that would blame a
+    service for a failed connection names the proxy instead when there is one (d-7ef3ce)."""
+    dead = dead_env_proxy()
+    if not dead:
+        return ""
+    name, url = dead
+    fix = ("Start menu > type \"environment variables\" > Edit environment variables for your account > "
+           f"{name} > Delete" if IS_WIN else f"remove the line that sets {name} from ~/.zshrc or ~/.bash_profile")
+    return (f"; OpenCode follows the setting {name}={url}, but nothing answers there: start your VPN or proxy "
+            f"app, or remove the setting ({fix}), then open a new window and try again")
+
+
+def upgrade_opencode(record=None) -> str:
+    """OpenCode's own upgrade, once, when its server says the installed version is too old for the free models (the
+    server can raise its floor above the version the setup installs, and the setup then sees nothing to do:
+    d-2c4402). OpenCode 1.x needs --major to reach 2. Returns "now <version>" when the version changed, else why not."""
+    global _OC_MAJOR, _OC_MINOR
+    _code, before = sh(["opencode", "--version"], timeout=60)
+    cmd = ["opencode", "upgrade", *(["--major"] if oc_major() < 2 else [])]
+    code, out = sh(cmd, timeout=600)
+    if record:
+        record("opencode upgrade (too old for the free models)", code, out)
+    _OC_MAJOR = _OC_MINOR = None
+    _code, after = sh(["opencode", "--version"], timeout=60)
+    b, a = (before.strip().splitlines() or [""])[-1], (after.strip().splitlines() or [""])[-1]
+    if code == 0 and a and a != b:
+        return f"now {a}"
+    last = (ANSI.sub("", out).strip().splitlines() or ["no output"])[-1][:120]
+    return f"still {b or 'unknown'} ({last})"
+
+
 def ai_hint(out: str, limited: bool) -> str:
     """The plain fix the check shows when the AI step failed, from the last try's output."""
     low = ANSI.sub("", out).lower()
@@ -887,16 +997,14 @@ def ai_hint(out: str, limited: bool) -> str:
         return ("the free models refuse this network or region; try another network or a VPN, "
                 "or add a free key with the -Keys option")
     if any(w in low for w in WITHDRAWN_SAYS):
-        return f"this free model was withdrawn; the setup picks another: run the update ({update_cmd()})"
-    if any(w in low for w in OLD_CHAT_SAYS):
-        return "start a new chat (old chats from before the update can be refused)"
+        return (f"this free model was withdrawn; the setup picks another: run the update ({update_cmd()}), "
+                "then start a new chat (an older chat keeps the withdrawn model)")
     if "429" in out or "rate limit" in low or "too many" in low:
         return "the free models are busy or rate-limited; try the check again in a few minutes"
-    if any(w in low for w in ("403", "forbidden")):
+    if REFUSED_403.search(low):
         return ("the free models refuse this network or region; try another network or a VPN, "
                 "or add a free key with the -Keys option")
-    if any(w in low for w in ("enotfound", "econnrefused", "econnreset", "etimedout", "unable to connect",
-                              "fetch failed", "self signed certificate", "unable to get local issuer")):
+    if any(w in low for w in NET_FAIL_SAYS):
         dead = dead_env_proxy()
         if dead:
             name, url = dead
@@ -945,6 +1053,15 @@ def check(course: pathlib.Path, skip_ai: bool, log_file: pathlib.Path, parts: tu
                 record(f"{tool} search details", code,
                        "PATH entries:\n  " + "\n  ".join(entries)
                        + "\nPATHEXT: " + os.environ.get("PATHEXT", ""))
+
+    # OpenCode before 1.19 refuses a global settings file with "update" (d-62f48e): removed here too, so a check on
+    # its own repairs it; one that cannot be removed is reported, as every OpenCode step below would fail
+    if exe("opencode") and oc_refuses_new_keys():
+        notes: list[str] = []
+        if not clear_global_update(notes.append):
+            t.add("WARN", "OpenCode settings", notes[-1].removeprefix("note: ") if notes else "see log")
+        for n in notes:
+            record("global OpenCode settings", 0, n)
 
     if "vscode" not in parts:
         skip("VS Code", "vscode", "" if IS_WIN or sys.platform == "darwin" else " (offered on Windows and Mac)")
@@ -1014,7 +1131,7 @@ def check(course: pathlib.Path, skip_ai: bool, log_file: pathlib.Path, parts: tu
                 m = pick(list_models(catalog_id(pid), course), hints)
                 if m:
                     tries.append(m)
-        done, out, limited, ran = None, "", False, 0
+        done, out, limited, ran, upgrade = None, "", False, 0, None
         for attempt, model in enumerate(tries, 1):
             if limited and (model is None or model.startswith("opencode/")):
                 continue                # the free models already refused this computer; only saved keys are worth trying
@@ -1035,9 +1152,20 @@ def check(course: pathlib.Path, skip_ai: bool, log_file: pathlib.Path, parts: tu
             if extract.is_file() and extract.stat().st_size > 0:
                 done = (attempt, model)
                 break
+            if upgrade is None and any(w in ANSI.sub("", out).lower() for w in TOO_OLD):
+                upgrade = upgrade_opencode(record)
+                if upgrade.startswith("now "):
+                    tries.insert(attempt, model)   # once more with the same model, on the new OpenCode
         if done:
             note = "" if done[0] == 1 else f" on try {done[0]}"
+            if upgrade and upgrade.startswith("now "):
+                note += f" (OpenCode was too old for the free models and was upgraded: {upgrade})"
             t.add("OK", "AI step", f"free model {done[1]} read the article and wrote extract.csv{note}")
+        elif upgrade:
+            t.add("FAIL", "AI step", f"no extract.csv after {ran} {'try' if ran == 1 else 'tries'} (OpenCode is too old "
+                  f"for the free models; its own upgrade {'ran' if upgrade.startswith('now ') else 'did not work'}: "
+                  f"{upgrade}. Run the course update ({update_cmd()}), then the check again)")
+            sample_answer()
         else:
             hint = ai_hint(out, limited)
             t.add("FAIL", "AI step", f"no extract.csv after {ran} {'try' if ran == 1 else 'tries'} ({hint})")

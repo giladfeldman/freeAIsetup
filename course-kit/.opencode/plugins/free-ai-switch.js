@@ -34,10 +34,11 @@ function readJSON(file, fallback) {
   }
 }
 
+let addon // this load's record (see recordLoad); every write keeps it
 function writeState(state) {
   try {
     fs.mkdirSync(path.dirname(STATE_FILE), { recursive: true })
-    fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 1))
+    fs.writeFileSync(STATE_FILE, JSON.stringify(addon ? { ...state, addon } : state, null, 1))
   } catch {}
 }
 
@@ -68,9 +69,47 @@ const errorText = (error) => {
   return `${error.type || ""} ${error.message || ""} ${body}`
 }
 
+// Did the add-on start? A newer OpenCode with another add-on interface would otherwise drop it without a word (a
+// plugin error goes only to OpenCode's own log). Each load writes state.addon = {ok, error, at}; the Codespace start
+// page shows a failure. An add-on that OpenCode imported but never started is recorded after a minute.
+const API = ["session.hook", "session.switchModel", "session.prompt", "session.get", "storage.get", "storage.set", "model.default"]
+function missingApi(ctx) {
+  return API.filter((name) => {
+    const [a, b] = name.split(".")
+    return !(ctx && ctx[a] && typeof ctx[a][b] === "function")
+  })
+}
+function recordLoad(ok, error) {
+  addon = { ok, ...(error ? { error: String(error).slice(0, 300) } : {}), at: new Date().toISOString() }
+  writeState(readJSON(STATE_FILE, {}))
+}
+let started = false
+const LOAD_WAIT_MS = Number(process.env.MS_FREE_AI_LOAD_WAIT_MS) > 0 ? Number(process.env.MS_FREE_AI_LOAD_WAIT_MS) : 60_000
+const notStarted = setTimeout(() => {
+  if (!started) recordLoad(false, "OpenCode loaded the add-on but never started it (its add-on interface has changed)")
+}, LOAD_WAIT_MS)
+if (notStarted && typeof notStarted.unref === "function") notStarted.unref()
+
 export default {
   id: "metascience.free-ai-switch",
   async setup(ctx) {
+    started = true
+    const missing = missingApi(ctx)
+    if (missing.length) {
+      recordLoad(false, `this OpenCode lacks ${missing.join(", ")}: the switch to a backup account is off`)
+      return
+    }
+    try {
+      await register(ctx)
+      recordLoad(true)
+    } catch (e) {
+      recordLoad(false, `could not start: ${e && e.message ? e.message : e}`)
+    }
+  },
+}
+
+async function register(ctx) {
+  {
     let state = readJSON(STATE_FILE, {})
     const switching = new Set() // sessions being moved right now
     // session -> the built-in free model it was moved away from (to move it back later). Kept in the add-on's own
@@ -211,5 +250,5 @@ export default {
         save({ lastEvent: `switch failed: ${String(e && e.message ? e.message : e).slice(0, 200)}` })
       }
     })
-  },
+  }
 }

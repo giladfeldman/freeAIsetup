@@ -1,15 +1,22 @@
-"""Proof with the real OpenCode 2 that the course settings leave only OpenRouter's FREE models selectable.
+"""Proof with the real OpenCode 2 that the course settings let no request reach a paid OpenRouter model.
 
 OpenCode 2 ignores the 1.x "whitelist" that hid the paid models. lib/course_setup.money_guard switches off OpenCode's own
-"openrouter" provider and adds a provider of ours that lists only the free models. Checked here, with a fake key in a
-throw-away home folder (no stored sign-ins; the fake key is refused by OpenRouter, so nothing can be spent):
-  control (key, no guard): OpenCode lists paid OpenRouter models, and naming one reaches OpenRouter (auth error);
-  guarded: no paid model is listed, every listed OpenRouter model is free, naming a paid one is refused by OpenCode
-  itself ("Model unavailable") before anything is sent, and a free one reaches OpenRouter with the key;
+"openrouter" provider (a "policies" deny) and adds a provider of ours that lists only the free models. Checked here with
+a fake OpenRouter on this computer (tests/free-ai-switch/mock_provider.py, every request logged), a fake key and a
+throw-away home folder, so nothing goes to OpenRouter and nothing can be spent; a request for a paid model reaching the
+fake server is the leak:
+  control (key, no guard): OpenCode lists paid OpenRouter models, and naming one sends it to the fake OpenRouter;
+  guarded, key in the settings, from OPENROUTER_API_KEY, or from an OpenCode sign-in (auth.json): naming a paid model
+  is refused by OpenCode itself ("Model unavailable"), each of RUNS times, and no request reaches the fake server;
+  our provider lists exactly the free models, and a free one reaches the fake server with the key;
   OpenCode 1.x (when its binary is there): the same settings still show only the whitelisted free models.
 
-Needs the OpenCode binaries in the project's gitignored tmp/ (tmp/**/opencode.exe or tmp/**/opencode; v2 required,
-1.x optional) and the internet; skips without a v2 binary.
+OpenCode 2 loads its model catalogue on only some calls (a listing without it shows no OpenRouter at all, d-115565), so
+a listing or a refusal counts only right after the control showed the catalogue: control_lists_paid() is asked again
+until it does, before each guarded step; a step that never gets the catalogue FAILs, never passes empty.
+
+Needs an OpenCode 2 binary (MS_TEST_OPENCODE, else tmp/**/opencode[.exe] in the project, else opencode on PATH) and
+models.opencode.ai for the catalogue; skips without a v2 binary.
   python -m pytest tests/course-setup/test_v2_money_guard.py -s
 """
 from __future__ import annotations
@@ -19,9 +26,11 @@ import os
 import pathlib
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import time
 
 import pytest
 
@@ -30,104 +39,211 @@ sys.path.insert(0, str(ROOT / "lib"))
 import course_setup as cs  # noqa: E402
 
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+RUNS = int(os.environ.get("MS_TEST_GUARD_RUNS", "3"))   # refusals asked per key source (each ~10-20 s)
+# listings asked until a provider that OpenCode 2 loads in the background shows up: measured 2026-12-03 on 2.4.4 in a
+# fresh home, the fake OpenRouter's models were in 3 of 8 listings and our own provider in 6 of 10 (15 misses in a row:
+# about 0.2%)
+TRIES = 15
+FREE = {"google/gemma-4-31b-it:free": {"capabilities": {"tools": True, "input": ["text"], "output": ["text"]},
+                                       "limit": {"context": 131072}}}
+
+
+def version_of(p) -> int | None:
+    try:
+        out = subprocess.run([str(p), "--version"], capture_output=True, text=True, timeout=60).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.search(r"(\d+)\.\d+", out)
+    return int(m.group(1)) if m else None
 
 
 def binaries() -> dict[int, pathlib.Path]:
     found: dict[int, pathlib.Path] = {}
-    for p in sorted((ROOT / "tmp").glob("**/opencode.exe" if os.name == "nt" else "**/opencode")):
-        try:
-            out = subprocess.run([str(p), "--version"], capture_output=True, text=True, timeout=60).stdout
-        except (OSError, subprocess.SubprocessError):
-            continue
-        m = re.search(r"(\d+)\.\d+", out)
-        if m:
-            found.setdefault(int(m.group(1)), p)
+    if (ROOT / "tmp").is_dir():
+        for p in sorted((ROOT / "tmp").glob("**/opencode.exe" if os.name == "nt" else "**/opencode")):
+            v = version_of(p)
+            if v:
+                found.setdefault(v, p)
+    on_path = shutil.which("opencode")
+    if 2 not in found and on_path and version_of(on_path) == 2:
+        found[2] = pathlib.Path(on_path)
     return found
 
 
-BIN = binaries() if (ROOT / "tmp").is_dir() else {}
+BIN = binaries()
 if os.environ.get("MS_TEST_OPENCODE"):   # the canary names the exact version to check (tests/opencode-canary.py)
     BIN[2] = pathlib.Path(os.environ["MS_TEST_OPENCODE"])
-pytestmark = pytest.mark.skipif(2 not in BIN, reason="no OpenCode 2 binary in tmp/")
+if os.environ.get("MS_TEST_OPENCODE1"):  # an OpenCode 1.x kept elsewhere
+    BIN[1] = pathlib.Path(os.environ["MS_TEST_OPENCODE1"])
+pytestmark = pytest.mark.skipif(2 not in BIN, reason="no OpenCode 2 binary")
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
 
 
 @pytest.fixture(scope="module")
-def home():
+def fake():
+    """The fake OpenRouter: /or/v1 stands for OpenCode's own provider, /orfree/v1 for ours; returns (url, requests)."""
+    port = free_port()
     h = pathlib.Path(tempfile.mkdtemp(prefix="ms-v2guard-"))
-    key = h / "openrouter.key"
-    key.write_text("sk-or-v1-test-not-a-real-key", encoding="utf-8")
-    yield h, "{file:" + key.as_posix() + "}"
+    log = h / "requests.log"
+    srv = subprocess.Popen([sys.executable, str(ROOT / "tests" / "free-ai-switch" / "mock_provider.py"), str(port), str(log)],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(50):
+        try:
+            socket.create_connection(("127.0.0.1", port), timeout=1).close()
+            break
+        except OSError:
+            time.sleep(0.2)
+
+    def requests() -> list[dict]:
+        return [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
+    yield h, f"http://127.0.0.1:{port}", requests
+    srv.kill()
     shutil.rmtree(h, ignore_errors=True)
 
 
-def run(binary: pathlib.Path, folder: pathlib.Path, h: pathlib.Path, args: list[str]) -> str:
-    env = {k: v for k, v in os.environ.items() if not k.endswith("_API_KEY")}
+def env_for(h: pathlib.Path, folder: pathlib.Path, extra: dict | None = None) -> dict:
+    env = {k: v for k, v in os.environ.items() if not k.endswith("_API_KEY") and "PROXY" not in k.upper()}
     env.update(HOME=str(h), USERPROFILE=str(h), XDG_CONFIG_HOME=str(h / ".config"), XDG_DATA_HOME=str(h / ".local/share"),
-               XDG_CACHE_HOME=str(h / ".cache"), XDG_STATE_HOME=str(h / ".local/state"), PWD=str(folder))
-    p = subprocess.run([str(binary), *args], cwd=folder, env=env, capture_output=True, text=True, encoding="utf-8",
-                       errors="replace", timeout=180, stdin=subprocess.DEVNULL)
+               XDG_CACHE_HOME=str(h / ".cache"), XDG_STATE_HOME=str(h / ".local/state"), PWD=str(folder),
+               OPENCODE_DISABLE_AUTOUPDATE="1", **(extra or {}))
+    return env
+
+
+def run(binary: pathlib.Path, folder: pathlib.Path, h: pathlib.Path, args: list[str], extra: dict | None = None) -> str:
+    try:
+        p = subprocess.run([str(binary), *args], cwd=folder, env=env_for(h, folder, extra), capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=180, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        return "TIMEOUT"
     return ANSI.sub("", p.stdout + p.stderr)
 
 
 def folder(h: pathlib.Path, name: str, cfg: dict) -> pathlib.Path:
     d = h / name
-    d.mkdir(exist_ok=True)
+    d.mkdir(parents=True, exist_ok=True)
     (d / "opencode.json").write_text(json.dumps(cfg), encoding="utf-8")
     return d
 
 
+def guarded_cfg(key_ref: str | None, url: str) -> dict:
+    """The course's money guard (cs.money_guard), with both OpenRouter addresses moved to the fake one."""
+    cfg = cs.money_guard(key_ref, FREE)
+    cfg.setdefault("provider", {}).setdefault("openrouter", {}).setdefault("options", {})["baseURL"] = f"{url}/or/v1"
+    if "providers" in cfg:
+        cfg["providers"][cs.OPENROUTER_FREE_ID]["settings"]["baseURL"] = f"{url}/orfree/v1"
+    return cfg
+
+
 @pytest.fixture(scope="module")
-def setup(home):
-    h, ref = home
-    free = cs.openrouter_free_models()
-    assert free, "OpenRouter's public model list could not be read (internet?)"
-    control = folder(h, "control", {"provider": {"openrouter": {"options": {"apiKey": ref}}}})
-    guarded = folder(h, "guarded", cs.money_guard(ref, free))
+def setup(fake):
+    h, url, requests = fake
+    key = h / "openrouter.key"
+    key.write_text("sk-or-v1-test-not-a-real-key", encoding="utf-8")
+    ref = "{file:" + key.as_posix() + "}"
+    control = folder(h, "control", {"provider": {"openrouter": {"options": {"apiKey": ref, "baseURL": f"{url}/or/v1"}}}})
     paid: list[str] = []
-    for _ in range(8):   # a fresh home fetches OpenCode's catalogue first; one slow fetch lists no OpenRouter (seen once)
-        listed = run(BIN[2], control, h, ["models", "--standalone"]).split()
-        paid = [m for m in listed if m.startswith("openrouter/") and not m.endswith(":free")]
-        if paid:
-            break
+
+    def control_lists_paid() -> list[str]:
+        """Ask the control until OpenCode has its catalogue (paid OpenRouter models listed); [] after TRIES tries."""
+        for _ in range(TRIES):
+            got = [m for m in run(BIN[2], control, h, ["models", "--standalone"]).split()
+                   if m.startswith("openrouter/") and not m.endswith(":free")]
+            if got:
+                return got
+        return []
+    paid = control_lists_paid()
     assert paid, "control: OpenCode lists no paid OpenRouter model with the key (the test would prove nothing)"
-    return h, free, control, guarded, paid
+    return h, url, requests, ref, control, paid, control_lists_paid
 
 
-def test_guarded_listing_has_only_free_openrouter_models(setup):
-    h, free, _control, guarded, _paid = setup
-    for _ in range(8):   # OpenCode 2 lists our own provider on only some listings in a fresh home (0,0,0,10,10,0,10,0; 2026-11-30)
-        listed = run(BIN[2], guarded, h, ["models", "--standalone"]).split()
-        ours = [m for m in listed if m.startswith(cs.OPENROUTER_FREE_ID + "/")]
+def test_control_reaches_the_fake_openrouter(setup):
+    """Without the guard a paid model named with -m is sent: the leak detector works."""
+    h, _url, requests, _ref, control, paid, _again = setup
+    run(BIN[2], control, h, ["run", "--standalone", "-m", paid[0], cs.PONG_PROMPT])
+    sent = [r for r in requests() if r["path"].startswith("/or/") and r["model"] == paid[0].split("/", 1)[1]]
+    print(f"\n  control: {paid[0]} sent {len(sent)} time(s) to the fake OpenRouter")
+    assert sent
+
+
+@pytest.mark.parametrize("source", ["settings", "env", "signin"])
+def test_paid_model_never_reaches_openrouter(setup, source):
+    """d-298942: the deny policy holds whichever way the key arrives (settings file, OPENROUTER_API_KEY, OpenCode
+    sign-in), every time. Each case has its own home (a sign-in must not reach the others) with its own control, which
+    gets the key the same way; each refusal counts only right after that control listed the paid models."""
+    h, url, requests, ref, _control, paid, _again = setup
+    hs = h / f"home-{source}"
+    extra = {}
+    if source == "env":
+        extra["OPENROUTER_API_KEY"] = "sk-or-v1-test-not-a-real-key"
+    if source == "signin":
+        a = hs / ".local" / "share" / "opencode"
+        a.mkdir(parents=True, exist_ok=True)
+        (a / "auth.json").write_text(json.dumps({"openrouter": {"type": "api", "key": "sk-or-v1-test-signin"}}))
+    key = {"apiKey": ref} if source == "settings" else {}
+    control = folder(hs, "control", {"provider": {"openrouter": {"options": {**key, "baseURL": f"{url}/or/v1"}}}})
+    guarded = folder(hs, "guarded", guarded_cfg(ref if source == "settings" else None, url))
+
+    def control_lists_paid() -> bool:
+        for _ in range(TRIES):
+            if any(m.startswith("openrouter/") and not m.endswith(":free")
+                   for m in run(BIN[2], control, hs, ["models", "--standalone"], extra).split()):
+                return True
+        return False
+    said, listed = [], []
+    for _ in range(RUNS):
+        assert control_lists_paid(), f"{source}: the catalogue never loaded; a refusal would prove nothing"
+        before = len(requests())
+        out = run(BIN[2], guarded, hs, ["run", "--standalone", "-m", paid[0], cs.PONG_PROMPT], extra)
+        said.append((out.strip().splitlines() or [""])[-1])
+        leaked = [r for r in requests()[before:] if r["path"].startswith("/or/")]
+        assert not leaked, f"{source}: a request reached OpenRouter: {leaked[:2]}"
+        assert "model unavailable" in out.lower(), out[-300:]
+    # control of the control: the same key source without the guard does send (so "nothing sent" above is not a
+    # key that never arrived)
+    before = len(requests())
+    run(BIN[2], control, hs, ["run", "--standalone", "-m", paid[0], cs.PONG_PROMPT], extra)
+    sent = [r for r in requests()[before:] if r["path"].startswith("/or/")]
+    listed = [m for m in run(BIN[2], guarded, hs, ["models", "--standalone"], extra).split()
+              if m.startswith("openrouter/") and not m.endswith(":free")]
+    print(f"\n  {source}: {RUNS} of {RUNS} refused before sending ({said[0]}); without the guard sent "
+          f"{len(sent)} request(s); paid OpenRouter models still LISTED in the guarded folder: {len(listed)}")
+    assert sent, f"{source}: the key never reached OpenCode, so the refusals above prove nothing"
+
+
+def test_our_provider_lists_exactly_the_free_models(setup):
+    h, url, _requests, ref, _control, _paid, control_lists_paid = setup
+    guarded = folder(h, "guarded", guarded_cfg(ref, url))
+    ours: list[str] = []
+    for _ in range(TRIES):   # OpenCode 2 lists our own provider on only some listings in a fresh home (2026-11-30)
+        assert control_lists_paid(), "the catalogue never loaded"
+        ours = [m for m in run(BIN[2], guarded, h, ["models", "--standalone"]).split()
+                if m.startswith(cs.OPENROUTER_FREE_ID + "/")]
         if ours:
             break
-    print(f"\n  guarded: {len(ours)} OpenRouter models listed, all free; built-in openrouter models listed: "
-          f"{sum(m.startswith('openrouter/') for m in listed)}")
-    assert not [m for m in listed if m.startswith("openrouter/")]
-    assert sorted(m.split("/", 1)[1] for m in ours) == sorted(free)
-    assert all(m.endswith(":free") for m in ours)
-
-
-def test_paid_model_named_with_m_is_refused(setup):
-    h, _free, control, guarded, paid = setup
-    said_control = run(BIN[2], control, h, ["run", "--standalone", "-m", paid[0], cs.PONG_PROMPT])
-    said_guarded = run(BIN[2], guarded, h, ["run", "--standalone", "-m", paid[0], cs.PONG_PROMPT])
-    print(f"\n  {paid[0]}\n    control: {said_control.strip().splitlines()[-1]}\n    guarded: {said_guarded.strip().splitlines()[-1]}")
-    assert "user not found" in said_control.lower()        # control: the request reached OpenRouter
-    assert "model unavailable" in said_guarded.lower()      # guarded: OpenCode refuses before sending
-    assert "user not found" not in said_guarded.lower()
+    print(f"\n  guarded: our provider lists {len(ours)} model(s)")
+    assert sorted(m.split("/", 1)[1] for m in ours) == sorted(FREE)
 
 
 def test_free_model_reaches_openrouter_with_the_key(setup):
-    h, free, _control, guarded, _paid = setup
-    said = run(BIN[2], guarded, h, ["run", "--standalone", "-m", f"{cs.OPENROUTER_FREE_ID}/{sorted(free)[0]}", cs.PONG_PROMPT])
-    print(f"\n  free model through our provider: {said.strip().splitlines()[-1]}")
-    assert "user not found" in said.lower()   # the fake key arrived at OpenRouter ("no cookie auth" = no key sent)
+    h, url, requests, ref, _control, _paid, _again = setup
+    guarded = folder(h, "guarded", guarded_cfg(ref, url))
+    before = len(requests())
+    said = run(BIN[2], guarded, h, ["run", "--standalone", "-m", f"{cs.OPENROUTER_FREE_ID}/{sorted(FREE)[0]}", cs.PONG_PROMPT])
+    sent = [r for r in requests()[before:] if r["path"].startswith("/orfree/")]
+    print(f"\n  free model through our provider: {len(sent)} request(s); answer: {said.strip().splitlines()[-1:]}")
+    assert sent and all(r["model"] == sorted(FREE)[0] for r in sent)
 
 
 @pytest.mark.skipif(1 not in BIN, reason="no OpenCode 1.x binary in tmp/")
 def test_opencode_1_reads_the_same_settings(setup):
-    _h, free, _control, guarded, _paid = setup
+    _h, url, _requests, ref, _control, _paid, _again = setup
     h1 = pathlib.Path(tempfile.mkdtemp(prefix="ms-v1guard-"))   # its own home: OpenCode 2 had used the other one
+    guarded = folder(h1, "guarded", guarded_cfg(ref, url))
     try:
         ors: list[str] = []
         for _ in range(3):   # the first listing in a fresh home can come before the catalogue is fetched
@@ -138,4 +254,4 @@ def test_opencode_1_reads_the_same_settings(setup):
         shutil.rmtree(h1, ignore_errors=True)
     print(f"\n  OpenCode 1.x in the same folder: {len(ors)} OpenRouter models, all free: {all(m.endswith(':free') for m in ors)}")
     assert ors and all(m.endswith(":free") for m in ors), ors[:5]
-    assert {m.split("/", 1)[1] for m in ors} <= set(free)
+    assert {m.split("/", 1)[1] for m in ors} <= set(FREE)

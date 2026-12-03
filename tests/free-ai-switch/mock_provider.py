@@ -33,7 +33,17 @@ class H(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):  # noqa: N802
-        if self.path.endswith("/models"):
+        if "/models/user" in self.path:
+            # OpenRouter's list of the models a key may use (OpenCode 2 asks it for the "openrouter" provider; a 404 or
+            # 401 there leaves that provider without models on some calls): one paid model, one free one, in its shape
+            def m(mid, price):
+                return {"id": mid, "name": mid, "context_length": 131072, "pricing": {"prompt": price, "completion": price},
+                        "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
+                        "top_provider": {"context_length": 131072, "max_completion_tokens": 16384},
+                        "supported_parameters": ["tools", "tool_choice", "max_tokens", "temperature"]}
+            return self._send(200, json.dumps({"data": [m("openai/gpt-4o-mini", "0.00000015"),
+                                                        m("google/gemma-4-31b-it:free", "0")]}))
+        if self.path.split("?")[0].endswith("/models"):
             return self._send(200, json.dumps({"data": [{"id": "glm-5.3-flash-free"}, {"id": "backup-free"}]}))
         self._send(404, "{}")
 
@@ -49,6 +59,7 @@ class H(BaseHTTPRequestHandler):
             system = " ".join(str(m.get("content")) for m in msgs if isinstance(m, dict) and m.get("role") == "system")
             with open(LOG, "a", encoding="utf-8") as f:  # "title": OpenCode asking for a chat title, not an answer
                 f.write(json.dumps({"path": self.path, "model": body.get("model"),
+                                    "tools": len(body.get("tools") or []),
                                     "second": b"SECOND-MSG-7Q" in raw, "third": b"THIRD-MSG-5R" in raw, "title": "title" in system[:400].lower(),
                                     "system": system[:120]}) + "\n")
         if self.path.startswith("/zen/"):

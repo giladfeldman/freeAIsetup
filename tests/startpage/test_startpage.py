@@ -164,6 +164,49 @@ check(s["limited"] is True and s["backups"] == ["OpenRouter: x:free"] and s["unt
 (TMP / "state.json").write_text(json.dumps({"limitedUntil": time.time() * 1000 - 1000}))
 check(json.loads(get("/status")[1])["limited"] is False, "status: an expired limit counts as available again")
 
+# OpenCode still 1.x after the update and a direct setup (start.sh writes the marker, d-1a4dcf), and an add-on that
+# did not start (free-ai-switch.js writes state.addon, d-1716fb): both reach the status and the page's words
+sp.TOO_OLD = TMP / "opencode-too-old"
+s = json.loads(get("/status")[1])
+check(s["too_old"] is None and s["addon_error"] is None, "status: OpenCode 2 and a working add-on -> no notice")
+sp.TOO_OLD.write_text("1.19.5\n")
+check(json.loads(get("/status")[1])["too_old"] == "1.19.5", "status: the too-old marker names the version")
+(TMP / "state.json").write_text(json.dumps({"addon": {"ok": False, "error": "this OpenCode lacks session.hook"}}))
+check(json.loads(get("/status")[1])["addon_error"] == "this OpenCode lacks session.hook", "status: the add-on's failure reason")
+(TMP / "state.json").write_text(json.dumps({"addon": {"ok": True}}))
+check(json.loads(get("/status")[1])["addon_error"] is None, "status: a started add-on -> no notice")
+
+
+def render(status: dict) -> tuple[str, str]:
+    """Runs the page's own status script in Node with this status; returns (card class, card text)."""
+    import shutil
+    import subprocess
+    script = get("/")[1].split("<script>")[1].split("</script>")[0].replace("upd();setInterval(upd,5000);", "")
+    js = ("const els={};const el=(id)=>els[id]||(els[id]={className:'',innerHTML:'',hidden:false});"
+          "globalThis.document={getElementById:el,querySelectorAll:()=>[]};"
+          f"globalThis.fetch=async()=>({{json:async()=>({json.dumps(status)})}});"
+          + script + ";upd().then(()=>console.log(JSON.stringify([els.ai.className,els.ai.innerHTML])))")
+    node = shutil.which("node")
+    out = subprocess.run([node, "-e", js], capture_output=True, text=True, timeout=30).stdout if node else '["",""]'
+    return tuple(json.loads(out or '["",""]'))
+
+
+base = {"limited": False, "until": "", "backups": ["OpenRouter: x:free"], "keys": [], "last": "",
+        "job": {"running": False, "title": "", "done": "", "ok": None}, "setup": None, "too_old": None, "addon_error": None}
+if __import__("shutil").which("node"):
+    c, h = render(base)
+    check(c == "card ok" and "ready" in h and "too old" not in h and "switch" not in h.split("ready")[0], "page: ready, no notice")
+    c, h = render({**base, "too_old": "1.19.5"})
+    check(c == "card bad" and "too old (1.19.5)" in h and "new Codespace" in h and "ready" not in h,
+          "page: a too-old OpenCode is shown instead of 'ready'")
+    c, h = render({**base, "addon_error": "this OpenCode lacks session.hook"})
+    check(c == "card warn" and "automatic switch to your own free account is off" in h and "session.hook" in h,
+          "page: the add-on failure is shown")
+else:
+    print("SKIP page rendering: no node")
+sp.TOO_OLD.unlink()
+(TMP / "state.json").write_text("{}")
+
 # OpenRouter sign-in: redirect carries the Codespace's own return address and a PKCE challenge.
 # Real OpenRouter (2026-11-13) drops any ?query of the return address and appends only ?code=, so the sign-in id
 # must travel in the path (and in a cookie as a second way back); every callback below is shaped that way.

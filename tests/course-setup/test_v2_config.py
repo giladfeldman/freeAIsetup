@@ -299,7 +299,9 @@ UPD = "install-windows.cmd -Update" if os.name == "nt" else "bash setup-mac.sh -
     ("\x1b[91mError: \x1b[0mModel unavailable: opencode/glm-5.3-flash-free", False, "this free model was withdrawn"),
     ("Error: Upstream request failed: Model is unavailable.", False, "this free model was withdrawn"),
     ("ProviderModelNotFoundError: model not found", False, "this free model was withdrawn"),
-    ("Error: No model is available for session ses_1", False, "start a new chat"),
+    # an older chat whose model is gone, continued on OpenCode 2.4.4 (local probe 2026-12-03, d-6104fc); a 1.x chat
+    # itself continued on 2.4.4 and answered. The same words as a withdrawn model, so that fix names both.
+    ("Error: Model unavailable: backup/backup-free", False, "start a new chat"),
     ("Free usage limit reached. Connect a provider", True, "Add a free key"),
     ("Error: this model is not available in your region", False, "refuse this network or region"),
     # OpenCode 2.4.2 wording (in its binary): a region refusal that also says "Model unavailable"
@@ -312,3 +314,274 @@ def test_each_failure_has_its_fix(cs, said, limited, want):
     assert want in got
     if "too old" in want or "withdrawn" in want:
         assert UPD in got
+
+
+# ------------------------------------------------------------------ no model pinned that did not answer (d-5392e7)
+def test_no_answer_keeps_the_previous_answered_model(cs, monkeypatch, tmp_path):
+    monkeypatch.setattr(cs, "sh", FakeOpenCode())   # nothing answers
+    course = tmp_path / "course"
+    course.mkdir()
+    (course / "opencode.json").write_text(json.dumps({"model": "opencode/mimo-v2.6-flash-free"}))
+    cfg = json.loads(cs.write_config(course, log=lambda m: None).read_text(encoding="utf-8"))
+    assert cfg["model"] == cfg["small_model"] == "opencode/mimo-v2.6-flash-free"
+
+
+@pytest.mark.parametrize("previous, listed", [
+    (None, LISTED),                                       # first run, nothing answered
+    (None, []),                                           # listing empty too
+    ("opencode/glm-5.3-flash-free", LISTED),              # the previous model was withdrawn since
+    ("opencode/gone-free", LISTED),                       # no longer listed
+    ("opencode/big-pickle", LISTED),                      # not a free model
+    ("groq/llama-x", LISTED),                             # not an OpenCode free model
+])
+def test_no_answer_and_no_usable_previous_model_sets_none(cs, monkeypatch, tmp_path, previous, listed):
+    monkeypatch.setattr(cs, "sh", FakeOpenCode(listed=listed))
+    course = tmp_path / "course"
+    course.mkdir()
+    if previous:
+        (course / "opencode.json").write_text(json.dumps({"model": previous}))
+    notes = []
+    cfg = json.loads(cs.write_config(course, log=notes.append).read_text(encoding="utf-8"))
+    assert "model" not in cfg and "small_model" not in cfg, cfg.get("model")
+    assert any("no model is set" in n for n in notes)
+
+
+def test_check_without_a_set_model_tries_the_listed_free_models(cs, monkeypatch, tmp_path):
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    fake = FakeOpenCode(answers={})
+    monkeypatch.setattr(cs, "sh", fake)
+    course = tmp_path / "course"
+    (course / "check").mkdir(parents=True)
+    (course / "opencode.json").write_text(json.dumps({"$schema": "https://opencode.ai/config.json"}))
+    with contextlib.redirect_stdout(io.StringIO()):
+        cs.check(course, False, tmp_path / "log.txt", ())
+    tried = [c[c.index("-m") + 1] for c in fake.runs() if "-m" in c]
+    assert tried[:2] == ["opencode/deepseek-v4.1-flash-free", "opencode/mimo-v2.6-flash-free"]
+
+
+# ------------------------------------------------------------------ the server's floor above ours (d-2c4402)
+# OpenCode's server refuses an OpenCode it calls too old (1.x on 2026-11-29: "no longer supports free models ...
+# update to the latest version"). If it raises that floor above the version the setup installs, the course update
+# sees nothing to do; the check then runs OpenCode's own upgrade once and tries again.
+SAID_TOO_OLD = (1, "Error: This version of OpenCode no longer supports free models. Please update to the latest version.")
+
+
+class TooOldOpenCode(FakeOpenCode):
+    def __init__(self, version, upgrade_works, extract):
+        super().__init__(version=version)
+        self.upgrade_works, self.extract = upgrade_works, extract
+
+    def __call__(self, cmd, cwd=None, timeout=120, stop_on=()):
+        if cmd[:2] == ["opencode", "upgrade"]:
+            self.calls.append(list(cmd))
+            if not self.upgrade_works:
+                return 1, "Error: could not detect the installation method"
+            self.version = "opencode v2.9.0"
+            return 0, "Upgrade complete"
+        if cmd[0] == "opencode" and cmd[1:2] == ["run"]:
+            self.calls.append(list(cmd))
+            if self.version == "opencode v2.9.0":
+                self.extract.write_text("field,value\nsample_size,412\n", encoding="utf-8")
+                return 0, "done"
+            return SAID_TOO_OLD
+        return super().__call__(cmd, cwd, timeout, stop_on)
+
+
+def _check_too_old(cs, monkeypatch, tmp_path, version, upgrade_works):
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    cs._OC_MAJOR = None
+    course = tmp_path / "course"
+    (course / "check").mkdir(parents=True)
+    fake = TooOldOpenCode(version, upgrade_works, course / "check" / "out" / "extract.csv")
+    monkeypatch.setattr(cs, "sh", fake)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        cs.check(course, False, tmp_path / "log.txt", ())
+    cs._OC_MAJOR = None
+    ai = [line for line in out.getvalue().splitlines() if "AI step" in line]
+    return fake, " ".join(ai)
+
+
+@pytest.mark.parametrize("version,flag", [("opencode v2.4.2", []), ("1.19.6", ["--major"])])
+def test_too_old_for_the_server_upgrades_once_and_tries_again(cs, monkeypatch, tmp_path, version, flag):
+    fake, row = _check_too_old(cs, monkeypatch, tmp_path, version, True)
+    upgrades = [c for c in fake.calls if c[:2] == ["opencode", "upgrade"]]
+    assert upgrades == [["opencode", "upgrade", *flag]]
+    assert "OK" in row and "upgraded: now opencode v2.9.0" in row, row
+    # the try after the upgrade is a v2 call (the version was asked again)
+    assert "--standalone" in fake.runs()[-1]
+
+
+def test_too_old_and_the_upgrade_fails_says_so_once(cs, monkeypatch, tmp_path):
+    fake, row = _check_too_old(cs, monkeypatch, tmp_path, "opencode v2.4.2", False)
+    assert len([c for c in fake.calls if c[:2] == ["opencode", "upgrade"]]) == 1
+    assert "FAIL" in row and "upgrade did not work" in row and "could not detect the installation method" in row, row
+
+
+def test_other_failures_do_not_upgrade(cs, monkeypatch, tmp_path):
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    course = tmp_path / "course"
+    (course / "check").mkdir(parents=True)
+    fake = FakeOpenCode(answers={})
+    monkeypatch.setattr(cs, "sh", fake)
+    with contextlib.redirect_stdout(io.StringIO()):
+        cs.check(course, False, tmp_path / "log.txt", ())
+    assert not [c for c in fake.calls if c[:2] == ["opencode", "upgrade"]]
+
+
+# ------------------------------------------------------------------ OpenCode before 1.19 and "update" (d-62f48e)
+def test_old_opencode_gets_an_earlier_update_setting_removed(cs, monkeypatch, tmp_path):
+    g = tmp_path / "xdg" / "opencode" / "opencode.json"
+    g.parent.mkdir(parents=True)
+    g.write_text(json.dumps({"theme": "tokyonight", "update": "auto"}))
+    cs._OC_MAJOR = None
+    monkeypatch.setattr(cs, "sh", FakeOpenCode(version="1.18.11", answers={"opencode/deepseek-v4.1-flash-free": PONG}))
+    cs.write_config(tmp_path / "course", log=lambda m: None)
+    assert json.loads(g.read_text(encoding="utf-8")) == {"theme": "tokyonight"}
+    cs._OC_MAJOR = None
+
+
+def _check_v118(cs, monkeypatch, tmp_path) -> str:
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    cs._OC_MAJOR = None
+    monkeypatch.setattr(cs, "sh", FakeOpenCode(version="1.18.11"))
+    monkeypatch.setattr(cs, "exe", lambda n: "/x/" + n)
+    course = tmp_path / "course"
+    (course / "check").mkdir(parents=True)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        cs.check(course, True, tmp_path / "log.txt", ())
+    cs._OC_MAJOR = None
+    return out.getvalue()
+
+
+def test_old_opencode_check_repairs_the_global_settings(cs, monkeypatch, tmp_path):
+    g = tmp_path / "xdg" / "opencode" / "opencode.json"
+    g.parent.mkdir(parents=True)
+    g.write_text(json.dumps({"update": "auto"}))
+    _check_v118(cs, monkeypatch, tmp_path)
+    assert json.loads(g.read_text(encoding="utf-8")) == {}
+
+
+def test_old_opencode_global_file_with_comments_is_reported(cs, monkeypatch, tmp_path):
+    g = tmp_path / "xdg" / "opencode" / "opencode.json"
+    g.parent.mkdir(parents=True)
+    text = '// mine\n{"update": "auto",}\n'
+    g.write_text(text)
+    assert "WARN  OpenCode settings" in _check_v118(cs, monkeypatch, tmp_path)
+    assert g.read_text() == text
+
+
+def test_new_opencode_keeps_the_update_setting(cs, monkeypatch, tmp_path):
+    g = tmp_path / "xdg" / "opencode" / "opencode.json"
+    g.parent.mkdir(parents=True)
+    g.write_text(json.dumps({"update": "auto"}))
+    monkeypatch.setattr(cs, "sh", FakeOpenCode(answers={"opencode/deepseek-v4.1-flash-free": PONG}))
+    cs.write_config(tmp_path / "course", log=lambda m: None)
+    assert json.loads(g.read_text(encoding="utf-8")) == {"update": "auto"}
+
+
+# ------------------------------------------------------------------ no GitHub Copilot from a GITHUB_TOKEN (d-8bf626)
+# OpenCode 1.19.6 with GITHUB_TOKEN set (every Codespace) offered a "github-copilot" provider using that token; a
+# policies deny did not remove it, "disabled_providers" did (local probe 2026-12-03). 2.4.4 accepts the key too.
+@pytest.mark.parametrize("version,want", [("opencode v2.4.4", True), ("1.19.6", True), ("1.18.11", False)])
+def test_copilot_is_switched_off_where_the_setting_is_read(cs, monkeypatch, tmp_path, version, want):
+    cs._OC_MAJOR = None
+    monkeypatch.setattr(cs, "sh", FakeOpenCode(version=version, answers={"opencode/deepseek-v4.1-flash-free": PONG}))
+    cs.write_config(tmp_path / "course", log=lambda m: None)
+    cfg = json.loads((tmp_path / "course" / "opencode.json").read_text(encoding="utf-8"))
+    cs._OC_MAJOR = None
+    assert ("github-copilot" in cfg.get("disabled_providers", [])) is want
+
+
+# ------------------------------------------------------------------ key check: refused network vs bad key (d-b247bc)
+# What OpenCode 2.4.4 printed for a key check against a fake service (local probe 2026-12-03): a 403 with a JSON error
+# "Forbidden" (as Groq answered Hong Kong), a 403 with a plain "Access denied" (as Groq answered a Singapore VPN), a
+# 401 (wrong key), and a proxy where nothing answers.
+SAID_403_JSON = "> build · openai/gpt-oss-120b\nError: Forbidden"
+SAID_403_TEXT = "> build · openai/gpt-oss-120b\nError: Provider request failed with HTTP 403: Access denied"
+SAID_401 = "> build · openai/gpt-oss-120b\nError: Invalid API Key"
+SAID_DEAD_PROXY = ("! retrying (attempt 11): ECONNREFUSED: Unable to connect. Is the computer able to access the url?\n"
+                   "Error: ECONNREFUSED: Unable to connect. Is the computer able to access the url?")
+KEY_MODELS = {"openrouter": "openrouter-free/google/gemma-4-31b-it:free", "groq": "groq/openai/gpt-oss-120b",
+              "google": "google/gemini-2.5-flash-lite", "nvidia": "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b"}
+PROXY_VARS = ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy")
+
+
+def _key_row(cs, monkeypatch, tmp_path, pid, said):
+    fake = FakeOpenCode(listed=list(KEY_MODELS.values()), answers={KEY_MODELS[pid]: (1, said)})
+    monkeypatch.setattr(cs, "sh", fake)
+    cs.save_key(pid, "test-not-a-real-key")
+    t = cs.Table()
+    with contextlib.redirect_stdout(io.StringIO()):
+        cs.test_keys(tmp_path, t, lambda *a: None)
+    rows = [r for r in t.rows if r[1].startswith("Key:")]
+    assert len(rows) == 1 and rows[0][0] == "WARN", rows
+    return rows[0][2]
+
+
+@pytest.fixture
+def no_proxy(monkeypatch):
+    for v in PROXY_VARS:
+        monkeypatch.delenv(v, raising=False)
+
+
+@pytest.mark.parametrize("pid", list(KEY_MODELS))
+@pytest.mark.parametrize("said", [SAID_403_JSON, SAID_403_TEXT])
+def test_key_refused_by_region_says_so_and_offers_the_others(cs, monkeypatch, tmp_path, no_proxy, pid, said):
+    why = _key_row(cs, monkeypatch, tmp_path, pid, said)
+    name = dict((p, n) for p, n, _u, _h in cs.PROVIDERS)[pid]
+    assert f"{name} is not available in your region" in why
+    assert "key was not accepted" not in why and "busy" not in why
+    assert all(n in why for p, n, _u, _h in cs.PROVIDERS if p != pid)
+
+
+@pytest.mark.parametrize("pid", list(KEY_MODELS))
+def test_key_wrong_is_still_a_wrong_key(cs, monkeypatch, tmp_path, no_proxy, pid):
+    assert "the key was not accepted" in _key_row(cs, monkeypatch, tmp_path, pid, SAID_401)
+
+
+def test_a_number_403_inside_other_text_is_not_a_refusal(cs, monkeypatch, tmp_path, no_proxy):
+    assert "region" not in _key_row(cs, monkeypatch, tmp_path, "groq", "Error: request req_14030 failed, try later")
+
+
+# ------------------------------------------------------------------ a dead proxy is named, not "busy" (d-7ef3ce)
+def _closed_port():
+    import socket
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
+@pytest.mark.parametrize("pid", list(KEY_MODELS))
+def test_key_through_a_dead_proxy_names_the_proxy(cs, monkeypatch, tmp_path, no_proxy, pid):
+    port = _closed_port()
+    monkeypatch.setenv("HTTPS_PROXY", f"http://127.0.0.1:{port}")
+    why = _key_row(cs, monkeypatch, tmp_path, pid, SAID_DEAD_PROXY)
+    assert "HTTPS_PROXY" in why and f"127.0.0.1:{port}" in why and "busy" not in why
+
+
+def test_key_unreachable_without_a_proxy_does_not_blame_the_service(cs, monkeypatch, tmp_path, no_proxy):
+    why = _key_row(cs, monkeypatch, tmp_path, "groq", SAID_DEAD_PROXY)
+    assert "could not be reached" in why and "busy" not in why and "PROXY" not in why
+
+
+def test_key_busy_with_a_dead_proxy_does_not_blame_the_proxy(cs, monkeypatch, tmp_path, no_proxy):
+    monkeypatch.setenv("HTTPS_PROXY", f"http://127.0.0.1:{_closed_port()}")
+    why = _key_row(cs, monkeypatch, tmp_path, "groq", "Error: Rate limit reached for model")
+    assert "busy" in why and "PROXY" not in why
+
+
+def test_no_answer_note_names_a_dead_proxy(cs, monkeypatch, tmp_path, no_proxy):
+    port = _closed_port()
+    monkeypatch.setenv("HTTPS_PROXY", f"http://127.0.0.1:{port}")
+    monkeypatch.setattr(cs, "sh", FakeOpenCode())
+    notes = []
+    cs.write_config(tmp_path / "course", log=notes.append)
+    assert any("no free model answered" in n and f"HTTPS_PROXY=http://127.0.0.1:{port}" in n for n in notes)
+
+
+def test_ai_step_access_denied_is_a_refusal(cs):
+    assert "refuse this network or region" in cs.ai_hint("Error: Provider request failed with HTTP 403: Access denied", False)
