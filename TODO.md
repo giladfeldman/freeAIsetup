@@ -205,7 +205,7 @@ Open work for this project, one line per item: severity, urgency, value, size, t
 
 ## Updates
 
-- [ ] [LOW · later · val:low · S · sonnet-medium] Updater catch-up: runs only when a source is reachable, and the setup's failed exit code is discarded (update.ps1/update.sh Run-Setup) (src: tmp/consult-2026-11-23-background/round2/01-sol.md finding 7) ^d-4de127
+- [x] [LOW · later · val:low · S · sonnet-medium] Updater catch-up: runs only when a source is reachable, and the setup's failed exit code is discarded (update.ps1/update.sh Run-Setup) (src: tmp/consult-2026-11-23-background/round2/01-sol.md finding 7) ^d-4de127 (fixed 2026-12-03: commit ac56a33: mechanism = the updater ran the setup and threw its result away. Class: every Run-Setup/run_setup call (catch-up with a source, catch-up with no source, after a real update) x Windows and Mac. Each now exits with the setup's code; the catch-up runs also when no source is reachable. tests/update/test_update.py (stand-in setup exiting 3): new 0 failures on update.ps1 and update.sh; old code 3 failures each.)
 
 ## Background windows
 
