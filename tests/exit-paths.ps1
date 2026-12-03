@@ -117,10 +117,10 @@ try {
   foreach ($k in @(@{ n = 'one FAIL'; check = $false }, @{ n = 'one FAIL and one check WARN'; check = $true })) {
     Clear-Content -LiteralPath $rec
     $lf = Join-Path $work 'res.log'
-    if ($k.check) { Set-Content -LiteralPath (Join-Path $work 'res.check.tsv') -Value "WARN`tVS Code`tnot on PATH in $env:USERPROFILE" -Encoding UTF8 }
+    if ($k.check) { Set-Content -LiteralPath (Join-Path $work 'res.check.tsv') -Value @("WARN`tVS Code`tnot on PATH in $env:USERPROFILE", "OK`tAI step`tfine") -Encoding UTF8 }
     $setup = "`$script:ResultSent = `$false; `$LogBox = '$($env:MS_LOG_URL)'; `$SetupVersion = '9.9.9'; `$LogFile = '$lf'; `$DryRun = `$false; `$script:Failed = 1; " +
              "`$script:RunStart = (Get-Date).AddMinutes(-12); `$script:RunMode = 'first'; `$script:Parts = @('r', 'python'); " +
-             "`$script:Rows = New-Object System.Collections.ArrayList; [void]`$script:Rows.Add(@('OK', 'Git', 'fine')); " +
+             "`$script:Rows = New-Object System.Collections.ArrayList; [void]`$script:Rows.Add(@('OK', 'Git', 'fine')); [void]`$script:Rows.Add(@('OK', 'Git', 'again')); [void]`$script:Rows.Add(@('OK', 'R', 'x')); " +
              "[void]`$script:Rows.Add(@('FAIL', 'R step', ('not found in ' + `$env:USERPROFILE + ' on ' + `$env:COMPUTERNAME + ' via http://bob:s3cretpw@proxy.example:8080 jane.doe@uni.example C:\Users\Other Person\x'))); Send-Result 'done'; Send-Result 'done'"
     # (the parentheses matter: PowerShell's comma binds tighter than +, so without them the row's detail was only
     #  'not found in ' and the privacy checks below passed without any name in the text: found 2026-11-24)
@@ -133,6 +133,8 @@ try {
       $want = if ($k.check) { 2 } else { 1 }
       Check "result ($($k.n)): issues is a list of $want [status, step, reason, source]" (@($x.issues).Count -eq $want -and $x.issues[0][0] -eq 'FAIL' -and $x.issues[0][1] -eq 'R step' -and $x.issues[0][3] -eq 'setup') "$($x.issues | ConvertTo-Json -Compress)"
       if ($k.check) { Check "result ($($k.n)): the check's WARN row, marked as from the check" ($x.issues[1][0] -eq 'WARN' -and $x.issues[1][1] -eq 'VS Code' -and $x.issues[1][3] -eq 'check'); Check "result ($($k.n)): the check's file is removed after reading" (-not (Test-Path (Join-Path $work 'res.check.tsv'))) }
+      $wantOks = if ($k.check) { 'Git,R,AI step' } else { 'Git,R' }
+      Check "result ($($k.n)): the names of the steps that worked, each once (d-c6d7f3)" ((@($x.oks) -join ',') -eq $wantOks) "$($x.oks | ConvertTo-Json -Compress)"
       $rb = (Records | Where-Object { $_.path -eq '/result' })[0].body
       Check "result ($($k.n)): the failed step's reason arrived (with the names replaced)" ($x.issues[0][2] -match '^not found in ~ on \S+ via ') "$rb"
       Check "result ($($k.n)): no home folder, user or computer name" (Private-Free $rb)

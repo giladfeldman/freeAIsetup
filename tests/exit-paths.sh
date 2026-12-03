@@ -80,14 +80,17 @@ check "Ctrl+C: stops without asking, nothing sent, no result either ($rc)" '[ "$
 ( SETUP_VERSION=9.9.9; PLATFORM=linux; ARCH_ID=x86_64; LOG_FILE=/tmp/res.log; DRY_RUN=0; FAILED=1; RUN_MODE=first
   PARTS="r python"; RUN_START=$(( $(date +%s) - 720 )); LOG_BOX="$MS_LOG_URL"; have() { command -v "$1" >/dev/null 2>&1; }
   RESULTS="OK|Git|fine
+OK|Git|again
+OK|R|x
 FAIL|R step|not found in $HOME/R \"quoted\" via http://bob:s3cretpw@proxy.example:8080 jane.doe@uni.example /Users/Other Person/x
 "
-  printf 'WARN\tVS Code\tnot on PATH in %s\n' "$HOME" > /tmp/res.check.tsv
-  eval "$(sed -n '/^log_box_post() {/,/^}/p; /^log_platform() {/p; /^json_s() {/p; /^scrub() {/,/^}/p; /^send_result() {/,/^}/p' setup-mac.sh)"
+  printf 'WARN\tVS Code\tnot on PATH in %s\nOK\tAI step\tfine\n' "$HOME" > /tmp/res.check.tsv
+  eval "$(sed -n '/^log_box_post() {/,/^}/p; /^log_platform() {/p; /^json_s() {/p; /^name_worth() {/,/; }$/p; /^scrub_sed() {/,/^}/p; /^scrub() {/,/^}/p; /^send_result() {/,/^}/p' setup-mac.sh)"
   send_result done; send_result done )
 check "result: sent once for two calls" '[ "$(results)" = 1 ]'
 check "result: fields" '[ "$(result_is "r[\"version\"]==\"9.9.9\" and r[\"outcome\"]==\"failed\" and r[\"stage\"]==\"done\" and r[\"mode\"]==\"first\" and r[\"parts\"]==\"r,python\" and r[\"minutes\"]==12 and r[\"arch\"]==\"x86_64\" and r[\"os\"]!=\"\"")" = yes ]'
 check "result: issues [status, step, reason, source], quotes kept, check row marked" '[ "$(result_is "len(r[\"issues\"])==2 and r[\"issues\"][0][:2]==[\"FAIL\",\"R step\"] and \"\\\"quoted\\\"\" in r[\"issues\"][0][2] and r[\"issues\"][0][3]==\"setup\" and r[\"issues\"][1]==[\"WARN\",\"VS Code\",r[\"issues\"][1][2],\"check\"]")" = yes ]'
+check "result: the names of the steps that worked, each once (d-c6d7f3)" '[ "$(result_is "r.get(\"oks\")==[\"Git\",\"R\",\"AI step\"]")" = yes ]'
 check "result: no home folder or user name" private_free
 # Sol review 2026-11-24: a proxy's password, an e-mail address and another account's folder were sent as written
 check "result: no proxy password, e-mail address or other account's folder" '[ "$(result_is "not any(b in r[\"issues\"][0][2] for b in (\"s3cretpw\",\"bob\",\"jane\",\"Other\",\"Person\")) and \"<login>@proxy\" in r[\"issues\"][0][2] and \"<e-mail> /Users/<name>/x\" in r[\"issues\"][0][2]")" = yes ]'

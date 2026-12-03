@@ -158,7 +158,7 @@ e-mail service in Ireland. The small program that receives the messages runs on 
   sends one short message: the platform (Windows, Mac, Linux or Codespace), the pack version, the operating
   system's name and version (for example "Windows 11 Home 26100"), the processor type, whether it worked, how
   far it got, whether it was a first install, a re-run or an update, which optional parts were chosen, how many
-  minutes it took, and the name of each step that failed or warned with its short reason (the user name,
+  minutes it took, which parts had a step that worked (only the part, not the step), and the name of each step that failed or warned with its short reason (the user name,
   computer name and home folder removed from it, in every way a path can be written, and so are a login inside an address, e-mail addresses and the
   folder names of other accounts; a name with letters outside English is removed from 2 letters on, also in its
   escaped `\u` form, an English one from 4; the log box removes those once more when the result arrives). No name, no e-mail, no computer name, no files, no log, and no

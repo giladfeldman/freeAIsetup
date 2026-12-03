@@ -91,6 +91,9 @@ export function normalizeResult(raw, platform) {
     outcome: j.outcome, stage: STAGES.includes(j.stage) ? j.stage : "install", mode: MODES.includes(j.mode) ? j.mode : "first",
     parts: [...new Set(String(j.parts ?? "").split(/[,\s]+/).filter((x) => PART_IDS.includes(x)))],   // each part once
     minutes: Math.max(0, Math.min(600, Math.round(Number(j.minutes) || 0))), issues,
+    // the parts with at least one step that worked (d-c6d7f3): read from the names of the OK steps, which are not kept;
+    // null from a setup that did not send them yet (then a chosen part counts as ok when the run reached its end)
+    proven: Array.isArray(j.oks) ? [...new Set(j.oks.slice(0, 80).map((x) => componentOf(clip(x, 60))))].sort() : null,
   } };
 }
 
@@ -114,11 +117,13 @@ export function componentOf(label) {
   for (const [re, c] of COMPONENT_OF) if (re.test(label)) return c;
   return "core";   // OpenCode, Git, uv, the pack copy, and any step not listed above
 }
-// per part: "failed" (a FAIL in it), "warned", "ok" (chosen and nothing wrong, the run got to its end), "not reached"
+// per part: "failed" (a FAIL in it), "warned", "ok" (chosen, nothing wrong, the run got to its end and the part has a
+// step that worked of its own, when the setup sent those: d-c6d7f3), "not reached"
 export function componentStatus(rec) {
   const out = {};
   const always = rec.stage === "installer" ? [] : ["core", "course"];
-  for (const c of [...always, ...rec.parts]) out[c] = rec.stage === "done" ? "ok" : "not reached";
+  const proven = Array.isArray(rec.proven) ? new Set(rec.proven) : null;
+  for (const c of [...always, ...rec.parts]) out[c] = rec.stage === "done" && (!proven || proven.has(c)) ? "ok" : "not reached";
   for (const [st, label] of rec.issues) {
     const c = componentOf(label);
     if (st === "FAIL") out[c] = "failed";

@@ -1637,7 +1637,7 @@ function Scrub($t) {   # one result line: names out, at most 200 characters
 function Send-Result($stage) {
   # Owner request 2026-11-23/24: one anonymous message at the end of every full setup run, success or not, for the
   # weekly digest: platform, Windows version and edition, processor type, pack version, the parts chosen, how long
-  # it took, and the name and short reason of each step that failed or warned (user name, computer name and home
+  # it took, the names of the steps that worked, and the name and short reason of each step that failed or warned (user name, computer name and home
   # folder removed). No name, no e-mail, no files, no log, no ID that links two runs. MS_NO_COUNT=1 switches it off.
   if ($env:MS_NO_COUNT -or $DryRun -or $script:ResultSent) { Remove-Item -LiteralPath ([IO.Path]::ChangeExtension($LogFile, '.check.tsv')) -Force -ErrorAction SilentlyContinue; return }
   $script:ResultSent = $true
@@ -1648,18 +1648,22 @@ function Send-Result($stage) {
     $os = "Windows $(if ($build -ge 22000) { '11' } else { '10' }) $ed $build" -replace '\s+', ' '
     $issues = New-Object System.Collections.ArrayList
     foreach ($r in $script:Rows) { if ($r[0] -in 'FAIL', 'WARN' -and $issues.Count -lt 40) { [void]$issues.Add(@($r[0], $r[1], (Scrub $r[2]), 'setup')) } }
+    # the names of the steps that worked (only the names; the log box keeps only which parts they prove, d-c6d7f3)
+    $oks = New-Object System.Collections.ArrayList
+    foreach ($r in $script:Rows) { if ($r[0] -eq 'OK' -and -not $oks.Contains((Scrub $r[1])) -and $oks.Count -lt 80) { [void]$oks.Add((Scrub $r[1])) } }
     $ct = [IO.Path]::ChangeExtension($LogFile, '.check.tsv')   # the check's rows (lib/course_setup.py)
     if (Test-Path -LiteralPath $ct) {
       foreach ($line in @(Get-Content -LiteralPath $ct -Encoding UTF8)) {
         $r = "$line" -split "`t", 3
         if ($r.Count -ge 2 -and $r[0] -in 'FAIL', 'WARN' -and $issues.Count -lt 60) { [void]$issues.Add(@($r[0], $r[1], (Scrub $(if ($r.Count -ge 3) { $r[2] } else { '' })), 'check')) }
+        elseif ($r.Count -ge 2 -and $r[0] -eq 'OK' -and -not $oks.Contains((Scrub $r[1])) -and $oks.Count -lt 80) { [void]$oks.Add((Scrub $r[1])) }
       }
       Remove-Item -LiteralPath $ct -Force -ErrorAction SilentlyContinue
     }
     $outcome = if ($stage -eq 'stopped') { 'stopped' } elseif ($script:Failed -eq 0) { 'ok' } else { 'failed' }
     $body = @{ v = 1; platform = 'windows'; version = $SetupVersion; os = $os; arch = "$env:PROCESSOR_ARCHITECTURE"
                outcome = $outcome; stage = $stage; mode = $script:RunMode; parts = ($script:Parts -join ',')
-               minutes = [int][Math]::Round(((Get-Date) - $script:RunStart).TotalMinutes); issues = @($issues) } | ConvertTo-Json -Depth 4 -Compress
+               minutes = [int][Math]::Round(((Get-Date) - $script:RunStart).TotalMinutes); issues = @($issues); oks = @($oks) } | ConvertTo-Json -Depth 4 -Compress
     $null = Invoke-WebRequest -Uri "$LogBox/result" -Method Post -UseBasicParsing -TimeoutSec 20 -Headers (LogBox-Headers) `
             -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body))
     Log "result sent (anonymous): $body"

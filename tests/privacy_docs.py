@@ -24,6 +24,7 @@ WORDS = {
     "parts": ["optional parts"],
     "minutes": ["minutes"],
     "issues": ["failed or warned"],
+    "proven": ["which parts had a step that worked"],
 }
 STALE = ["once per computer account", "A count of successful installs", "says only that an install succeeded"]
 REMOVED = ["user name", "computer name", "home folder", "e-mail addresses"]
@@ -57,7 +58,8 @@ def main():
 
     src = (root / "logs-worker/src/alerts.js").read_text(encoding="utf-8")
     body = re.search(r"export function normalizeResult[\s\S]*?return \{ rec: \{([\s\S]*?)\} \};", src)
-    fields = re.findall(r"(?:^|[\s,{])([a-z]+)(?=[:,])", body.group(1)) if body else []
+    code = re.sub(r"//[^\n]*", "", body.group(1)) if body else ""   # comments are not fields
+    fields = [f for f in re.findall(r"(?:^|[\s,{])([a-z]+)(?=[:,])", code) if f not in ("null", "true", "false", "undefined")]
     fields = [f for f in dict.fromkeys(fields)]
     check(len(fields) >= 8, "read the stored fields from normalizeResult", ", ".join(fields))
     unknown = [f for f in fields if f not in WORDS]

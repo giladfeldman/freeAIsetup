@@ -331,7 +331,7 @@ These use your plan's own limits. Never choose "extra usage", "buy credits" or a
 - **The result of each setup run:** at the end of every run, the setup sends one short message: the kind of
   computer (Windows, Mac, Linux or Codespace), the setup's version, the system's name and version (for example
   "Windows 11 Home 26100"), the processor type, whether it worked and how far it got, whether it was a first
-  install, a re-run or an update, which optional parts you chose, how many minutes it took, and the name of each
+  install, a re-run or an update, which optional parts you chose, how many minutes it took, which parts had a step that worked, and the name of each
   step that failed or warned with its short reason. Your user name, computer name, home folder (in every way a path can be written), e-mail addresses
   and other accounts' folder names are removed from those reasons; a name with letters outside English (for example a
   short Chinese name) is removed from two letters on, also when it is written as `\u` codes. No name, no files, no log, no internet address

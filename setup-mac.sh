@@ -1308,24 +1308,27 @@ scrub_sed() {
 send_result() { # $1 = stage (done | precheck | install | crash | stopped)
   # Owner request 2026-11-23/24: one anonymous message at the end of every full setup run, success or not, for the
   # weekly digest: platform, OS version, processor type, pack version, the parts chosen, how long it took, and the
-  # name and short reason of each step that failed or warned (user name, computer name and home folder removed). No
+  # names of the steps that worked, and the name and short reason of each step that failed or warned (user name,
+  # computer name and home folder removed). No
   # name, no e-mail, no files, no log, no ID that links two runs. MS_NO_COUNT=1 switches it off (README, Privacy).
   if [ -n "${MS_NO_COUNT:-}" ] || [ "$DRY_RUN" = 1 ] || [ "${RESULT_SENT:-0}" = 1 ]; then rm -f "${LOG_FILE%.log}.check.tsv"; return 0; fi
   RESULT_SENT=1; have curl || return 0
-  local os outcome issues="" n=0 st it de where line ct
+  local os outcome issues="" oks="" n=0 st it de where line ct
   if [ "$PLATFORM" = mac ]; then os="macOS $(sw_vers -productVersion 2>/dev/null)"
   else os="$(. /etc/os-release 2>/dev/null; printf '%s' "${PRETTY_NAME:-Linux}")"; fi
   add_issue() { [ "$n" -lt 60 ] || return 0; issues="${issues:+$issues,}[\"$1\",\"$(json_s "$2")\",\"$(json_s "$(scrub "$3" | cut -c1-200)")\",\"$4\"]"; n=$((n+1)); }
-  while IFS='|' read -r st it de; do case "$st" in FAIL|WARN) add_issue "$st" "$it" "$de" setup ;; esac; done <<EOF
+  # the names of the steps that worked (only the names; the log box keeps only which parts they prove, d-c6d7f3)
+  add_ok() { local q; q="\"$(json_s "$(scrub "$1")")\""; case ",$oks," in *",$q,"*) return 0 ;; esac; oks="${oks:+$oks,}$q"; }
+  while IFS='|' read -r st it de; do case "$st" in FAIL|WARN) add_issue "$st" "$it" "$de" setup ;; OK) add_ok "$it" ;; esac; done <<EOF
 $RESULTS
 EOF
   ct="${LOG_FILE%.log}.check.tsv"   # the check's rows (lib/course_setup.py)
   if [ -f "$ct" ]; then
-    while IFS=$'\t' read -r st it de; do case "$st" in FAIL|WARN) add_issue "$st" "$it" "$de" check ;; esac; done < "$ct"
+    while IFS=$'\t' read -r st it de; do case "$st" in FAIL|WARN) add_issue "$st" "$it" "$de" check ;; OK) add_ok "$it" ;; esac; done < "$ct"
     rm -f "$ct"
   fi
   if [ "$1" = stopped ]; then outcome=stopped; elif [ "$FAILED" = 0 ]; then outcome=ok; else outcome=failed; fi
-  line="{\"v\":1,\"platform\":\"$(log_platform)\",\"version\":\"$(json_s "$SETUP_VERSION")\",\"os\":\"$(json_s "$os")\",\"arch\":\"$ARCH_ID\",\"outcome\":\"$outcome\",\"stage\":\"$1\",\"mode\":\"${RUN_MODE:-first}\",\"parts\":\"$(printf '%s' "${PARTS:-}" | tr ' ' ',')\",\"minutes\":$(( ($(date +%s) - RUN_START + 30) / 60 )),\"issues\":[${issues}]}"
+  line="{\"v\":1,\"platform\":\"$(log_platform)\",\"version\":\"$(json_s "$SETUP_VERSION")\",\"os\":\"$(json_s "$os")\",\"arch\":\"$ARCH_ID\",\"outcome\":\"$outcome\",\"stage\":\"$1\",\"mode\":\"${RUN_MODE:-first}\",\"parts\":\"$(printf '%s' "${PARTS:-}" | tr ' ' ',')\",\"minutes\":$(( ($(date +%s) - RUN_START + 30) / 60 )),\"issues\":[${issues}],\"oks\":[${oks}]}"
   if printf '%s' "$line" | log_box_post "result" >/dev/null 2>&1; then echo "result sent (anonymous): $line" >> "$LOG_FILE"
   else echo "result not sent" >> "$LOG_FILE"; fi
 }

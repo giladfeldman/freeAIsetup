@@ -132,6 +132,32 @@ test("componentStatus: chosen parts are ok only when the run reached its end; a 
   assert.deepEqual(componentStatus(inst), { installer: "failed" });
 });
 
+test("componentStatus (d-c6d7f3): with the OK steps sent, a chosen part is ok only with a step of its own that worked", () => {
+  // every part and the always-run ones, each with and without a step that worked: the step names of both setups
+  const oksFor = { r: "R", rstudio: "RStudio", quarto: "Quarto", python: "Python environment", node: "Node.js",
+    vscode: "VS Code", web: "GitHub CLI", codex: "Codex", claude: "Claude Code", core: "OpenCode command line", course: "Course folder" };
+  const parts = "r,rstudio,quarto,python,node,vscode,web,codex,claude";
+  for (const [part, label] of Object.entries(oksFor)) {
+    const all = normalizeResult(JSON.stringify(RUN({ parts, issues: [], oks: Object.values(oksFor) })), "windows").rec;
+    assert.equal(componentStatus(all)[part], "ok", `${part} with its OK step`);
+    const without = normalizeResult(JSON.stringify(RUN({ parts, issues: [], oks: Object.values(oksFor).filter((x) => x !== label) })), "windows").rec;
+    assert.equal(componentStatus(without)[part], "not reached", `${part} without an OK step of its own`);
+  }
+  // the names of the OK steps are not kept, only the parts they prove
+  const rec = normalizeResult(JSON.stringify(RUN({ issues: [], oks: ["R", "R", "Git", "/Users/someone/x"] })), "windows").rec;
+  assert.deepEqual(rec.proven, ["core", "r"]);
+  assert.ok(!JSON.stringify(rec).includes("someone"));
+  // a FAIL still beats the proof; a run that did not reach its end is not ok whatever it sent
+  const failed = normalizeResult(JSON.stringify(RUN({ issues: [["FAIL", "R packages", "x"]], oks: ["R"] })), "windows").rec;
+  assert.equal(componentStatus(failed).r, "failed");
+  const early = normalizeResult(JSON.stringify(RUN({ stage: "install", issues: [], oks: ["R"] })), "windows").rec;
+  assert.equal(componentStatus(early).r, "not reached");
+  // a setup that does not send them yet (older packs): as before, ok when the run reached its end
+  const old = normalizeResult(JSON.stringify(RUN({ issues: [] })), "windows").rec;
+  assert.equal(old.proven, null);
+  assert.equal(componentStatus(old).python, "ok");
+});
+
 test("resultMeta stays under KV's 1,024-byte metadata limit and a '|' in a step name cannot split a failure", () => {
   const many = Array.from({ length: 60 }, (_, i) => ["FAIL", `Step ${i} ü€ ${"x".repeat(40)}`, "d"]);
   const rec = normalizeResult(JSON.stringify(RUN({ issues: many })), "windows").rec;
