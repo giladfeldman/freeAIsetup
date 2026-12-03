@@ -66,6 +66,27 @@ check "a 3-letter English name is left in ordinary words" '[ "$res" = "bobsled r
   LOG_FILE="$W/bytes.log"; printf 'first line\n\xff\xfe broken bytes /Users/annabel/x\nlast line\n' > "$LOG_FILE"
   LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 upload_log; cp "$W/posted.txt" "$W/posted-bytes.txt"
 )
+# d-27d232: a sed that stops at a byte it cannot read, as macOS sed does in the student's language setting, even if
+# LC_ALL=C were not honoured (a stand-in: prints what came before the byte, then fails): the log must still arrive whole
+(
+  id() { echo annabel; }; hostname() { echo pc; }; HOME=/Users/annabel
+  . "$W/scrub.sh"; . "$W/upload.sh"
+  sed() { local in; in="$(cat)"; case "$in" in *$'\xff'*) printf '%s' "${in%%$'\xff'*}"; echo "sed: RE error: illegal byte sequence" >&2; return 1 ;; esac
+          printf '%s' "$in" | command sed "$@"; }
+  have() { command -v "$1" >/dev/null 2>&1; }; log_platform() { echo mac; }; say() { :; }; report_file() { echo x; }
+  log_box_post() { cat > "$W/posted.txt"; echo ID1; }
+  COURSE_DIR="$W/none"; SETUP_VERSION=t
+  LOG_FILE="$W/bytes2.log"; printf 'first line\n\xff\xfe broken bytes /Users/annabel/x me@example.org\nlast line\n' > "$LOG_FILE"
+  upload_log; cp "$W/posted.txt" "$W/posted-bsd.txt"
+)
+check "a sed that stops at broken bytes: the log still arrives whole, names and e-mail out" 'grep -q "last line" "$W/posted-bsd.txt" && ! grep -q "/Users/annabel" "$W/posted-bsd.txt" && ! grep -q "me@example.org" "$W/posted-bsd.txt"'
+# the same for the one-line installer's report (install.sh scrub_i)
+sed -n '/scrub_i() {/,/printf .%s. "\$o"; }/p' "$ROOT/install.sh" | sed 's/^ *//' > "$W/scrub_i.sh"
+res="$( . "$W/scrub_i.sh" 2>/dev/null
+  sed() { local in; in="$(cat)"; case "$in" in *$'\xff'*) printf '%s' "${in%%$'\xff'*}"; return 1 ;; esac; printf '%s' "$in" | command sed "$@"; }
+  scrub_i "$(printf 'first\n\xff bytes me@example.org /home/zoe/x\nlast line')" 2>/dev/null )"
+check "install.sh: a sed that stops at broken bytes: the report still arrives whole, e-mail and folder out" 'case "$res" in *"last line"*) ! printf "%s" "$res" | grep -q "me@example.org\|/home/zoe" ;; *) false ;; esac'
+check "json_s reads bytes, not text (LC_ALL=C, as scrub)" 'grep -q "^json_s() { printf .%s. \"\$1\" | LC_ALL=C sed" "$ROOT/setup-mac.sh" && grep -q "| LC_ALL=C tr -d .\\\\000-\\\\037.; }" "$ROOT/setup-mac.sh"'
 check "an empty log says it is empty" 'grep -q "the setup log is empty or missing" "$W/posted-empty.txt"'
 check "a log with broken bytes arrives whole and without the name" 'grep -q "last line" "$W/posted-bytes.txt" && ! grep -q "/Users/annabel" "$W/posted-bytes.txt"'
 

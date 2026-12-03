@@ -1262,7 +1262,7 @@ upload_log() { # with the student's yes: send the log to the teacher's private l
   if [ -n "$id" ]; then say "  ${G}Sent.${N} Your code is ${B}$id${N}. Tell your teacher this code."
   else say "  Could not send it (no internet?). Show your teacher this file instead: $(report_file)"; fi
 }
-json_s() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr -d '\000-\037'; }   # a JSON string's inside
+json_s() { printf '%s' "$1" | LC_ALL=C sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | LC_ALL=C tr -d '\000-\037'; }   # a JSON string's inside (bytes, as scrub: d-27d232)
 name_worth() { # a user or computer name to remove: 4+ letters, or 2+ when one is outside English (a short Chinese name;
   # production 2026-11-30 on Windows: a 3-letter one stayed in a report). Shorter English ones would hit ordinary words.
   [ "${#1}" -ge 4 ] && return 0
@@ -1277,7 +1277,14 @@ scrub() { # names out of anything sent: the report upload (upload_log) and each 
   # (Sol review 2026-11-24; the same in install.sh)
   # LC_ALL=C: macOS sed stops at a byte that is not valid text in the student's language setting ("illegal byte
   # sequence"); byte by byte it cannot
-  printf '%s' "$t" | LC_ALL=C sed -E -e 's#://[^/[:space:]:@]+(:[^/[:space:]@]*)?@#://<login>@#g' -e 's#[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}#<e-mail>#g' -e 's#/(Users|home)/[^/[:space:]"'"'"'<>:]+( [^/[:space:]"'"'"'<>:]+){0,3}/#/\1/<name>/#g' -e 's#/(Users|home)/[^/[:space:]"'"'"']+#/\1/<name>#g'
+  # If sed still stops part-way (d-27d232: a Mac report arrived as two empty headings), the text goes through again with
+  # every byte outside plain English letters shown as '?', which any sed reads; never sent cut short
+  local out
+  if out="$(printf '%s' "$t" | scrub_sed)"; then printf '%s' "$out"
+  else printf '%s' "$t" | LC_ALL=C tr -c '\11\12\15\40-\176' '?' | scrub_sed; fi
+}
+scrub_sed() {
+  LC_ALL=C sed -E -e 's#://[^/[:space:]:@]+(:[^/[:space:]@]*)?@#://<login>@#g' -e 's#[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}#<e-mail>#g' -e 's#/(Users|home)/[^/[:space:]"'"'"'<>:]+( [^/[:space:]"'"'"'<>:]+){0,3}/#/\1/<name>/#g' -e 's#/(Users|home)/[^/[:space:]"'"'"']+#/\1/<name>#g'
 }
 send_result() { # $1 = stage (done | precheck | install | crash | stopped)
   # Owner request 2026-11-23/24: one anonymous message at the end of every full setup run, success or not, for the

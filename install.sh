@@ -54,6 +54,12 @@ fYLUKs+KlwabPzetzAsEq4vOZazV0eyeYWRWuNSATmUNAgMBAAE=
       for w in "$(id -un)" "$(hostname -s 2>/dev/null)"; do
         { [ "${#w}" -ge 4 ] || { [ "${#w}" -ge 2 ] && [ -n "$(printf '%s' "$w" | LC_ALL=C tr -d ' -~')" ]; }; } && t="${t//"$w"/<name>}"
       done; printf '%s' "$t"; }
+    # then logins, e-mail addresses and other accounts' folders, byte by byte (LC_ALL=C); if sed still stops part-way
+    # (macOS sed on bytes that are not valid text; d-27d232), again with such bytes shown as '?': never sent cut short
+    scrub_i() { local t="$1" o
+      o="$(printf '%s' "$t" | LC_ALL=C sed -E -e 's#://[^/[:space:]:@]+(:[^/[:space:]@]*)?@#://<login>@#g' -e 's#[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}#<e-mail>#g' -e 's#/(Users|home)/[^/[:space:]"'"'"'<>:]+( [^/[:space:]"'"'"'<>:]+){0,3}/#/\1/<name>/#g' -e 's#/(Users|home)/[^/[:space:]"'"'"']+#/\1/<name>#g')" \
+        || o="$(printf '%s' "$t" | LC_ALL=C tr -c '\11\12\15\40-\176' '?' | LC_ALL=C sed -E -e 's#://[^/[:space:]:@]+(:[^/[:space:]@]*)?@#://<login>@#g' -e 's#[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}#<e-mail>#g' -e 's#/(Users|home)/[^/[:space:]"'"'"'<>:]+( [^/[:space:]"'"'"'<>:]+){0,3}/#/\1/<name>/#g' -e 's#/(Users|home)/[^/[:space:]"'"'"']+#/\1/<name>#g')"
+      printf '%s' "$o"; }
     box="${box%/}"; plat=mac; [ "$(uname -s)" = Darwin ] || plat=linux; [ -n "${CODESPACES:-}" ] && plat=codespace
     # the anonymous result message of the setup (setup-mac.sh send_result) for a stop here: no name, no log, no ID;
     # MS_NO_COUNT=1 switches it off. Sent whatever the answer below.
@@ -61,8 +67,7 @@ fYLUKs+KlwabPzetzAsEq4vOZazV0eyeYWRWuNSATmUNAgMBAAE=
       # names removed like the setup's scrub (setup-mac.sh): home folder, user and computer name, a login inside an
       # address, e-mail addresses, other accounts' folders (Sol review 2026-11-24)
       local js os r u h; u="$(id -un)"; h="$(hostname -s 2>/dev/null)"
-      js() { local t; t="$(names_out "$1")"
-        printf '%s' "$t" | LC_ALL=C sed -E -e 's#://[^/[:space:]:@]+(:[^/[:space:]@]*)?@#://<login>@#g' -e 's#[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}#<e-mail>#g' -e 's#/(Users|home)/[^/[:space:]"'"'"'<>:]+( [^/[:space:]"'"'"'<>:]+){0,3}/#/\1/<name>/#g' -e 's#/(Users|home)/[^/[:space:]"'"'"']+#/\1/<name>#g' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr -d '\000-\037'; }
+      js() { scrub_i "$(names_out "$1")" | LC_ALL=C sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | LC_ALL=C tr -d '\000-\037'; }
       os="$(uname -s) $(sw_vers -productVersion 2>/dev/null || uname -r)"
       r="{\"v\":1,\"platform\":\"$plat\",\"version\":\"$VER\",\"os\":\"$(js "$os")\",\"arch\":\"$(uname -m)\",\"outcome\":\"failed\",\"stage\":\"installer\",\"mode\":\"installer\",\"parts\":\"\",\"minutes\":0,\"issues\":[[\"FAIL\",\"$(js "$1")\",\"$(js "$2")\",\"installer\"]]}"
       if [ -n "${MS_LOG_ENV:-}" ]; then printf '%s' "$r" | curl -fsS --max-time 20 -X POST -H 'x-freeaisetup: 1' -H "x-freeaisetup-env: $MS_LOG_ENV" --data-binary @- "$box/result" >/dev/null 2>&1
@@ -75,7 +80,7 @@ fYLUKs+KlwabPzetzAsEq4vOZazV0eyeYWRWuNSATmUNAgMBAAE=
     fi
     case "$a" in n|N|no) return 0 ;; esac
     body="$(printf '== installer (install.sh) ==\nFAIL  %s  %s\n\n%s %s %s, bash %s\n\n' "$1" "$2" "$(uname -s)" "$(sw_vers -productVersion 2>/dev/null || uname -r)" "$(uname -m)" "$BASH_VERSION"; cat "$NOTES")"
-    body="$(names_out "$body" | LC_ALL=C sed -E -e 's#://[^/[:space:]:@]+(:[^/[:space:]@]*)?@#://<login>@#g' -e 's#[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}#<e-mail>#g' -e 's#/(Users|home)/[^/[:space:]"'"'"'<>:]+( [^/[:space:]"'"'"'<>:]+){0,3}/#/\1/<name>/#g' -e 's#/(Users|home)/[^/[:space:]"'"'"']+#/\1/<name>#g')"
+    body="$(scrub_i "$(names_out "$body")")"
     if [ -n "${MS_LOG_ENV:-}" ]; then
       id="$(printf '%s' "$body" | curl -fsS --max-time 60 -X POST -H 'x-freeaisetup: 1' -H "x-freeaisetup-env: $MS_LOG_ENV" --data-binary @- "$box/upload?platform=$plat&version=$VER&result=failed" 2>/dev/null | tr -d '\r\n ')"
     else
