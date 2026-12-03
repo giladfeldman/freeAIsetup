@@ -85,7 +85,7 @@ reopens it and it is mailed again. Code: `src/alerts.js` (`onFailedReport`, `run
 arriving together cannot both send an email or lose a count (`test/race.test.js`). It is created in the EU jurisdiction,
 sleeps when idle, and is part of the Workers Free plan. `wrangler dev` cannot set a jurisdiction, so locally it runs
 without one and says so in a warning. The deploy's own confirming upload (version `DEPLOY-CHECK`) is mailed like a
-student's, in the next daily mail, and its text says it is the deploy check.
+student's, in the next daily mail, and its text says it is the deploy check; once mailed, its issue is resolved.
 
 Uploads that send the header `x-freeaisetup-env: local` (tests) are stored but not emailed, and their
 install counts go under `stats/local/`, outside the digest. Students'
@@ -96,4 +96,5 @@ Settings (Cloudflare secrets, set once with `npx wrangler secret put <NAME>`): `
 `SES_REGION`), `ADMIN_EMAIL_SESSION_FOLDER` (this project's folder on the teacher's computer),
 `ADMIN_LOG_URL` (every mail links the current value, also for issues saved earlier). If a setting is missing or SES refuses, reports are still stored and the failure is recorded in `alerts/meta`
 (the next digest shows it, once sending works again).
-Alert status: `npx wrangler kv key get alerts/meta --binding LOGS --remote`.
+Alert status: `npx wrangler kv key get alerts/meta --binding LOGS --remote` (and `alerts/gatefail`, where the upload Worker records a gate it could not reach; the digest shows both).
+A fortnight digest whose send failed is retried on the next cron day (`runScheduled`); an issue record is deleted when its latest report is (180 days), and holds no country.

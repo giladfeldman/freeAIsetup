@@ -89,7 +89,7 @@ test("an alert gate that cannot be reached never fails the student's upload, and
     const r = await worker.fetch(new Request("https://box.example/upload?platform=windows&result=failed&version=1", { method: "POST", headers: { "x-freeaisetup": "1" }, body: "FAIL  X  y" }), env, ctx);
     assert.equal(r.status, 200);
     await Promise.all(w);
-    assert.match(json(env, "alerts/meta").lastError, /alert gate/);
+    assert.match(json(env, "alerts/gatefail").lastError, /alert gate/);
   }
 });
 

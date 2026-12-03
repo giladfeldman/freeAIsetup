@@ -247,7 +247,9 @@ test("digest dates read '5 Sep', not the ICU 'Sept'", () => {
   assert.doesNotMatch(d.subject, /Sept/);
 });
 
-test("the cron runs the daily mail on ordinary days and the digest on the 1st and 15th", async () => {
+// since d-cbeef2 the cron sends one "scheduled" job and the gate picks daily mail or digest (runScheduled: calendar days
+// above, overdue digests in test/robust.test.js)
+test("the cron hands every day to the gate as one scheduled job", async () => {
   const jobs = [];
   const ns = { jurisdiction: () => ns, idFromName: (n) => n, get: () => ({ fetch: async (r) => { jobs.push(await r.json()); return new Response("ok"); } }) };
   const w = []; const ctx = { waitUntil: (p) => w.push(p) };
@@ -255,7 +257,7 @@ test("the cron runs the daily mail on ordinary days and the digest on the 1st an
     await worker.scheduled({ scheduledTime: Date.parse(t) }, { ...env(), ALERTS: ns }, ctx);
   }
   await Promise.all(w);
-  assert.deepEqual(jobs.map((j) => j.kind), ["daily", "digest", "digest", "daily"]);
+  assert.deepEqual(jobs.map((j) => j.kind), ["scheduled", "scheduled", "scheduled", "scheduled"]);
 });
 
 // ---- added 2026-11-12: every stop reaches the log box, Mac log lines parse, success counts ----
