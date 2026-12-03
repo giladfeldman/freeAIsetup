@@ -299,7 +299,9 @@ UPD = "install-windows.cmd -Update" if os.name == "nt" else "bash setup-mac.sh -
     ("\x1b[91mError: \x1b[0mModel unavailable: opencode/glm-5.3-flash-free", False, "this free model was withdrawn"),
     ("Error: Upstream request failed: Model is unavailable.", False, "this free model was withdrawn"),
     ("ProviderModelNotFoundError: model not found", False, "this free model was withdrawn"),
-    ("Error: No model is available for session ses_1", False, "start a new chat"),
+    # an older chat whose model is gone, continued on OpenCode 2.4.4 (local probe 2026-12-03, d-6104fc); a 1.x chat
+    # itself continued on 2.4.4 and answered. The same words as a withdrawn model, so that fix names both.
+    ("Error: Model unavailable: backup/backup-free", False, "start a new chat"),
     ("Free usage limit reached. Connect a provider", True, "Add a free key"),
     ("Error: this model is not available in your region", False, "refuse this network or region"),
     # OpenCode 2.4.2 wording (in its binary): a region refusal that also says "Model unavailable"

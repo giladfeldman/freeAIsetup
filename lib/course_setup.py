@@ -908,7 +908,9 @@ def update_cmd() -> str:
 # withdrawn model and "Upstream request failed: Model is unavailable." when the server has none (both seen 2026-11-29).
 TOO_OLD = ("no longer supports free models", "or newer is required", "update to the latest version")
 WITHDRAWN_SAYS = ("model is unavailable", "model unavailable", "model not found", "modelnotfound")
-OLD_CHAT_SAYS = ("no model is available for session", "session not found")
+# An older chat is not refused as such: OpenCode 2.4.4 continued a 1.x chat, and a chat whose model is gone said
+# "Error: Model unavailable: <provider>/<model>", the same words as a withdrawn model (local probe 2026-12-03), so the
+# withdrawn fix below also says to start a new chat.
 REGION_SAYS = ("region", "country", "not available in your", "unsupported location", "location is not supported",
                "session's location", "in this location")
 
@@ -995,9 +997,8 @@ def ai_hint(out: str, limited: bool) -> str:
         return ("the free models refuse this network or region; try another network or a VPN, "
                 "or add a free key with the -Keys option")
     if any(w in low for w in WITHDRAWN_SAYS):
-        return f"this free model was withdrawn; the setup picks another: run the update ({update_cmd()})"
-    if any(w in low for w in OLD_CHAT_SAYS):
-        return "start a new chat (old chats from before the update can be refused)"
+        return (f"this free model was withdrawn; the setup picks another: run the update ({update_cmd()}), "
+                "then start a new chat (an older chat keeps the withdrawn model)")
     if "429" in out or "rate limit" in low or "too many" in low:
         return "the free models are busy or rate-limited; try the check again in a few minutes"
     if REFUSED_403.search(low):
