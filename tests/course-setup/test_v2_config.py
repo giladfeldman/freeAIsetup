@@ -312,3 +312,191 @@ def test_each_failure_has_its_fix(cs, said, limited, want):
     assert want in got
     if "too old" in want or "withdrawn" in want:
         assert UPD in got
+
+
+# ------------------------------------------------------------------ no model pinned that did not answer (d-5392e7)
+def test_no_answer_keeps_the_previous_answered_model(cs, monkeypatch, tmp_path):
+    monkeypatch.setattr(cs, "sh", FakeOpenCode())   # nothing answers
+    course = tmp_path / "course"
+    course.mkdir()
+    (course / "opencode.json").write_text(json.dumps({"model": "opencode/mimo-v2.6-flash-free"}))
+    cfg = json.loads(cs.write_config(course, log=lambda m: None).read_text(encoding="utf-8"))
+    assert cfg["model"] == cfg["small_model"] == "opencode/mimo-v2.6-flash-free"
+
+
+@pytest.mark.parametrize("previous, listed", [
+    (None, LISTED),                                       # first run, nothing answered
+    (None, []),                                           # listing empty too
+    ("opencode/glm-5.3-flash-free", LISTED),              # the previous model was withdrawn since
+    ("opencode/gone-free", LISTED),                       # no longer listed
+    ("opencode/big-pickle", LISTED),                      # not a free model
+    ("groq/llama-x", LISTED),                             # not an OpenCode free model
+])
+def test_no_answer_and_no_usable_previous_model_sets_none(cs, monkeypatch, tmp_path, previous, listed):
+    monkeypatch.setattr(cs, "sh", FakeOpenCode(listed=listed))
+    course = tmp_path / "course"
+    course.mkdir()
+    if previous:
+        (course / "opencode.json").write_text(json.dumps({"model": previous}))
+    notes = []
+    cfg = json.loads(cs.write_config(course, log=notes.append).read_text(encoding="utf-8"))
+    assert "model" not in cfg and "small_model" not in cfg, cfg.get("model")
+    assert any("no model is set" in n for n in notes)
+
+
+def test_check_without_a_set_model_tries_the_listed_free_models(cs, monkeypatch, tmp_path):
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    fake = FakeOpenCode(answers={})
+    monkeypatch.setattr(cs, "sh", fake)
+    course = tmp_path / "course"
+    (course / "check").mkdir(parents=True)
+    (course / "opencode.json").write_text(json.dumps({"$schema": "https://opencode.ai/config.json"}))
+    with contextlib.redirect_stdout(io.StringIO()):
+        cs.check(course, False, tmp_path / "log.txt", ())
+    tried = [c[c.index("-m") + 1] for c in fake.runs() if "-m" in c]
+    assert tried[:2] == ["opencode/deepseek-v4.1-flash-free", "opencode/mimo-v2.6-flash-free"]
+
+
+# ------------------------------------------------------------------ OpenCode before 1.19 and "update" (d-62f48e)
+def test_old_opencode_gets_an_earlier_update_setting_removed(cs, monkeypatch, tmp_path):
+    g = tmp_path / "xdg" / "opencode" / "opencode.json"
+    g.parent.mkdir(parents=True)
+    g.write_text(json.dumps({"theme": "tokyonight", "update": "auto"}))
+    cs._OC_MAJOR = None
+    monkeypatch.setattr(cs, "sh", FakeOpenCode(version="1.18.11", answers={"opencode/deepseek-v4.1-flash-free": PONG}))
+    cs.write_config(tmp_path / "course", log=lambda m: None)
+    assert json.loads(g.read_text(encoding="utf-8")) == {"theme": "tokyonight"}
+    cs._OC_MAJOR = None
+
+
+def _check_v118(cs, monkeypatch, tmp_path) -> str:
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    cs._OC_MAJOR = None
+    monkeypatch.setattr(cs, "sh", FakeOpenCode(version="1.18.11"))
+    monkeypatch.setattr(cs, "exe", lambda n: "/x/" + n)
+    course = tmp_path / "course"
+    (course / "check").mkdir(parents=True)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        cs.check(course, True, tmp_path / "log.txt", ())
+    cs._OC_MAJOR = None
+    return out.getvalue()
+
+
+def test_old_opencode_check_repairs_the_global_settings(cs, monkeypatch, tmp_path):
+    g = tmp_path / "xdg" / "opencode" / "opencode.json"
+    g.parent.mkdir(parents=True)
+    g.write_text(json.dumps({"update": "auto"}))
+    _check_v118(cs, monkeypatch, tmp_path)
+    assert json.loads(g.read_text(encoding="utf-8")) == {}
+
+
+def test_old_opencode_global_file_with_comments_is_reported(cs, monkeypatch, tmp_path):
+    g = tmp_path / "xdg" / "opencode" / "opencode.json"
+    g.parent.mkdir(parents=True)
+    text = '// mine\n{"update": "auto",}\n'
+    g.write_text(text)
+    assert "WARN  OpenCode settings" in _check_v118(cs, monkeypatch, tmp_path)
+    assert g.read_text() == text
+
+
+def test_new_opencode_keeps_the_update_setting(cs, monkeypatch, tmp_path):
+    g = tmp_path / "xdg" / "opencode" / "opencode.json"
+    g.parent.mkdir(parents=True)
+    g.write_text(json.dumps({"update": "auto"}))
+    monkeypatch.setattr(cs, "sh", FakeOpenCode(answers={"opencode/deepseek-v4.1-flash-free": PONG}))
+    cs.write_config(tmp_path / "course", log=lambda m: None)
+    assert json.loads(g.read_text(encoding="utf-8")) == {"update": "auto"}
+
+
+# ------------------------------------------------------------------ key check: refused network vs bad key (d-b247bc)
+# What OpenCode 2.4.4 printed for a key check against a fake service (local probe 2026-12-03): a 403 with a JSON error
+# "Forbidden" (as Groq answered Hong Kong), a 403 with a plain "Access denied" (as Groq answered a Singapore VPN), a
+# 401 (wrong key), and a proxy where nothing answers.
+SAID_403_JSON = "> build · openai/gpt-oss-120b\nError: Forbidden"
+SAID_403_TEXT = "> build · openai/gpt-oss-120b\nError: Provider request failed with HTTP 403: Access denied"
+SAID_401 = "> build · openai/gpt-oss-120b\nError: Invalid API Key"
+SAID_DEAD_PROXY = ("! retrying (attempt 11): ECONNREFUSED: Unable to connect. Is the computer able to access the url?\n"
+                   "Error: ECONNREFUSED: Unable to connect. Is the computer able to access the url?")
+KEY_MODELS = {"openrouter": "openrouter-free/google/gemma-4-31b-it:free", "groq": "groq/openai/gpt-oss-120b",
+              "google": "google/gemini-2.5-flash-lite", "nvidia": "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b"}
+PROXY_VARS = ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy")
+
+
+def _key_row(cs, monkeypatch, tmp_path, pid, said):
+    fake = FakeOpenCode(listed=list(KEY_MODELS.values()), answers={KEY_MODELS[pid]: (1, said)})
+    monkeypatch.setattr(cs, "sh", fake)
+    cs.save_key(pid, "test-not-a-real-key")
+    t = cs.Table()
+    with contextlib.redirect_stdout(io.StringIO()):
+        cs.test_keys(tmp_path, t, lambda *a: None)
+    rows = [r for r in t.rows if r[1].startswith("Key:")]
+    assert len(rows) == 1 and rows[0][0] == "WARN", rows
+    return rows[0][2]
+
+
+@pytest.fixture
+def no_proxy(monkeypatch):
+    for v in PROXY_VARS:
+        monkeypatch.delenv(v, raising=False)
+
+
+@pytest.mark.parametrize("pid", list(KEY_MODELS))
+@pytest.mark.parametrize("said", [SAID_403_JSON, SAID_403_TEXT])
+def test_key_refused_by_region_says_so_and_offers_the_others(cs, monkeypatch, tmp_path, no_proxy, pid, said):
+    why = _key_row(cs, monkeypatch, tmp_path, pid, said)
+    name = dict((p, n) for p, n, _u, _h in cs.PROVIDERS)[pid]
+    assert f"{name} is not available in your region" in why
+    assert "key was not accepted" not in why and "busy" not in why
+    assert all(n in why for p, n, _u, _h in cs.PROVIDERS if p != pid)
+
+
+@pytest.mark.parametrize("pid", list(KEY_MODELS))
+def test_key_wrong_is_still_a_wrong_key(cs, monkeypatch, tmp_path, no_proxy, pid):
+    assert "the key was not accepted" in _key_row(cs, monkeypatch, tmp_path, pid, SAID_401)
+
+
+def test_a_number_403_inside_other_text_is_not_a_refusal(cs, monkeypatch, tmp_path, no_proxy):
+    assert "region" not in _key_row(cs, monkeypatch, tmp_path, "groq", "Error: request req_14030 failed, try later")
+
+
+# ------------------------------------------------------------------ a dead proxy is named, not "busy" (d-7ef3ce)
+def _closed_port():
+    import socket
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
+@pytest.mark.parametrize("pid", list(KEY_MODELS))
+def test_key_through_a_dead_proxy_names_the_proxy(cs, monkeypatch, tmp_path, no_proxy, pid):
+    port = _closed_port()
+    monkeypatch.setenv("HTTPS_PROXY", f"http://127.0.0.1:{port}")
+    why = _key_row(cs, monkeypatch, tmp_path, pid, SAID_DEAD_PROXY)
+    assert "HTTPS_PROXY" in why and f"127.0.0.1:{port}" in why and "busy" not in why
+
+
+def test_key_unreachable_without_a_proxy_does_not_blame_the_service(cs, monkeypatch, tmp_path, no_proxy):
+    why = _key_row(cs, monkeypatch, tmp_path, "groq", SAID_DEAD_PROXY)
+    assert "could not be reached" in why and "busy" not in why and "PROXY" not in why
+
+
+def test_key_busy_with_a_dead_proxy_does_not_blame_the_proxy(cs, monkeypatch, tmp_path, no_proxy):
+    monkeypatch.setenv("HTTPS_PROXY", f"http://127.0.0.1:{_closed_port()}")
+    why = _key_row(cs, monkeypatch, tmp_path, "groq", "Error: Rate limit reached for model")
+    assert "busy" in why and "PROXY" not in why
+
+
+def test_no_answer_note_names_a_dead_proxy(cs, monkeypatch, tmp_path, no_proxy):
+    port = _closed_port()
+    monkeypatch.setenv("HTTPS_PROXY", f"http://127.0.0.1:{port}")
+    monkeypatch.setattr(cs, "sh", FakeOpenCode())
+    notes = []
+    cs.write_config(tmp_path / "course", log=notes.append)
+    assert any("no free model answered" in n and f"HTTPS_PROXY=http://127.0.0.1:{port}" in n for n in notes)
+
+
+def test_ai_step_access_denied_is_a_refusal(cs):
+    assert "refuse this network or region" in cs.ai_hint("Error: Provider request failed with HTTP 403: Access denied", False)
