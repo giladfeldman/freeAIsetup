@@ -79,7 +79,9 @@ function OpenCode-Version($text) {   # 'X.Y.Z' from "1.19.5" (OpenCode 1.x) or "
 }
 function OpenCode-AtLeast($v) { if (-not $v) { return $false }; return ([version]"$v" -ge [version]$OpenCodeMin) }
 function OpenCode-BinDir { Join-Path $env:USERPROFILE '.opencode\bin' }   # the only place OpenCode's own updater recognises
-function OpenCode-ExeVersion($exe) { try { return (OpenCode-Version ((& $exe --version) 2>$null | Select-Object -First 1)) } catch { return '' } }
+# the first output line that is a version (d-1716fb: a notice printed before the version line made a newer OpenCode
+# unreadable, and the setup then replaced it with the older pinned one)
+function OpenCode-ExeVersion($exe) { try { foreach ($l in @((& $exe --version) 2>$null)) { $v = OpenCode-Version $l; if ($v) { return $v } }; return '' } catch { return '' } }
 function OpenCode-DesktopEntries {   # the OpenCode entries of Windows' list of programs (this account's and the computer's)
   @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue |
     ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object { $_.DisplayName -like 'OpenCode*' })
@@ -1087,6 +1089,10 @@ function Remove-OldOpenCode {
   # new one, and OpenCode's updater does not recognise it: remove it (the folder only when empty) and its PATH entry.
   $old = Join-Path $env:LOCALAPPDATA 'Programs\opencode-cli'
   if (-not (Test-Path -LiteralPath $old)) { return }
+  # only when the setup's record names that folder as its own, as on the Mac (d-1716fb): a student's own copy stays (the
+  # new one comes first on PATH anyway, OpenCode-First)
+  $rec = @(Get-Content -LiteralPath (Join-Path $StateDir 'installed.tsv') -Encoding UTF8 -ErrorAction SilentlyContinue)
+  if (-not ($rec | Where-Object { $_ -ieq "core`tdir`t$old" })) { Log "kept $old (not installed by this setup)"; return }
   if ($DryRun) { Say "  [dry-run] remove the older OpenCode in $old"; return }
   $exe = Join-Path $old 'opencode.exe'
   try { if (Test-Path -LiteralPath $exe) { Remove-Item -LiteralPath $exe -Force -ErrorAction Stop } }
@@ -1149,6 +1155,9 @@ function Install-OpenCode {
   } elseif (OpenCode-AtLeast $oursV) {
     Add-UserPath $binDir; $null = OpenCode-First $binDir
     Ok 'OpenCode command line' "version $oursV already installed"; $ready = $true
+  } elseif ((Test-Path -LiteralPath $ours) -and -not $oursV -and -not $DryRun) {
+    # it is there but did not say its version: it may be a newer one OpenCode updated itself to; never replace it blindly
+    Warn 'OpenCode command line' "$ours did not say its version, so it was left as it is. Type: opencode --version"
   } else {
     if ($current) { Log "OpenCode $current found ($where): older than $OpenCodeMin, installing $OpenCodeMin in $binDir" }
     $asset = if ($isArm) { 'opencode-windows-arm64.zip' } else { 'opencode-windows-x64-baseline.zip' }

@@ -44,7 +44,8 @@ oc_sum() {
   esac
 }
 oc_version() { # X.Y.Z from "1.19.5" (OpenCode 1.x) or "opencode v2.4.2" (2.x); nothing for anything else
-  printf '%s\n' "$1" | head -1 | sed -nE 's/^[[:space:]]*(opencode[[:space:]]+)?v?([0-9]+)\.([0-9]+)\.([0-9]+)([^.0-9].*)?$/\2.\3.\4/p'
+  # the first line that is a version (d-1716fb: a notice before the version line made a newer OpenCode unreadable)
+  printf '%s\n' "$1" | sed -nE 's/^[[:space:]]*(opencode[[:space:]]+)?v?([0-9]+)\.([0-9]+)\.([0-9]+)([^.0-9].*)?$/\2.\3.\4/p' | head -1
 }
 oc_at_least() { # 0 when version $1 (X.Y.Z) is $OPENCODE_MIN or newer
   [ -n "$1" ] || return 1
@@ -881,6 +882,9 @@ install_opencode() {
   fi
   if oc_at_least "$current" && [ "$where" != "$old" ]; then ok "OpenCode command line" "version $current already installed"; ready=1
   elif oc_at_least "$oursv"; then add_path "$bindir"; ok "OpenCode command line" "version $oursv already installed"; ready=1
+  elif [ -x "$bindir/opencode" ] && [ -z "$oursv" ] && [ "$DRY_RUN" != 1 ]; then
+    # there but did not say its version: it may be a newer one OpenCode updated itself to; never replace it blindly
+    warn "OpenCode command line" "$bindir/opencode did not say its version, so it was left as it is. Type: opencode --version"
   else
     [ -n "$current" ] && echo "OpenCode $current found ($where): older than $OPENCODE_MIN, installing $OPENCODE_MIN in $bindir" >> "$LOG_FILE"
     local asset

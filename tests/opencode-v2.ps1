@@ -63,7 +63,8 @@ try {
   # ---------- B ----------
   # stand-in opencode.exe programs: each prints one fixed line, as the real ones do
   $fakes = @{}
-  foreach ($v in @(@('v1', '1.19.5'), @('v2', 'opencode v2.4.2'), @('v210', 'opencode v2.10.0'))) {
+  # vnote: a newer OpenCode that prints a notice before its version line; vbad: one that prints no version (d-1716fb)
+  foreach ($v in @(@('v1', '1.19.5'), @('v2', 'opencode v2.4.2'), @('v210', 'opencode v2.10.0'), @('vnote', 'A new version is available\nopencode v2.9.0'), @('vbad', 'Error: something went wrong'))) {
     $d = Join-Path $work "exe-$($v[0])"; New-Item -ItemType Directory -Force -Path $d | Out-Null
     $exe = Join-Path $d 'opencode.exe'
     Add-Type -OutputType ConsoleApplication -OutputAssembly $exe -TypeDefinition ("public static class P { public static void Main() { System.Console.WriteLine(""" + $v[1] + """); } }")
@@ -129,6 +130,12 @@ $After
   Check 'B1 ... typing opencode starts the new one' ($r.resolved -eq (Join-Path $new 'opencode.exe')) "resolved '$($r.resolved)'"
   Check 'B1 ... the uninstall record names the new folder' ($r.rec -contains "core`tdir`t$(Join-Path $r.dir 'profile\.opencode')") ($r.rec -join ' | ')
 
+  # B11 (d-1716fb): an opencode-cli folder the setup's record does not name (the student's own): kept, the new one first
+  Plant 'b11' 'local\Programs\opencode-cli' 'v1'
+  $r = Run-Case 'b11' @('<c>\local\Programs\opencode-cli') -NoGui
+  $new = Join-Path $r.dir 'profile\.opencode\bin'
+  Check 'B11 an unrecorded opencode-cli: kept, the new one starts when typing opencode' ((Test-Path (Join-Path $r.dir 'local\Programs\opencode-cli\opencode.exe')) -and $r.resolved -eq (Join-Path $new 'opencode.exe') -and $r.log -match 'kept .*opencode-cli \(not installed by this setup\)') "resolved '$($r.resolved)' / $($r.log)"
+
   # B2: a newer OpenCode of the student's own (2.10.0, elsewhere on PATH) is kept, nothing downloaded
   Plant 'b2' 'roaming\npm' 'v210'
   $r = Run-Case 'b2' @('<c>\roaming\npm') -NoGui
@@ -149,6 +156,16 @@ $After
   $r = Run-Case 'b4' @() -NoGui
   Check 'B4 2.4.2 already in .opencode\bin (not on PATH yet): kept, put on PATH' ($r.log -match 'OK OpenCode command line version 2\.4\.2 already installed' -and $r.path -match '\.opencode\\bin') "$($r.log) / $($r.path)"
   Check 'B4 ... nothing downloaded' ($r.dl.Count -eq 0) ($r.dl -join ' ')
+
+  # B9 (d-1716fb): a newer OpenCode in .opencode\bin that prints a notice before its version line: read, kept
+  Plant 'b9' 'profile\.opencode\bin' 'vnote'
+  $r = Run-Case 'b9' @('<c>\profile\.opencode\bin') -NoGui
+  Check 'B9 notice before the version line: 2.9.0 read and kept, nothing downloaded' ($r.log -match 'OK OpenCode command line version 2\.9\.0 already installed' -and $r.dl.Count -eq 0) "$($r.log) / $($r.dl -join ' ')"
+  # B10: an OpenCode in .opencode\bin that says no version at all: left as it is (never replaced blindly), a WARN
+  Plant 'b10' 'profile\.opencode\bin' 'vbad'
+  $r = Run-Case 'b10' @() -NoGui
+  $kept = (Get-FileHash (Join-Path $r.dir 'profile\.opencode\bin\opencode.exe')).Hash -eq (Get-FileHash $fakes['vbad']).Hash
+  Check 'B10 no version at all: not replaced, a WARN names it' ($kept -and $r.dl.Count -eq 0 -and $r.log -match 'WARN OpenCode command line .*did not say its version') "$($r.log) / $($r.dl -join ' ')"
 
   # B5-B7: the desktop app (command line already current)
   $v1app = '[pscustomobject]@{ DisplayName = ''OpenCode''; DisplayVersion = ''1.19.5''; QuietUninstallString = ''"C:\old\OpenCode\uninstall.exe" /S''; PSPath = ''Microsoft.PowerShell.Core\Registry::HKEY_CURRENT_USER\x'' }'
