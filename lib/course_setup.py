@@ -960,6 +960,25 @@ def dead_proxy_note() -> str:
             f"app, or remove the setting ({fix}), then open a new window and try again")
 
 
+def upgrade_opencode(record=None) -> str:
+    """OpenCode's own upgrade, once, when its server says the installed version is too old for the free models (the
+    server can raise its floor above the version the setup installs, and the setup then sees nothing to do:
+    d-2c4402). OpenCode 1.x needs --major to reach 2. Returns "now <version>" when the version changed, else why not."""
+    global _OC_MAJOR, _OC_MINOR
+    _code, before = sh(["opencode", "--version"], timeout=60)
+    cmd = ["opencode", "upgrade", *(["--major"] if oc_major() < 2 else [])]
+    code, out = sh(cmd, timeout=600)
+    if record:
+        record("opencode upgrade (too old for the free models)", code, out)
+    _OC_MAJOR = _OC_MINOR = None
+    _code, after = sh(["opencode", "--version"], timeout=60)
+    b, a = (before.strip().splitlines() or [""])[-1], (after.strip().splitlines() or [""])[-1]
+    if code == 0 and a and a != b:
+        return f"now {a}"
+    last = (ANSI.sub("", out).strip().splitlines() or ["no output"])[-1][:120]
+    return f"still {b or 'unknown'} ({last})"
+
+
 def ai_hint(out: str, limited: bool) -> str:
     """The plain fix the check shows when the AI step failed, from the last try's output."""
     low = ANSI.sub("", out).lower()
@@ -1111,7 +1130,7 @@ def check(course: pathlib.Path, skip_ai: bool, log_file: pathlib.Path, parts: tu
                 m = pick(list_models(catalog_id(pid), course), hints)
                 if m:
                     tries.append(m)
-        done, out, limited, ran = None, "", False, 0
+        done, out, limited, ran, upgrade = None, "", False, 0, None
         for attempt, model in enumerate(tries, 1):
             if limited and (model is None or model.startswith("opencode/")):
                 continue                # the free models already refused this computer; only saved keys are worth trying
@@ -1132,9 +1151,20 @@ def check(course: pathlib.Path, skip_ai: bool, log_file: pathlib.Path, parts: tu
             if extract.is_file() and extract.stat().st_size > 0:
                 done = (attempt, model)
                 break
+            if upgrade is None and any(w in ANSI.sub("", out).lower() for w in TOO_OLD):
+                upgrade = upgrade_opencode(record)
+                if upgrade.startswith("now "):
+                    tries.insert(attempt, model)   # once more with the same model, on the new OpenCode
         if done:
             note = "" if done[0] == 1 else f" on try {done[0]}"
+            if upgrade and upgrade.startswith("now "):
+                note += f" (OpenCode was too old for the free models and was upgraded: {upgrade})"
             t.add("OK", "AI step", f"free model {done[1]} read the article and wrote extract.csv{note}")
+        elif upgrade:
+            t.add("FAIL", "AI step", f"no extract.csv after {ran} {'try' if ran == 1 else 'tries'} (OpenCode is too old "
+                  f"for the free models; its own upgrade {'ran' if upgrade.startswith('now ') else 'did not work'}: "
+                  f"{upgrade}. Run the course update ({update_cmd()}), then the check again)")
+            sample_answer()
         else:
             hint = ai_hint(out, limited)
             t.add("FAIL", "AI step", f"no extract.csv after {ran} {'try' if ran == 1 else 'tries'} ({hint})")

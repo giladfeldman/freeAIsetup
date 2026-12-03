@@ -357,6 +357,76 @@ def test_check_without_a_set_model_tries_the_listed_free_models(cs, monkeypatch,
     assert tried[:2] == ["opencode/deepseek-v4.1-flash-free", "opencode/mimo-v2.6-flash-free"]
 
 
+# ------------------------------------------------------------------ the server's floor above ours (d-2c4402)
+# OpenCode's server refuses an OpenCode it calls too old (1.x on 2026-11-29: "no longer supports free models ...
+# update to the latest version"). If it raises that floor above the version the setup installs, the course update
+# sees nothing to do; the check then runs OpenCode's own upgrade once and tries again.
+SAID_TOO_OLD = (1, "Error: This version of OpenCode no longer supports free models. Please update to the latest version.")
+
+
+class TooOldOpenCode(FakeOpenCode):
+    def __init__(self, version, upgrade_works, extract):
+        super().__init__(version=version)
+        self.upgrade_works, self.extract = upgrade_works, extract
+
+    def __call__(self, cmd, cwd=None, timeout=120, stop_on=()):
+        if cmd[:2] == ["opencode", "upgrade"]:
+            self.calls.append(list(cmd))
+            if not self.upgrade_works:
+                return 1, "Error: could not detect the installation method"
+            self.version = "opencode v2.9.0"
+            return 0, "Upgrade complete"
+        if cmd[0] == "opencode" and cmd[1:2] == ["run"]:
+            self.calls.append(list(cmd))
+            if self.version == "opencode v2.9.0":
+                self.extract.write_text("field,value\nsample_size,412\n", encoding="utf-8")
+                return 0, "done"
+            return SAID_TOO_OLD
+        return super().__call__(cmd, cwd, timeout, stop_on)
+
+
+def _check_too_old(cs, monkeypatch, tmp_path, version, upgrade_works):
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    cs._OC_MAJOR = None
+    course = tmp_path / "course"
+    (course / "check").mkdir(parents=True)
+    fake = TooOldOpenCode(version, upgrade_works, course / "check" / "out" / "extract.csv")
+    monkeypatch.setattr(cs, "sh", fake)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        cs.check(course, False, tmp_path / "log.txt", ())
+    cs._OC_MAJOR = None
+    ai = [line for line in out.getvalue().splitlines() if "AI step" in line]
+    return fake, " ".join(ai)
+
+
+@pytest.mark.parametrize("version,flag", [("opencode v2.4.2", []), ("1.19.6", ["--major"])])
+def test_too_old_for_the_server_upgrades_once_and_tries_again(cs, monkeypatch, tmp_path, version, flag):
+    fake, row = _check_too_old(cs, monkeypatch, tmp_path, version, True)
+    upgrades = [c for c in fake.calls if c[:2] == ["opencode", "upgrade"]]
+    assert upgrades == [["opencode", "upgrade", *flag]]
+    assert "OK" in row and "upgraded: now opencode v2.9.0" in row, row
+    # the try after the upgrade is a v2 call (the version was asked again)
+    assert "--standalone" in fake.runs()[-1]
+
+
+def test_too_old_and_the_upgrade_fails_says_so_once(cs, monkeypatch, tmp_path):
+    fake, row = _check_too_old(cs, monkeypatch, tmp_path, "opencode v2.4.2", False)
+    assert len([c for c in fake.calls if c[:2] == ["opencode", "upgrade"]]) == 1
+    assert "FAIL" in row and "upgrade did not work" in row and "could not detect the installation method" in row, row
+
+
+def test_other_failures_do_not_upgrade(cs, monkeypatch, tmp_path):
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    course = tmp_path / "course"
+    (course / "check").mkdir(parents=True)
+    fake = FakeOpenCode(answers={})
+    monkeypatch.setattr(cs, "sh", fake)
+    with contextlib.redirect_stdout(io.StringIO()):
+        cs.check(course, False, tmp_path / "log.txt", ())
+    assert not [c for c in fake.calls if c[:2] == ["opencode", "upgrade"]]
+
+
 # ------------------------------------------------------------------ OpenCode before 1.19 and "update" (d-62f48e)
 def test_old_opencode_gets_an_earlier_update_setting_removed(cs, monkeypatch, tmp_path):
     g = tmp_path / "xdg" / "opencode" / "opencode.json"
