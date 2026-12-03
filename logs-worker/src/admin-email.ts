@@ -7,6 +7,8 @@
  *  - headChars(): cut at 300 characters by code points; a plain .slice(0, 300) can leave half an emoji, and
  *    encodeURIComponent then throws (the alert email fails);
  *  - dayMonth(): "d Mon" with fixed English month names; toLocaleDateString("en-GB") prints "Sept" on newer ICU;
+ *  - utcDay(): the digest session prompt names whole UTC days, not raw timestamps;
+ *  - groupIssuesBySummary marks a merged entry's explanation with the merge and the total count;
  *  - renderIssueDigest's plain-text part carries the importance line, as the HTML does (standard §3: same content).
  */
 import { createHash } from "node:crypto";
@@ -76,6 +78,11 @@ export interface DigestInput {
 
 /** local: first n characters by code point, so a cut never leaves half an emoji (encodeURIComponent throws on that). */
 export function headChars(s: string, n: number): string { return Array.from(s).slice(0, n).join(""); }
+/** local: the UTC calendar day of a timestamp ("2026-11-30"), for prompts that name whole days; other text passes through. */
+export function utcDay(iso: string): string {
+  const t = Date.parse(iso);
+  return Number.isFinite(t) ? new Date(t).toISOString().slice(0, 10) : iso;
+}
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 /** local: "5 Sep" in Vienna time, the same on every ICU version. */
 export function dayMonth(iso: string): string {
@@ -314,7 +321,7 @@ export function renderDigest(d: DigestInput, opts: { prefix?: string; folder?: s
   const fmt = dayMonth;
   const subject = `${prefix}[${d.app}] Fortnight digest ${fmt(d.periodStart)}–${fmt(d.periodEnd)}: ${open.length} open issue${open.length === 1 ? "" : "s"} (${p1} P1, ${p2} P2) · ${verdict}`;
   const cards = open.map((i) => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width:100%;margin:0 0 10px 0;border:1px solid ${LINE};"><tr><td width="5" bgcolor="${COLOR[i.priority]}" style="background:${COLOR[i.priority]};width:5px;padding:0;font-size:1px;">&nbsp;</td><td class="card" bgcolor="${CARD}" style="background:${CARD};padding:10px 14px;"><span style="color:${COLOR[i.priority]};font-weight:700;font-size:12px;">${i.priority} ${PRIORITY_LABEL[i.priority]}</span><div class="ink" style="color:${INK};font-size:14.5px;">${esc(i.summary)}</div><div class="muted" style="color:${SUB};font-size:12.5px;">${esc(i.event)} · ${i.count}× · first ${esc(i.firstSeen)} · last ${esc(i.lastSeen)} · ${esc(i.fingerprint)}</div>${button(sessionUrl(sessionPrompt(i), folder), "Start a session on this issue", true)}${clear}</td></tr></table>`).join("");
-  const wholePrompt = `Fortnight admin digest for ${d.app}, ${d.periodStart} to ${d.periodEnd}: ${open.length} open issues (${p1} P1, ${p2} P2).\n` +
+  const wholePrompt = `Fortnight admin digest for ${d.app}, ${utcDay(d.periodStart)} to ${utcDay(d.periodEnd)}: ${open.length} open issues (${p1} P1, ${p2} P2).\n` +
     (d.promptLines?.length ? d.promptLines.join("\n") + "\n" : "") +
     open.slice(0, 15).map((i) => `- ${i.priority} ${i.summary} [${i.fingerprint}] ${i.count}x`).join("\n") +
     `\nAdmin: ${d.adminUrl ?? "not recorded"}\nTriage these per the never-guess rule; reproduce locally, fix or log each to TODO.md with debt.py.`;
@@ -419,8 +426,10 @@ export function renderMonthlyReview(d: MonthlyReviewInput, opts: { prefix?: stri
 export function groupIssuesBySummary(issues: AdminIssue[]): AdminIssue[] {
   const order: Priority[] = ["P1", "P2", "P3", "P4"];
   const by = new Map<string, AdminIssue>();
+  const records = new Map<string, number>();   // local: how many records were merged into one entry
   for (const i of issues) {
     const prev = by.get(i.summary);
+    records.set(i.summary, (records.get(i.summary) ?? 0) + 1);
     if (!prev) { by.set(i.summary, { ...i }); continue; }
     const worst = order.indexOf(i.priority) < order.indexOf(prev.priority) ? i : prev;
     by.set(i.summary, {
@@ -431,6 +440,12 @@ export function groupIssuesBySummary(issues: AdminIssue[]): AdminIssue[] {
       lastSeen: prev.lastSeen > i.lastSeen ? prev.lastSeen : i.lastSeen,
       message: [prev.message, i.message].filter(Boolean).join(" | ").slice(0, 600),
     });
+  }
+  // local: the kept explanation is one record's own ("this is report K, arrived N times"); a merged entry says so, with
+  // the total, so that the explanation's count is not read as the entry's
+  for (const [summary, n] of records) {
+    const g = by.get(summary)!;
+    if (n > 1) g.explanation = `${g.explanation.trim()} (Merged: ${g.count} reports in ${n} records with the same summary; counts are added, the explanation above is from one record.)`;
   }
   return [...by.values()].sort((a, b) => order.indexOf(a.priority) - order.indexOf(b.priority));
 }

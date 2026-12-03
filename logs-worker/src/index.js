@@ -2,11 +2,11 @@
 // Write-only: there is no way to read logs through this address. The teacher reads them with
 // `wrangler kv key list/get` using his own Cloudflare login (see README.md).
 // A failed report also triggers an admin alert email (src/alerts.js).
-import { onFailedReport, environmentOf, runDigest, runDaily, isDigestDay, countKey, COUNT_TTL, COUNT_DAY_CAP, sendEmail, makeQueue, consistentKv,
+import { onFailedReport, environmentOf, runDigest, runDaily, runScheduled, KEEP_SECONDS, countKey, COUNT_TTL, COUNT_DAY_CAP, sendEmail, makeQueue, consistentKv,
   normalizeResult, storeResult, RESULT_MAX_BYTES } from "./alerts.js";
 
 const MAX_BYTES = 1_500_000;         // a full setup log is ~100-400 KB
-const KEEP_SECONDS = 180 * 24 * 3600; // deleted automatically after 180 days
+// KEEP_SECONDS (180 days, src/alerts.js): reports are deleted automatically after it, and issue records never outlive it
 const PLATFORMS = new Set(["windows", "mac", "linux", "codespace"]);
 
 // All alert work runs in ONE Durable Object, one job at a time (d-09bd19; see src/alerts.js "One at a time").
@@ -19,7 +19,8 @@ export class AlertGate {
     const now = new Date(job.now);
     // a run's result goes to the raw store (its key is new every time, nothing reads it back at once); its daily cap
     // counter lives in this object's own storage, so two runs at once cannot both pass the cap
-    const out = await this.queue(() => (job.kind === "digest" ? runDigest(env, now, this.send)
+    const out = await this.queue(() => (job.kind === "scheduled" ? runScheduled(env, now, this.send)
+      : job.kind === "digest" ? runDigest(env, now, this.send)
       : job.kind === "daily" ? runDaily(env, now, this.send)
       : job.kind === "result" ? storeResult(this.env.LOGS, this.state.storage, job.args, now)
       : onFailedReport(env, job.args, now, this.send)));
@@ -43,10 +44,11 @@ async function toGate(env, job) {
 async function gateFailed(env, what, e) {   // recorded for the digest, never silent
   const msg = `${new Date().toISOString()} ${what}: ${String((e && e.message) || e).slice(0, 300)}`;
   console.error(msg);
+  // Its OWN key, never alerts/meta: that one is read-modified-written by the AlertGate, and a Worker doing the same
+  // from outside could overwrite the gate's newer lastDigest/lastReport with a stale copy (d-0b0fa8). The digest reads both.
   try {
-    const meta = JSON.parse((await env.LOGS.get("alerts/meta")) || "{}");
-    meta.lastError = msg; meta.sendFailures = (meta.sendFailures || 0) + 1;
-    await env.LOGS.put("alerts/meta", JSON.stringify(meta));
+    let prev = {}; try { prev = JSON.parse((await env.LOGS.get("alerts/gatefail")) || "{}"); } catch { /* unreadable: start again */ }
+    await env.LOGS.put("alerts/gatefail", JSON.stringify({ lastError: msg, count: (prev.count || 0) + 1 }), { expirationTtl: 400 * 24 * 3600 });
   } catch { /* KV down: nothing more we can do */ }
 }
 
@@ -134,7 +136,8 @@ export default {
   // other day the one issue mail (sent only when an issue is due). Both run in the AlertGate, one job at a time.
   async scheduled(event, env, ctx) {
     const now = new Date(event.scheduledTime);
-    ctx.waitUntil(toGate(env, { kind: isDigestDay(now) ? "digest" : "daily", now: now.toISOString() })
+    // the gate decides (runScheduled): the digest on the 1st/15th or when one is overdue, else the daily mail
+    ctx.waitUntil(toGate(env, { kind: "scheduled", now: now.toISOString() })
       .catch((e) => gateFailed(env, "scheduled gate", e)));
   },
 };

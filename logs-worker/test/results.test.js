@@ -97,7 +97,7 @@ test("POST /result: a gate failure answers 503 and is recorded, never a silent '
   env.ALERTS.get = () => ({ fetch: async () => { throw new Error("gate down"); } });
   const r = await worker.fetch(post(RUN()), env, {});
   assert.equal(r.status, 503);
-  assert.match(JSON.parse(await env.LOGS.get("alerts/meta")).lastError, /result gate: gate down/);
+  assert.match(JSON.parse(await env.LOGS.get("alerts/gatefail")).lastError, /result gate: gate down/);
 });
 
 test("normalizeResult keeps only known parts, stages and modes, clips text, and drops non-FAIL/WARN lines", () => {
@@ -295,7 +295,7 @@ test("POST /result: an error page from the gate is 'not stored' (503), never 'st
   const r = await worker.fetch(post(RUN()), env, {});
   assert.equal(r.status, 503);
   assert.equal(await r.text(), "not stored\n");
-  assert.match(JSON.parse(await env.LOGS.get("alerts/meta")).lastError, /result gate: gate answered 500/);
+  assert.match(JSON.parse(await env.LOGS.get("alerts/gatefail")).lastError, /result gate: gate answered 500/);
 });
 
 test("a part named many times counts once, and the largest allowed result still fits KV's metadata limit", async () => {
