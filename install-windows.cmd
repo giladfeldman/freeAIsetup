@@ -29,6 +29,7 @@ pause >nul
 exit /b %MS_RC%
 
 :managed
+call :send_result "Managed computer" "PowerShell policy %MS_POL% forbids setup scripts"
 echo.
 echo  This computer is managed by an organisation (for example a university or employer), and its
 echo  rules forbid running setup scripts (PowerShell policy: %MS_POL%).
@@ -57,6 +58,7 @@ if not exist "%MS_NEXT%" goto inzip_manual
 call "%MS_NEXT%" %*
 exit /b %ERRORLEVEL%
 :inzip_manual
+call :send_result "Zip not unpacked" "the setup was started from inside the zip and the zip was not found to unpack it"
 echo.
 echo  The setup files are still inside the zip file.
 echo  Close this window. Right-click metascience-setup.zip, choose "Extract All...", click Extract,
@@ -65,6 +67,16 @@ echo.
 echo Press any key to close this window.
 pause >nul
 exit /b 2
+
+:send_result
+rem The anonymous result message of the setup (setup-windows.ps1 Send-Result) for a stop in this file, which comes
+rem before the setup can send one (d-adbed1): no name, no log, no ID; MS_NO_COUNT=1 switches it off. It never matters
+rem to the student whether it arrives. A policy that forbids script files still allows this command.
+if defined MS_NO_COUNT exit /b 0
+set "MS_STEP=%~1"
+set "MS_WHY=%~2"
+powershell -NoProfile -Command "try { [Net.ServicePointManager]::SecurityProtocol = 'Tls12'; $u = if ($env:MS_LOG_URL) { $env:MS_LOG_URL.TrimEnd('/') } else { 'https://freeaisetup-logs.giladfel.workers.dev' }; $h = @{ 'x-freeaisetup' = '1' }; if ($env:MS_LOG_ENV) { $h['x-freeaisetup-env'] = $env:MS_LOG_ENV }; $v = 'installer'; if ($env:MS_DIR -and (Test-Path -LiteralPath (Join-Path $env:MS_DIR 'VERSION'))) { $v = ((Get-Content -LiteralPath (Join-Path $env:MS_DIR 'VERSION') -TotalCount 1) -replace '[^0-9A-Za-z._-]', '') }; $b = [Environment]::OSVersion.Version.Build; $os = 'Windows ' + $(if ($b -ge 22000) { '11' } else { '10' }) + ' ' + $b; $body = @{ v = 1; platform = 'windows'; version = $v; os = $os; arch = [string]$env:PROCESSOR_ARCHITECTURE; outcome = 'failed'; stage = 'installer'; mode = 'installer'; parts = ''; minutes = 0; issues = @(, @('FAIL', [string]$env:MS_STEP, [string]$env:MS_WHY, 'installer')) } | ConvertTo-Json -Depth 4 -Compress; $null = Invoke-WebRequest -UseBasicParsing -Method Post -Uri ($u + '/result') -Headers $h -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 20 } catch {}" >nul 2>&1
+exit /b 0
 
 rem ---- PowerShell code read by the :inzip step above; cmd never runs past the exit above ----
 #MS-ZIP-RECOVER#
