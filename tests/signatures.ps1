@@ -2,7 +2,7 @@
 #   A. Signed-By from setup-windows.ps1 on files every Windows has: a signed Windows program is accepted only under
 #      its own signer's name; an altered copy, an unsigned file and a text file are refused. No network.
 #   B. (MS_TEST_REAL_SIGNERS=1) the real current downloads, checked against the setup's own signer list: R, Git
-#      (MinGit), uv, OpenCode (command line and app). About 250 MB. Run before a release, or when a signer may have
+#      (MinGit), uv, Node.js, OpenCode (command line and app). About 250 MB. Run before a release, or when a signer may have
 #      changed; without the variable B is reported as SKIP, never as PASS. VS Code (290 MB), RStudio and Quarto
 #      (700 MB, from RStudio's zip) are larger; their signers were read from the real downloads on 2026-11-16.
 #   powershell -ExecutionPolicy Bypass -File tests\signatures.ps1
@@ -66,6 +66,10 @@ try {
     Check "B Git (MinGit $gv) is signed by the listed signer" (Signed-By (Join-Path $g 'cmd\git.exe') 'Git') (Get-Content $LogFile -Tail 1)
     $u = Unzip (Get 'https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-pc-windows-msvc.zip' 'uv.zip')
     Check 'B uv (latest) is signed by the listed signer' (Signed-By (Join-Path $u 'uv.exe') 'uv') (Get-Content $LogFile -Tail 1)
+    $sums = (Invoke-WebRequest -Uri 'https://nodejs.org/dist/latest-v22.x/SHASUMS256.txt' -UseBasicParsing).Content
+    $nz = if ($sums -match '(node-v[0-9.]+-win-x64\.zip)') { $Matches[1] }
+    $n = Unzip (Get "https://nodejs.org/dist/latest-v22.x/$nz" 'node.zip')
+    Check "B Node.js ($nz, d-1c0491) is signed by the listed signer" (Signed-By (Join-Path $n ($nz -replace '\.zip$', '\node.exe')) 'Node.js') (Get-Content $LogFile -Tail 1)
     $ocv = if ($body -match "\`$OpenCodeMin = '([0-9.]+)'") { $Matches[1] }
     $o = Unzip (Get "https://github.com/anomalyco/opencode/releases/download/v$ocv/opencode-windows-x64-baseline.zip" 'oc.zip')
     Check "B OpenCode $ocv (command line) is signed by the listed signer" (Signed-By (Join-Path $o 'opencode.exe') 'OpenCode') (Get-Content $LogFile -Tail 1)

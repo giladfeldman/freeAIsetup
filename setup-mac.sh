@@ -992,7 +992,9 @@ npm_tools() { # $1 = part, $2 = minimum Node.js (major.minor), $3 = name for mes
   [ -n "$todo" ] || return 0
   if [ "$DRY_RUN" = 1 ]; then say "  [dry-run] npm install --global --prefix $prefix$(for item in $todo; do printf ' %s' "${item%:*}"; done)"; return 0; fi
   if ! node_at_least "$min"; then
-    fail "$label" "$(have node && echo "Node.js $(node --version) is too old" || echo "Node.js is missing"); it needs Node.js $min or newer (this setup never upgrades software that is already here)"
+    # too old: the setup never upgrades it; missing: Node.js itself failed to install, and its own line says why (d-1c0491)
+    if have node; then fail "$label" "Node.js $(node --version) is too old; it needs Node.js $min or newer (this setup never upgrades software that is already here)"
+    else fail "$label" "it needs Node.js, which is not installed (see the node line above)"; fi
     return 1
   fi
   [ -d "$prefix" ] || record_install "$part" dir "$prefix"

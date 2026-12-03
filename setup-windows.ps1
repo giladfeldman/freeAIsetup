@@ -182,7 +182,7 @@ function Download($url, $dest) {
 $Signers = @{
   'VS Code' = @('Microsoft Corporation'); 'R' = @('Martyn Plummer'); 'RStudio' = @('Posit Software, PBC')
   'Quarto' = @('Posit Software, PBC'); 'Git' = @('Johannes Schindelin'); 'uv' = @('OpenAI OpCo, LLC')
-  'OpenCode' = @('Anomaly Innovations, Inc https://anoma.ly/')
+  'OpenCode' = @('Anomaly Innovations, Inc https://anoma.ly/'); 'Node.js' = @('OpenJS Foundation')
 }
 function Signed-By($file, $name) {   # $true when $file carries an intact, trusted signature by $name's maker
   if ($DryRun) { return $true }
@@ -223,7 +223,9 @@ function Winget-Install($id) {
   # download installs for this account with no prompt, so after the per-account try, go straight there.
   # VS Code: its all-users installer needs admin rights too, and its per-account installer (winget lists both) is all a
   # student needs.
-  if ($id -in 'astral-sh.uv', 'Posit.Quarto', 'Microsoft.VisualStudioCode') { $scopes = @(, @('--scope', 'user')) }
+  # Node.js: winget has only its all-users installer, which asks for admin rights (production 2026-12-03: a student
+  # clicked No and got no Node.js); its zip installs for this account with no prompt (Install-NodeDirect, d-1c0491).
+  if ($id -in 'astral-sh.uv', 'Posit.Quarto', 'Microsoft.VisualStudioCode', 'OpenJS.NodeJS.LTS') { $scopes = @(, @('--scope', 'user')) }
   foreach ($scope in $scopes) {
     for ($try = 1; $try -le 4; $try++) {
       $code = Run-Native 'winget' ($base + $scope) 3600   # RStudio alone is ~500 MB: on shared class Wi-Fi 30 min is not enough
@@ -237,6 +239,8 @@ function Winget-Install($id) {
     # would later remove a program that was here before the setup
     if ($code -eq 0 -or $code -eq -1978335189 -or $code -eq -1978335135) { $script:WingetFresh = ($code -eq 0); Refresh-Path; return $true }
     Log "winget $id $($scope -join ' ') exit $code"
+    # 0x8A15010C: the student clicked No on Windows' admin question (installer exit 1602); the message says so
+    if ($code -eq -1978334964) { $script:WingetCancelled = $true }
   }
   return $false
 }
@@ -484,6 +488,39 @@ function Install-GitDirect {
     if (Test-Path -LiteralPath $g) { return $true }
   }
   return $false
+}
+function Install-NodeDirect {
+  # Second route for Node.js (d-1c0491): its official zip from nodejs.org, unpacked into this account's own
+  # Programs\nodejs (no admin rights). The zip must match nodejs.org's published checksum and node.exe must carry the
+  # OpenJS Foundation's signature. A Programs\nodejs that is already there is never touched. Returns the folder that
+  # holds node.exe, or $null. The same Node.js line (22.x) as the Mac's node_direct.
+  $dest = Join-Path $env:LOCALAPPDATA 'Programs\nodejs'
+  if (Test-Path -LiteralPath $dest) { Log "Node.js zip: $dest is already there; not touched"; return $null }
+  $arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
+  $base = 'https://nodejs.org/dist/latest-v22.x'
+  $tmp = Join-Path $env:TEMP ("ms-node-{0}" -f [guid]::NewGuid().ToString('N').Substring(0, 8))
+  New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+  try {
+    $sums = Join-Path $tmp 'SHASUMS256.txt'
+    if (-not (Download "$base/SHASUMS256.txt" $sums)) { return $null }
+    $pat = "^([0-9a-f]{64})\s+(node-v[0-9.]+-win-$arch\.zip)$"
+    $line = @(Get-Content -LiteralPath $sums | Where-Object { $_ -match $pat }) | Select-Object -First 1
+    if (-not ($line -and $line -match $pat)) { Log "Node.js zip: nodejs.org lists no win-$arch zip"; return $null }
+    $want = $Matches[1]; $name = $Matches[2]
+    $zip = Join-Path $tmp $name
+    if (-not (Download "$base/$name" $zip)) { return $null }
+    if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $want) {
+      Warn 'Node.js' 'the download does not match its published checksum, so it was not used'; return $null }
+    Expand-Archive -LiteralPath $zip -DestinationPath $tmp -Force
+    $inner = Join-Path $tmp ($name -replace '\.zip$', '')
+    $exe = Join-Path $inner 'node.exe'
+    if (-not (Test-Path -LiteralPath $exe)) { Log "Node.js zip: no node.exe in $name"; return $null }
+    if (-not (Signed-By $exe 'Node.js')) { Not-Signed 'Node.js' $exe; return $null }
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
+    Move-Item -LiteralPath $inner -Destination $dest
+    return $dest
+  } catch { Log "Node.js zip install failed: $_"; return $null }
+  finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 }
 function Install-UvDirect {
   # Second route for uv: its official download is a plain zip holding uv.exe. Needed because winget's
@@ -1017,6 +1054,7 @@ function Install-Tools {
     elseif ($t.name -eq 'uv' -and (Install-UvDirect)) {
       foreach ($e in 'uv.exe', 'uvx.exe', 'uvw.exe') { Record-Install 'core' 'file' (Join-Path $env:USERPROFILE ".local\bin\$e") }
       Add-UserPath (Join-Path $env:USERPROFILE '.local\bin'); Ok 'uv' 'installed (direct download)' }
+    elseif ($t.name -eq 'Node.js' -and ($ndir = Install-NodeDirect)) { Record-Install 'node' 'dir' $ndir; Add-UserPath $ndir 'node'; Ok 'Node.js' "installed $((& (Join-Path $ndir 'node.exe') --version) 2>$null) for this account (direct download from nodejs.org)" }
     elseif ($t.name -eq 'Git' -and (Install-GitDirect)) { Record-Install 'core' 'dir' (Join-Path $env:LOCALAPPDATA 'Programs\MinGit'); Add-UserPath (Join-Path $env:LOCALAPPDATA 'Programs\MinGit\cmd'); Ok 'Git' 'installed for this account (MinGit, direct download)' }
     elseif ($t.name -eq 'RStudio' -and (Install-RStudioDirect)) {
       Record-Install 'rstudio' 'dir' (Join-Path $env:LOCALAPPDATA 'Programs\RStudio')
@@ -1031,6 +1069,7 @@ function Install-Tools {
     elseif ($t.name -eq 'VS Code' -and ($vdir = Install-VSCodeDirect)) {
       Record-Install 'vscode' 'inno' $vdir; foreach ($d in $codeData) { Record-Install 'vscode' 'dir' $d }
       Add-UserPath (Join-Path $vdir 'bin'); Ok 'VS Code' 'installed for this account (direct download from Microsoft)' }
+    elseif ($script:WingetCancelled) { Fail $t.name "Windows asked for administrator permission and it was not given, so $($t.name) was not installed. Run the setup again and click Yes; see $LogFile" }
     else { Fail $t.name "winget could not install $($t.id); see $LogFile" }
   }
   if (Has-Part 'vscode') { Install-CodeExtensions }
@@ -1229,8 +1268,10 @@ function Install-NpmTools($part, $tools, $minNode) {   # $tools: @{ pkg; cmd; na
   if (-not $todo.Count) { return }
   $nv = Node-Version
   if (-not $DryRun -and -not ($nv -and $nv -ge [version]$minNode)) {
-    $have = if ($nv) { "Node.js $nv is too old" } else { 'Node.js is missing' }
-    foreach ($t in $todo) { Fail $t.name "$have; it needs Node.js $minNode or newer (this setup never upgrades software that is already here)" }
+    # too old: the setup never upgrades it; missing: Node.js itself failed to install (its own line says why)
+    $why = if ($nv) { "Node.js $nv is too old; it needs Node.js $minNode or newer (this setup never upgrades software that is already here)" }
+           else { "it needs Node.js, which is not installed (see the Node.js line above)" }
+    foreach ($t in $todo) { Fail $t.name $why }
     return
   }
   foreach ($t in $todo) {   # one at a time: one tool that cannot be installed never takes the others with it
