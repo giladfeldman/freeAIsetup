@@ -128,6 +128,9 @@ TODO="$(printf '%s\n' "$ITEMS" | while IFS="$TAB" read -r part kind target; do
   case " $CHOSEN " in *" $part "*) printf '%s\t%s\t%s\t%s\n' "$(prio "$kind")" "$part" "$kind" "$target" ;; esac; done | sort -s -n -k1,1 | cut -f2-)"
 [ "$REMOVE_COURSE_NOW" = 1 ] && TODO="${TODO:+$TODO
 }course${TAB}dir$TAB$COURSE"
+# the pack's OpenCode add-on in the course folder, compared now with the pack's own copy (the pack may go below; d-eaab8c)
+ADDON_DIR="${COURSE:-${METASCIENCE_DIR:-$HOME/MetaScience}}"; ADDON="$ADDON_DIR/.opencode/plugins/free-ai-switch.js"; ADDON_SAME=0
+[ -f "$ADDON" ] && cmp -s "$ADDON" "$PACK_DIR/course-kit/.opencode/plugins/free-ai-switch.js" && ADDON_SAME=1
 DONE=""   # lines of the record that are gone now
 done_item() { DONE="$DONE
 $1$TAB$2$TAB$3"; }
@@ -256,6 +259,15 @@ renviron_cleanup() { # $1 = the .Renviron file. lib/fix_pandoc.R adds two lines 
 }
 renviron_cleanup "$HOME/.Renviron" || true
 [ -n "$HOMEBREW_NOTE" ] && say "  Homebrew ($HOMEBREW_NOTE) was installed by the setup and is left in place: other programs may use it. To remove it, see https://docs.brew.sh/FAQ#how-do-i-uninstall-homebrew"
+
+# ---- the pack's OpenCode add-on in a kept course folder (d-eaab8c) ----------------------------------------------
+# With the setup's OpenCode removed, the add-on file the pack put in the course folder goes too (only when unchanged:
+# the same as the pack's copy), so another OpenCode that opens the folder later does not run it.
+if [ "$ADDON_SAME" = 1 ] && [ "$REMOVE_COURSE_NOW" != 1 ] \
+   && printf '%s\n' "$DONE" | awk -F'\t' '$1 == "core" && $2 == "dir" && $3 ~ /\/\.opencode\/?$/ { f = 1 } END { exit !f }'; then
+  if [ "$DRY_RUN" = 1 ]; then say "  [dry-run] remove $ADDON"
+  else rm -f "$ADDON" "$ADDON.bak"; rmdir "$ADDON_DIR/.opencode/plugins" "$ADDON_DIR/.opencode" 2>/dev/null; ok "OpenCode add-on in your course folder" "removed"; fi
+fi
 
 # ---- keep the record true ------------------------------------------------------------------------------------
 if [ "$DRY_RUN" = 0 ]; then

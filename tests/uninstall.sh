@@ -49,6 +49,22 @@ check "all: Homebrew left in place, with how to remove it" 'grep -q "Homebrew (/
 check "all: what was here before is untouched, course kept" '[ -f "$W/was-here-before/keep.txt" ] && [ -f "$W/course/my-notes.txt" ]'
 check "all: the state folder is gone" '[ ! -e "$MS_STATE_DIR" ]'
 
+# 2d (d-eaab8c). the setup's OpenCode removed, course kept: the pack's add-on file goes when unchanged; kept when changed
+plant_addon() { # $1 = content of the course copy ('' = same as the pack's), $2 = 1 to record the setup's ~/.opencode
+  make_state; mkdir -p "$W/course/.opencode/plugins" "$MS_STATE_DIR/pack/course-kit/.opencode/plugins" "$W/home/.opencode/bin"
+  printf 'the pack add-on' > "$MS_STATE_DIR/pack/course-kit/.opencode/plugins/free-ai-switch.js"
+  printf '%s' "${1:-the pack add-on}" > "$W/course/.opencode/plugins/free-ai-switch.js"
+  [ "$2" = 1 ] && printf '%s\n' "core${T}dir${T}$W/home/.opencode" >> "$MS_STATE_DIR/installed.tsv"; return 0
+}
+plant_addon '' 1; un '' --parts=all --yes >/dev/null
+check "add-on: the setup's OpenCode removed -> the unchanged add-on file goes, the course folder stays" '[ ! -e "$W/course/.opencode" ] && [ -e "$W/course/my-notes.txt" ]'
+plant_addon 'my own edit' 1; un '' --parts=all --yes >/dev/null
+check "add-on: a changed add-on file is kept" '[ -e "$W/course/.opencode/plugins/free-ai-switch.js" ]'
+plant_addon '' 1; un '' --parts=rstudio --yes >/dev/null
+check "add-on: OpenCode not removed (rstudio only) -> the add-on stays" '[ -e "$W/course/.opencode/plugins/free-ai-switch.js" ]'
+plant_addon '' 0; un '' --parts=all --yes >/dev/null
+check "add-on: OpenCode not the setup's -> the add-on stays" '[ -e "$W/course/.opencode/plugins/free-ai-switch.js" ]'
+
 # 3. asked: pick 2 (R), keep course, confirm
 make_state; rc="$(un '2||y')"
 check "asked: lists the recorded parts in order" 'grep -q "1. RStudio" "$W/out.txt" && grep -q "2. R and the course R packages (2 R packages)" "$W/out.txt" && grep -q "5. The AI assistant" "$W/out.txt"'

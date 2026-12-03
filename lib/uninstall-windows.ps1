@@ -322,6 +322,28 @@ $renvirons = @($env:R_USER, $env:HOME, [Environment]::GetFolderPath('MyDocuments
   Where-Object { $_ } | ForEach-Object { Join-Path $_ '.Renviron' } | Select-Object -Unique
 foreach ($f in $renvirons) { try { Remove-RenvironLine $f } catch { Log "could not clean $f : $_" } }
 
+# ---- the pack's OpenCode add-on in a kept course folder (d-eaab8c) ----------------------------------------------
+# With the setup's OpenCode removed, the add-on file the pack put in the course folder goes too, so another OpenCode
+# that opens the folder later does not run it. Only when the student never changed it (same content as the pack's
+# record of it); the course folder's other files are plain text and stay.
+$ocGone = @($done | Where-Object { $_.part -eq 'core' -and $_.kind -eq 'dir' -and "$($_.target)".TrimEnd('\') -like '*\.opencode' }).Count
+if ($ocGone -and -not ($delCourse -and $course.Count)) {
+  $cdir = if ($course.Count) { $course[0].target } elseif ($env:METASCIENCE_DIR) { $env:METASCIENCE_DIR } else { Join-Path $env:USERPROFILE 'MetaScience' }
+  $rel = '.opencode\plugins\free-ai-switch.js'
+  $pf = Join-Path $cdir $rel
+  if (Test-Path -LiteralPath $pf) {
+    $want = ''; try { $want = "$((Get-Content -Raw -LiteralPath (Join-Path $cdir '.metascience\kit-hashes.json') | ConvertFrom-Json).$rel)" } catch {}
+    if ($want -and (Get-FileHash -LiteralPath $pf).Hash -eq $want) {
+      if ($DryRun) { Say "  [dry-run] remove $pf" }
+      else {
+        Remove-Item -LiteralPath $pf -Force; Remove-Item -LiteralPath "$pf.bak" -Force -ErrorAction SilentlyContinue
+        foreach ($d in (Join-Path $cdir '.opencode\plugins'), (Join-Path $cdir '.opencode')) { try { [IO.Directory]::Delete($d) } catch {} }   # only when empty
+        Ok 'OpenCode add-on in your course folder' 'removed'
+      }
+    } else { Log "kept $pf (changed since the setup put it there, or no record of it)" }
+  }
+}
+
 # ---- keep the record true ------------------------------------------------------------------------------------
 if (-not $DryRun) {
   $left = @($items | Where-Object { $_.line -and ($done.line -notcontains $_.line) } | ForEach-Object { $_.line })

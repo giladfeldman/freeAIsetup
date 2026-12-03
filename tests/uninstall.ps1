@@ -67,6 +67,31 @@ try {
   Check 'all: course folder kept (no -RemoveCourse)' (Test-Path (D 'course\my-notes.txt'))
   Check 'all: the state folder is gone (nothing of the setup left)' (-not (Test-Path $state))
 
+  # 2d (d-eaab8c). The setup's OpenCode removed, the course folder kept: the pack's OpenCode add-on file in it goes too
+  #     (only when unchanged, i.e. the same content as the pack's record); kept when the student changed it, and kept
+  #     when OpenCode stays
+  function Plant-Addon($content, $recordOpenCode) {
+    Make-State
+    $pd = D 'course\.opencode\plugins'; New-Item -ItemType Directory -Force -Path $pd, (D 'course\.metascience'), (D 'home\.opencode\bin') | Out-Null
+    Set-Content -LiteralPath (Join-Path $pd 'free-ai-switch.js') -Value 'the pack add-on' -Encoding ASCII -NoNewline
+    $h = (Get-FileHash -LiteralPath (Join-Path $pd 'free-ai-switch.js')).Hash
+    if ($content) { Set-Content -LiteralPath (Join-Path $pd 'free-ai-switch.js') -Value $content -Encoding ASCII -NoNewline }
+    Set-Content -LiteralPath (D 'course\.metascience\kit-hashes.json') -Value ('{ ".opencode\\plugins\\free-ai-switch.js": "' + $h + '" }') -Encoding UTF8
+    if ($recordOpenCode) { Add-Content -LiteralPath (Join-Path $state 'installed.tsv') -Value "core`tdir`t$(D 'home\.opencode')" -Encoding UTF8 }
+  }
+  Plant-Addon '' $true
+  $null = Run-Un @('-Parts', 'all', '-Yes')
+  Check 'add-on: the setup''s OpenCode removed -> the unchanged add-on file goes, the course folder stays' (-not (Test-Path (D 'course\.opencode')) -and (Test-Path (D 'course\my-notes.txt'))) (Out)
+  Plant-Addon 'my own edit' $true
+  $null = Run-Un @('-Parts', 'all', '-Yes')
+  Check 'add-on: a changed add-on file is kept' (Test-Path (D 'course\.opencode\plugins\free-ai-switch.js')) (Out)
+  Plant-Addon '' $true
+  $null = Run-Un @('-Parts', 'rstudio', '-Yes')
+  Check 'add-on: OpenCode not removed (rstudio only) -> the add-on stays' (Test-Path (D 'course\.opencode\plugins\free-ai-switch.js')) (Out)
+  Plant-Addon '' $false
+  $null = Run-Un @('-Parts', 'all', '-Yes')
+  Check 'add-on: OpenCode not the setup''s -> the add-on stays' (Test-Path (D 'course\.opencode\plugins\free-ai-switch.js')) (Out)
+
   # 2b. -RemoveCourse with -Yes deletes the course folder (a variable of the same name, in other letters, had overwritten
   #     the switch: PowerShell names ignore case; found 2026-11-15). A folder the setup put on PATH goes once it is empty
   #     (VM 2026-11-15: uv's .local\bin stayed, and so did its PATH entry); one holding anything else stays.
