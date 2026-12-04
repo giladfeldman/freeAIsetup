@@ -11,8 +11,12 @@ fake server is the leak:
   our provider lists exactly the free models, and a free one reaches the fake server with the key;
   OpenCode 1.x (when its binary is there): the same settings still show only the whitelisted free models.
 The same for Groq, Google and NVIDIA (d-1716fb): their own providers are switched off too, a paid model named with -m
-is refused for each key source and never reaches the fake service, none is listed (d-d6c1f0), and a free model reaches
-the fake service through our "<id>-free" provider.
+is refused for each key source and never reaches the fake service, and a free model reaches the fake service through
+our "<id>-free" provider.
+Listings (d-d6c1f0, partly fixed): OpenCode 2.4.4 now and then still lists the paid models in the guarded folder (a race
+inside OpenCode; measured 2026-12-04: 1 of 6 listings in one run, 0 of 25 and 0 of 20 in probes; a listed paid model is
+still refused when used). Owner decision 2026-12-04: a listing with paid models is a measured WARNING (pytest warning,
+and MS_TEST_GUARD_LISTED_LOG for the canary), never a failure and never a pass; the refusals stay hard failures.
 
 OpenCode 2 loads its model catalogue on only some calls (a listing without it shows no OpenRouter at all, d-115565), so
 a listing or a refusal counts only right after the control showed the catalogue: control_lists_paid() is asked again
@@ -34,6 +38,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import warnings
 
 import pytest
 
@@ -47,6 +52,19 @@ RUNS = int(os.environ.get("MS_TEST_GUARD_RUNS", "3"))   # refusals asked per key
 # fresh home, the fake OpenRouter's models were in 3 of 8 listings and our own provider in 6 of 10 (15 misses in a row:
 # about 0.2%)
 TRIES = 15
+LISTED_LOG = os.environ.get("MS_TEST_GUARD_LISTED_LOG")   # the canary reads it (one JSON line per case)
+
+
+def report_listed(label: str, leaking: int, total: int) -> None:
+    """How many guarded listings showed paid models: a measured warning, never a failure or a pass (module doc)."""
+    if LISTED_LOG:
+        with open(LISTED_LOG, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"case": label, "leaking": leaking, "listings": total}) + "\n")
+    if leaking:
+        warnings.warn(f"{label}: paid models listed in {leaking} of {total} listings (OpenCode listing race, "
+                      "d-d6c1f0; a paid model is still refused when used)")
+
+
 FREE = {"google/gemma-4-31b-it:free": {"capabilities": {"tools": True, "input": ["text"], "output": ["text"]},
                                        "limit": {"context": 131072}}}
 
@@ -212,16 +230,17 @@ def test_paid_model_never_reaches_openrouter(setup, source):
     before = len(requests())
     run(BIN[2], control, hs, ["run", "--standalone", "-m", paid[0], cs.PONG_PROMPT], extra)
     sent = [r for r in requests()[before:] if r["path"].startswith("/or/")]
-    # d-d6c1f0: no paid model is listed either, each listing counted only right after the control listed them
+    # d-d6c1f0: listings, each counted only right after the control listed the paid models (a measured warning)
     listed = []
     for _ in range(RUNS):
         assert control_lists_paid(), f"{source}: the catalogue never loaded; an empty listing would prove nothing"
-        listed += [m for m in run(BIN[2], guarded, hs, ["models", "--standalone"], extra).split()
-                   if m.startswith("openrouter/") and not m.endswith(":free")]
+        listed.append([m for m in run(BIN[2], guarded, hs, ["models", "--standalone"], extra).split()
+                       if m.startswith("openrouter/") and not m.endswith(":free")])
+    leaking = sum(1 for x in listed if x)
     print(f"\n  {source}: {RUNS} of {RUNS} refused before sending ({said[0]}); without the guard sent "
-          f"{len(sent)} request(s); paid OpenRouter models LISTED in the guarded folder in {RUNS} listings: {len(listed)}")
+          f"{len(sent)} request(s); listings with paid OpenRouter models in the guarded folder: {leaking} of {RUNS}")
     assert sent, f"{source}: the key never reached OpenCode, so the refusals above prove nothing"
-    assert not listed, f"{source}: paid models listed: {listed[:3]}"
+    report_listed(f"openrouter/{source}", leaking, RUNS)
 
 
 def test_our_provider_lists_exactly_the_free_models(setup):
@@ -320,8 +339,8 @@ def test_paid_models_of_other_providers_never_sent_or_listed(fake, source, pid):
         assert not leaked, f"{pid}/{source}: a request reached the service: {leaked[:2]}"
         assert "model unavailable" in out.lower(), out[-300:]
         assert control_paid(), f"{pid}/{source}: the catalogue never loaded; an empty listing would prove nothing"
-        listed += [m for m in run(BIN[2], guarded, hs, ["models", "--standalone"], extra).split()
-                   if m.startswith(pid + "/")]
+        listed.append([m for m in run(BIN[2], guarded, hs, ["models", "--standalone"], extra).split()
+                       if m.startswith(pid + "/")])
     before = len(requests())   # control of the control: without the guard the same key source does send
     run(BIN[2], control, hs, ["run", "--standalone", "-m", paid[0], cs.PONG_PROMPT], extra)
     sent = [r for r in requests()[before:] if r["path"].startswith(f"/{pid}/")]
@@ -330,8 +349,8 @@ def test_paid_models_of_other_providers_never_sent_or_listed(fake, source, pid):
     run(BIN[2], guarded, hs, ["run", "--standalone", "-m", f"{pid}-free/{free}", cs.PONG_PROMPT], extra)
     ours = [r for r in requests()[before:] if r["path"].startswith(f"/{pid}free/")]
     print(f"\n  {pid}/{source}: {paid[0]} refused {RUNS} of {RUNS} ({said[0]}); without the guard sent {len(sent)}; "
-          f"{pid}/ models listed in the guarded folder in {RUNS} listings: {len(listed)}; free model through ours: "
+          f"listings with {pid}/ models in the guarded folder: {sum(1 for x in listed if x)} of {RUNS}; free model through ours: "
           f"{len(ours)} request(s)")
     assert sent, f"{pid}/{source}: the key never reached OpenCode, so the refusals above prove nothing"
-    assert not listed, f"{pid}/{source}: models of OpenCode's own provider listed: {listed[:3]}"
+    report_listed(f"{pid}/{source}", sum(1 for x in listed if x), RUNS)
     assert ours and all(r["model"] == free for r in ours), ours[:2]

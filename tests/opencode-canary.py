@@ -25,6 +25,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import urllib.request
 import zipfile
 
@@ -39,15 +40,26 @@ SAFETY_CFG = {          # the same rules the setup gives the helper; v1 format, 
                             "del *": "deny"}},
 }
 fails = 0
+inconclusive = 0
+FREE_LIMIT = "free usage limit reached"   # OpenCode's free models refusing this computer's address for today
 GUARD_CHECKS = 15   # tests in course-setup/test_v2_money_guard.py that run without OpenCode 1.x
 
 
-def say(ok: bool | None, what: str, detail: str = "") -> None:
-    global fails
-    tag = "PASS" if ok else ("SKIP" if ok is None else "FAIL")
-    if ok is False:
+def say(ok: bool | None, what: str, detail: str = "", unsure: bool = False) -> None:
+    """unsure: the check could not decide (e.g. this computer's free allowance is used up): INCONCLUSIVE, which is
+    never a pass and never a FAIL; the run ends with exit 2 and is repeated when the allowance is back."""
+    global fails, inconclusive
+    tag = "INCONCLUSIVE" if unsure else ("PASS" if ok else ("SKIP" if ok is None else "FAIL"))
+    if unsure:
+        inconclusive += 1
+    elif ok is False:
         fails += 1
     print(f"{tag}  {what}" + (f"  ({detail})" if detail else ""), flush=True)
+
+
+def allowance_used_up(answered: list[str], outs: list[str]) -> bool:
+    """True only when nothing answered and EVERY model said "Free usage limit reached" (one other error is a FAIL)."""
+    return not answered and bool(outs) and all(FREE_LIMIT in o.lower() for o in outs)
 
 
 def vtuple(v: str) -> tuple[int, ...]:
@@ -149,14 +161,20 @@ def check_version(version: str) -> None:
     # every model in lib/free-ai.json must still exist: a withdrawn one (glm-5.3-flash-free, 2026-11) went unnoticed
     say(not gone and bool(pref), f"{version}: every preferred free model in lib/free-ai.json is still listed",
         f"withdrawn: {', '.join(gone)}" if gone else ", ".join(pref))
-    answered = []
+    answered, outs = [], []
     for m in (pref or free)[:3]:
         c, o = run(exe, ["run", "--standalone", "-m", m, "Reply with exactly the word PONG"], work)
+        outs.append(o)
         if "PONG" in o:
             answered.append(m)
         else:
             print(f"      {m}: {' | '.join(l for l in o.splitlines() if re.search('error|unavailable|support|limit', l, re.I))[:240]}")
-    say(bool(answered), f"{version}: a free model answers", ", ".join(answered) or "none answered")
+    # d-799a0c: every model refusing with "Free usage limit reached" is this computer's used-up allowance, not a
+    # withdrawn model: INCONCLUSIVE (repeat later or from another network), never PASS
+    used_up = allowance_used_up(answered, outs)
+    say(bool(answered), f"{version}: a free model answers",
+        "this computer's free allowance is used up ('Free usage limit reached' from every model); repeat when it is "
+        "back" if used_up else (", ".join(answered) or "none answered"), unsure=used_up)
     if answered:
         say(answered[0] == (pref or free)[0], f"{version}: the course's first choice answers",
             f"first that answered: {answered[0]}")
@@ -180,17 +198,32 @@ def check_version(version: str) -> None:
     if guard.is_file() and vtuple(version) >= (2, 0, 0):
         # 15 checks (OpenRouter, Groq, Google, NVIDIA x settings/env/sign-in keys, ...), each ~20-60 s: two tries per
         # check instead of three keeps one version under the time limit (three took 9-15 min, over the old 900 s)
-        os.environ.update(MS_TEST_OPENCODE=str(exe), MS_TEST_GUARD_RUNS=os.environ.get("MS_TEST_GUARD_RUNS", "2"))
+        listed_log = pathlib.Path(tempfile.mkdtemp(prefix="ms-canary-")) / "listed.jsonl"
+        os.environ.update(MS_TEST_OPENCODE=str(exe), MS_TEST_GUARD_RUNS=os.environ.get("MS_TEST_GUARD_RUNS", "2"),
+                          MS_TEST_GUARD_LISTED_LOG=str(listed_log))
         try:
-            c, o = run(pathlib.Path(sys.executable), ["-m", "pytest", "-q", "-rs", str(guard)], ROOT, 1500)
+            c, o = run(pathlib.Path(sys.executable), ["-m", "pytest", "-q", "-rsf", str(guard)], ROOT, 1500)
         finally:
             os.environ.pop("MS_TEST_OPENCODE", None)
+            os.environ.pop("MS_TEST_GUARD_LISTED_LOG", None)
+        # listings (d-d6c1f0, partly fixed): OpenCode 2.4.4 now and then lists paid models in the guarded folder; owner
+        # decision 2026-12-04: a measured WARN, never a PASS or a FAIL (the refusals above stay hard failures)
+        cases = [json.loads(x) for x in listed_log.read_text(encoding="utf-8").splitlines()] if listed_log.exists() else []
+        shutil.rmtree(listed_log.parent, ignore_errors=True)
+        leaky = [f"{x['case']} {x['leaking']}/{x['listings']}" for x in cases if x["leaking"]]
+        total = sum(x["listings"] for x in cases)
+        print(f"WARN  {version}: guarded listings that showed paid models: {sum(x['leaking'] for x in cases)} of {total}"
+              + (f"  ({', '.join(leaky)})" if leaky else "") if cases else
+              f"WARN  {version}: guarded listings not measured (no listing results)", flush=True)
         last = o.strip().splitlines()[-1] if o.strip() else ""
         # a skip is not a pass (a green result from nothing): every v2 check must really run and pass (only the
         # OpenCode 1.x check may skip here)
         m = re.search(r"(\d+) passed", last)
         say(c == 0 and m is not None and int(m.group(1)) >= GUARD_CHECKS,
-            f"{version}: paid OpenRouter, Groq, Google and NVIDIA models hidden and refused", last)
+            f"{version}: paid OpenRouter, Groq, Google and NVIDIA models refused when used", last)
+        for line in o.splitlines():   # which checks failed, with pytest's one-line reason
+            if line.startswith("FAILED "):
+                print("      " + line[:400], flush=True)
     sw = ROOT / "tests" / "free-ai-switch" / "run.sh"
     bash = shutil.which("bash") if os.name != "nt" else r"C:\Program Files\Git\bin\bash.exe"
     if sw.is_file() and bash and pathlib.Path(bash).exists():
@@ -226,8 +259,8 @@ def main() -> int:
         check_version(newest)
     if minimum:
         check_upstream(minimum)
-    print(f"\nRESULT fail={fails}")
-    return fails
+    print(f"\nRESULT fail={fails}" + (f" inconclusive={inconclusive}" if inconclusive else ""))
+    return 1 if fails else (2 if inconclusive else 0)
 
 
 if __name__ == "__main__":
