@@ -257,3 +257,7 @@ Open work for this project, one line per item: severity, urgency, value, size, t
 ## Release and tests
 
 - [ ] [LOW · later · val:low · S · sonnet-medium] Release gate 0.65 (hosting hygiene) treats lib/ shell scripts as web files and FAILs robots/favicon for this repo, which has no website; ask the shared check to skip non-web repos (src: hosting-hygiene-check.py --if-touched origin/HEAD..HEAD) ^d-499bd7
+
+## Mac and Linux setup
+
+- [ ] [LOW · later · val:low · S · sonnet-medium] setup-mac.sh add_path creates ~/.bash_profile when missing; a login bash then skips ~/.profile (on Linux/Codespace that file sources ~/.bashrc). Only append to files that exist, or create ~/.bash_profile that sources ~/.profile (src: setup-mac.sh add_path) ^d-9aba29

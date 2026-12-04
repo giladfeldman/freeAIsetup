@@ -574,8 +574,7 @@ gatekeeper_note() { # $1 = a downloaded app or installer package, $2 = execute (
   # source=Notarized Developer ID"; an unsigned app was "rejected" (exit 3). Any other answer (no spctl, an error)
   # is only logged: it says nothing about the file.
   local out rc; out="$(spctl --assess --type "$2" -v "$1" 2>&1)"; rc=$?
-  echo "Gatekeeper check ($2) of $1: exit $rc: $out" | tr '
-' ' ' >> "$LOG_FILE"; echo >> "$LOG_FILE"
+  echo "Gatekeeper check ($2) of $1: exit $rc: $out" | tr '\n' ' ' >> "$LOG_FILE"; echo >> "$LOG_FILE"
   case "$rc:$out" in
     (3:*rejected*) say "  macOS's security check (Gatekeeper) rejected $(basename "$1"): it was not installed. The download may be damaged or not from its maker; run the setup again later or on another network."
       return 1 ;;
