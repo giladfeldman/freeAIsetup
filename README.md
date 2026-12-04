@@ -131,6 +131,9 @@ scheduled task, no background check, no program that starts with the computer.
   and a shell start-up file it created (`~/.zprofile`, `~/.bash_profile`), so the uninstall removes them; the start-up
   file only once it holds nothing else. When OpenCode is removed, the free-AI add-on the pack put in a kept course folder
   (`.opencode/plugins/free-ai-switch.js`) is removed too, but only if the student never changed it.
+  A tool whose install failed or was cut off (for example after the 10-minute limit) can leave a half-installed folder; the
+  setup records a folder that was not there before and the uninstall removes it. R package downloads wait up to 15 minutes each
+  (the whole R package step up to one hour), so a slow Wi-Fi no longer ends the step early.
 - **Opened inside the zip (Windows):** if `install-windows.cmd` is double-clicked inside `metascience-setup.zip`
   without unpacking it, it finds the zip (Downloads, Desktop, Documents, OneDrive), unpacks it into a new folder next
   to it (never over an existing one) and starts the setup from there; if it cannot find the zip, it explains how to

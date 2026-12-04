@@ -289,6 +289,7 @@ and its add-ons, the website tools, Codex, Claude Code, and the AI assistant wit
   key first if you want to use it again.
 - If the setup added a line to R's `.Renviron` file so that R uses Quarto's pandoc, the uninstall takes those two lines
   out again once Quarto's folder is gone (a copy of the file is kept next to it, ending `.metascience-backup`).
+- If an install failed or was cut off and left a half-installed folder that was not there before, the uninstall removes that folder too.
 
 # Part 6 — Optional: publish a tool as a website
 
