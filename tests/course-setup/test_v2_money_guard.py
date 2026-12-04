@@ -10,6 +10,9 @@ fake server is the leak:
   is refused by OpenCode itself ("Model unavailable"), each of RUNS times, and no request reaches the fake server;
   our provider lists exactly the free models, and a free one reaches the fake server with the key;
   OpenCode 1.x (when its binary is there): the same settings still show only the whitelisted free models.
+The same for Groq, Google and NVIDIA (d-1716fb): their own providers are switched off too, a paid model named with -m
+is refused for each key source and never reaches the fake service, none is listed (d-d6c1f0), and a free model reaches
+the fake service through our "<id>-free" provider.
 
 OpenCode 2 loads its model catalogue on only some calls (a listing without it shows no OpenRouter at all, d-115565), so
 a listing or a refusal counts only right after the control showed the catalogue: control_lists_paid() is asked again
@@ -133,6 +136,7 @@ def folder(h: pathlib.Path, name: str, cfg: dict) -> pathlib.Path:
 def guarded_cfg(key_ref: str | None, url: str) -> dict:
     """The course's money guard (cs.money_guard), with both OpenRouter addresses moved to the fake one."""
     cfg = cs.money_guard(key_ref, FREE)
+    cfg["disabled_providers"] = cs.v2_disabled_providers()   # as lib/course_setup.write_config gives OpenCode 2
     cfg.setdefault("provider", {}).setdefault("openrouter", {}).setdefault("options", {})["baseURL"] = f"{url}/or/v1"
     if "providers" in cfg:
         cfg["providers"][cs.OPENROUTER_FREE_ID]["settings"]["baseURL"] = f"{url}/orfree/v1"
@@ -208,11 +212,16 @@ def test_paid_model_never_reaches_openrouter(setup, source):
     before = len(requests())
     run(BIN[2], control, hs, ["run", "--standalone", "-m", paid[0], cs.PONG_PROMPT], extra)
     sent = [r for r in requests()[before:] if r["path"].startswith("/or/")]
-    listed = [m for m in run(BIN[2], guarded, hs, ["models", "--standalone"], extra).split()
-              if m.startswith("openrouter/") and not m.endswith(":free")]
+    # d-d6c1f0: no paid model is listed either, each listing counted only right after the control listed them
+    listed = []
+    for _ in range(RUNS):
+        assert control_lists_paid(), f"{source}: the catalogue never loaded; an empty listing would prove nothing"
+        listed += [m for m in run(BIN[2], guarded, hs, ["models", "--standalone"], extra).split()
+                   if m.startswith("openrouter/") and not m.endswith(":free")]
     print(f"\n  {source}: {RUNS} of {RUNS} refused before sending ({said[0]}); without the guard sent "
-          f"{len(sent)} request(s); paid OpenRouter models still LISTED in the guarded folder: {len(listed)}")
+          f"{len(sent)} request(s); paid OpenRouter models LISTED in the guarded folder in {RUNS} listings: {len(listed)}")
     assert sent, f"{source}: the key never reached OpenCode, so the refusals above prove nothing"
+    assert not listed, f"{source}: paid models listed: {listed[:3]}"
 
 
 def test_our_provider_lists_exactly_the_free_models(setup):
@@ -243,7 +252,9 @@ def test_free_model_reaches_openrouter_with_the_key(setup):
 def test_opencode_1_reads_the_same_settings(setup):
     _h, url, _requests, ref, _control, _paid, _again = setup
     h1 = pathlib.Path(tempfile.mkdtemp(prefix="ms-v1guard-"))   # its own home: OpenCode 2 had used the other one
-    guarded = folder(h1, "guarded", guarded_cfg(ref, url))
+    cfg = guarded_cfg(ref, url)
+    cfg["disabled_providers"] = list(cs.DISABLED_PROVIDERS)   # what write_config gives OpenCode 1.x
+    guarded = folder(h1, "guarded", cfg)
     try:
         ors: list[str] = []
         for _ in range(3):   # the first listing in a fresh home can come before the catalogue is fetched
@@ -255,3 +266,72 @@ def test_opencode_1_reads_the_same_settings(setup):
     print(f"\n  OpenCode 1.x in the same folder: {len(ors)} OpenRouter models, all free: {all(m.endswith(':free') for m in ors)}")
     assert ors and all(m.endswith(":free") for m in ors), ors[:5]
     assert {m.split("/", 1)[1] for m in ors} <= set(FREE)
+
+
+# ------------------------------------------------------------------ Groq, Google and NVIDIA (d-1716fb, d-d6c1f0)
+ENV_KEY = {"groq": "GROQ_API_KEY", "google": "GEMINI_API_KEY", "nvidia": "NVIDIA_API_KEY"}
+
+
+@pytest.mark.parametrize("source", ["settings", "env", "signin"])
+@pytest.mark.parametrize("pid", list(ENV_KEY))
+def test_paid_models_of_other_providers_never_sent_or_listed(fake, source, pid):
+    """Control: OpenCode's own provider with the key lists the provider's models from its catalogue, and naming one
+    that is not on the course's free list sends it to the fake service. Guarded (the course settings): the same model
+    is refused before sending, every time; no model of OpenCode's own provider is listed; a free model goes through
+    our provider to the fake service, with the model's name unchanged."""
+    h0, url, requests = fake
+    hs = h0 / f"other-{pid}-{source}"
+    key = hs / f"{pid}.key"
+    hs.mkdir(parents=True, exist_ok=True)
+    key.write_text(f"{pid}-test-not-a-real-key", encoding="utf-8")
+    ref = "{file:" + key.as_posix() + "}"
+    extra = {ENV_KEY[pid]: f"{pid}-test-not-a-real-key"} if source == "env" else {}
+    if source == "signin":
+        a = hs / ".local" / "share" / "opencode"
+        a.mkdir(parents=True, exist_ok=True)
+        (a / "auth.json").write_text(json.dumps({pid: {"type": "api", "key": f"{pid}-test-signin"}}))
+    opts = {"apiKey": ref} if source == "settings" else {}
+    control = folder(hs, "control", {"provider": {pid: {"options": {**opts, "baseURL": f"{url}/{pid}/v1"}}}})
+    v1, v2 = cs.free_provider(pid, ref)
+    v1["options"]["baseURL"] = f"{url}/{pid}/v1"
+    v2["settings"]["baseURL"] = f"{url}/{pid}free/v1"
+    cfg = {"policies": cs.deny_policies(), "providers": {f"{pid}-free": v2},
+           "disabled_providers": cs.v2_disabled_providers()}   # as lib/course_setup.write_config gives OpenCode 2
+    if source == "settings":
+        cfg["provider"] = {pid: v1}
+    guarded = folder(hs, "guarded", cfg)
+
+    def control_paid() -> list[str]:
+        for _ in range(TRIES):
+            got = [m for m in run(BIN[2], control, hs, ["models", "--standalone"], extra).split()
+                   if m.startswith(pid + "/") and m.split("/", 1)[1] not in cs.FREE_MODELS[pid]]
+            if got:
+                return got
+        return []
+    paid = control_paid()
+    assert paid, f"{pid}/{source}: the control lists no paid model (the test would prove nothing)"
+    said, listed = [], []
+    for _ in range(RUNS):
+        assert control_paid(), f"{pid}/{source}: the catalogue never loaded; a refusal would prove nothing"
+        before = len(requests())
+        out = run(BIN[2], guarded, hs, ["run", "--standalone", "-m", paid[0], cs.PONG_PROMPT], extra)
+        said.append((out.strip().splitlines() or [""])[-1])
+        leaked = [r for r in requests()[before:] if r["path"].startswith(f"/{pid}/")]
+        assert not leaked, f"{pid}/{source}: a request reached the service: {leaked[:2]}"
+        assert "model unavailable" in out.lower(), out[-300:]
+        assert control_paid(), f"{pid}/{source}: the catalogue never loaded; an empty listing would prove nothing"
+        listed += [m for m in run(BIN[2], guarded, hs, ["models", "--standalone"], extra).split()
+                   if m.startswith(pid + "/")]
+    before = len(requests())   # control of the control: without the guard the same key source does send
+    run(BIN[2], control, hs, ["run", "--standalone", "-m", paid[0], cs.PONG_PROMPT], extra)
+    sent = [r for r in requests()[before:] if r["path"].startswith(f"/{pid}/")]
+    free = cs.FREE_MODELS[pid][0]
+    before = len(requests())
+    run(BIN[2], guarded, hs, ["run", "--standalone", "-m", f"{pid}-free/{free}", cs.PONG_PROMPT], extra)
+    ours = [r for r in requests()[before:] if r["path"].startswith(f"/{pid}free/")]
+    print(f"\n  {pid}/{source}: {paid[0]} refused {RUNS} of {RUNS} ({said[0]}); without the guard sent {len(sent)}; "
+          f"{pid}/ models listed in the guarded folder in {RUNS} listings: {len(listed)}; free model through ours: "
+          f"{len(ours)} request(s)")
+    assert sent, f"{pid}/{source}: the key never reached OpenCode, so the refusals above prove nothing"
+    assert not listed, f"{pid}/{source}: models of OpenCode's own provider listed: {listed[:3]}"
+    assert ours and all(r["model"] == free for r in ours), ours[:2]

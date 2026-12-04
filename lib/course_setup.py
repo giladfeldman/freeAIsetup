@@ -61,14 +61,37 @@ OPENROUTER_FREE_ID = "openrouter-free"
 OPENROUTER_API = "https://openrouter.ai/api/v1"
 # providers OpenCode must never offer in the course folder: Copilot would use (and show) a Codespace's GITHUB_TOKEN
 DISABLED_PROVIDERS = ["github-copilot"]
+# OpenCode's own providers that also list paid models, whatever way the key arrives (the settings, an environment
+# variable such as GROQ_API_KEY, or a sign-in in OpenCode): switched off with a "policies" deny in the course and helper
+# folders. The free models come through providers of our own ("<id>-free") that list only them. OpenCode 2 gets
+# "disabled_providers" for them too (v2_disabled_providers): local probes 2026-12-04 on 2.4.2 with fake keys from the
+# environment found that the deny alone never let a paid model be used, but let OpenCode LIST them in 3 of about 150
+# listings in a shared home (0 of about 200 otherwise), and "disabled_providers" alone listed them in 3 of 6; the two
+# together listed none (d-d6c1f0). OpenCode 1.x does not get it: there it would also hide the whitelisted free models.
+GUARDED_PROVIDERS = ["openrouter", "groq", "google", "nvidia"]
 
 # Optional providers: id, display name, key page, model-name hints for the key test (first match wins)
 PROVIDERS = [
     ("openrouter", "OpenRouter", "https://openrouter.ai/keys", [":free"]),
     ("groq", "Groq", "https://console.groq.com/keys", ["gpt-oss-120b", "gpt-oss", "llama"]),
     ("google", "Google AI Studio (Gemini)", "https://aistudio.google.com/apikey", ["flash-lite", "flash"]),
-    ("nvidia", "NVIDIA (build.nvidia.com)", "https://build.nvidia.com/settings/api-keys", ["nemotron", "gpt-oss", "llama"]),
+    ("nvidia", "NVIDIA (build.nvidia.com)", "https://build.nvidia.com/settings/api-keys", ["glm-5.3-flash", "nemotron", "kimi"]),
 ]
+# The free models of each provider other than OpenRouter (whose free models are read from its price list) and the
+# address of its OpenAI-style service. Only these are offered; lib/free-ai.json replaces them (load_free_ai).
+FREE_MODELS = {
+    "groq": ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"],
+    "google": ["gemini-3.8-flash", "gemini-4-hydrogen", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemma-4-31b-it",
+               "gemma-4-26b-a4b-it"],
+    "nvidia": ["moonshotai/kimi-k3.1-pro", "z-ai/glm-5.3-flash", "nvidia/nemotron-3-ultra-550b-a55b",
+               "minimaxai/minimax-m3.1-flash", "nvidia/nemotron-3.5-super-vl-120b-a12b", "stepfun-ai/step-5-preview",
+               "poolside/laguna-xs-2.1"],
+}
+PROVIDER_API = {
+    "groq": "https://api.groq.com/openai/v1",
+    "google": "https://generativelanguage.googleapis.com/v1beta/openai",
+    "nvidia": "https://integrate.api.nvidia.com/v1",
+}
 # The add-on in the course folder (.opencode/plugins/free-ai-switch.js) reads this: the free models from the
 # student's own accounts that answered the setup's test, best first.
 FALLBACK_FILE = pathlib.Path.home() / ".config" / "metascience" / "free-ai-fallback.json"
@@ -106,12 +129,21 @@ def free_ai_problems(doc) -> list[str]:
             bad.append(f"{pid}: hints must be a non-empty list")
         if pid == "openrouter" and h != [":free"]:
             bad.append("openrouter: only its :free models may be used")
+        if pid != "openrouter":
+            fm = pr.get("free_models")
+            if not isinstance(fm, list) or not fm or not all(isinstance(x, str) and re.match(r"^[\w.:/-]{1,80}$", x)
+                                                             for x in fm):
+                bad.append(f"{pid}: free_models must be a non-empty list of model ids (only these are offered)")
+            elif isinstance(h, list) and not any(x in m for x in h for m in fm):
+                bad.append(f"{pid}: no hint matches one of its free_models")
+            if not str(pr.get("api", "")).startswith("https://"):
+                bad.append(f"{pid}: api must be an https address")
     return bad
 
 
 def load_free_ai() -> None:
     """Replace the built-in lists with lib/free-ai.json when that file passes free_ai_problems."""
-    global DEFAULT_MODEL_PREFERENCE, EU_UNAVAILABLE, WITHDRAWN, PROVIDERS
+    global DEFAULT_MODEL_PREFERENCE, EU_UNAVAILABLE, WITHDRAWN, PROVIDERS, FREE_MODELS, PROVIDER_API
     try:
         doc = json.loads(FREE_AI_FILE.read_text(encoding="utf-8"))
     except Exception:
@@ -122,6 +154,8 @@ def load_free_ai() -> None:
     EU_UNAVAILABLE = [m for m in doc.get("opencode_free_eu_unavailable", []) if isinstance(m, str)]
     WITHDRAWN = [m for m in doc.get("opencode_free_withdrawn", []) if isinstance(m, str)]
     PROVIDERS = [(p["id"], p.get("name") or p["id"], p["key_page"], list(p["hints"])) for p in doc["providers"]]
+    FREE_MODELS = {p["id"]: list(p["free_models"]) for p in doc["providers"] if p["id"] != "openrouter"}
+    PROVIDER_API = {p["id"]: p["api"] for p in doc["providers"] if p["id"] != "openrouter"}
 
 
 load_free_ai()
@@ -233,11 +267,11 @@ def oc(sub: list[str], rest: list[str] = (), logs: bool = False) -> list[str]:
 def list_models(provider: str, cwd: pathlib.Path, record=None) -> list[str]:
     """The models OpenCode offers for one provider. OpenCode 2's "models <provider>" prints its help instead, so it
     lists every provider and the lines are filtered here; 1.x takes the provider name."""
-    # OpenCode 2 in a fresh home lists a provider of ours (openrouter-free) only from its 3rd listing on: it sets the
+    # OpenCode 2 in a fresh home lists a provider of ours (openrouter-free, groq-free, ...) only from its 3rd listing on: it sets the
     # provider up in the background (measured 2026-11-30: 0, 0, 10, 10 models). An empty list is asked again, twice.
     # Re-measured 2026-11-30 (review, fresh home, 2.4.2): 0,0,0,10,10,0,10,0, so three listings can all be empty
     # (the test_openrouter_whitelist run failed 3 of 3); our own provider gets up to 8 listings, any other 3.
-    for _ in range(8 if provider == OPENROUTER_FREE_ID else 3):
+    for _ in range(8 if provider.endswith("-free") else 3):
         code, out = sh(oc(["models"]) if oc_major() >= 2 else ["opencode", "models", provider], cwd=cwd, timeout=120)
         mine = [ln.strip() for ln in out.splitlines() if ln.strip().startswith(provider + "/")]
         if mine or code != 0:
@@ -285,10 +319,22 @@ def free_model(log=print, record=None) -> tuple[str | None, list[str]]:
     return None, listed
 
 
+def is_free_model(m: str) -> bool:
+    """True for a model the course may use from a student's key: OpenRouter's ":free" ones, and for the other
+    providers (theirs, or ours named "<id>-free") only the models on the course's free list."""
+    prov, _, mid = m.partition("/")
+    base = prov[:-5] if prov.endswith("-free") else prov
+    if base == "openrouter":
+        return m.endswith(":free")
+    if base in FREE_MODELS:
+        return mid in FREE_MODELS[base]
+    return False
+
+
 def pick(models: list[str], hints: list[str]) -> str | None:
-    # OpenRouter also lists paid models: only ever use its free ones (":free"), never fall back to another model
-    if any(m.startswith(("openrouter/", OPENROUTER_FREE_ID + "/")) for m in models):
-        models = [m for m in models if m.endswith(":free")]
+    # every provider also lists paid models (OpenRouter, Groq, Google, NVIDIA): only ever use the free ones, never fall
+    # back to another model
+    models = [m for m in models if is_free_model(m)]
     for h in hints:
         for m in models:
             if h in m:
@@ -297,9 +343,9 @@ def pick(models: list[str], hints: list[str]) -> str | None:
 
 
 def catalog_id(pid: str) -> str:
-    """The provider name OpenCode shows in the course folder: OpenRouter's free models come through our own provider
-    with OpenCode 2 (its built-in one is switched off there)."""
-    return OPENROUTER_FREE_ID if pid == "openrouter" and oc_major() >= 2 else pid
+    """The provider name OpenCode shows in the course folder: with OpenCode 2 the free models of OpenRouter, Groq, Google
+    and NVIDIA come through providers of our own ("<id>-free"; OpenCode's built-in ones are switched off there)."""
+    return f"{pid}-free" if pid in GUARDED_PROVIDERS and oc_major() >= 2 else pid
 
 
 def _all_zero(pricing) -> bool:
@@ -354,7 +400,7 @@ def money_guard(key_ref: str | None, free: dict[str, dict]) -> dict:
       paid or free, is not in it until the setup runs again and checks its price;
     - "provider": OpenCode 1.x ignores the two above and shows only the "whitelist" (OpenCode 2 ignores the whitelist).
     Proven with OpenCode 2.4.2: tests/course-setup/test_v2_money_guard.py (a paid model named with -m is refused)."""
-    cfg: dict = {"policies": [{"action": "provider.use", "resource": "openrouter", "effect": "deny"}]}
+    cfg: dict = {"policies": deny_policies()}
     if key_ref:
         cfg["provider"] = {"openrouter": {"options": {"apiKey": key_ref}, "whitelist": sorted(free)}}
         if free:
@@ -364,6 +410,32 @@ def money_guard(key_ref: str | None, free: dict[str, dict]) -> dict:
                 "settings": {"baseURL": OPENROUTER_API, "apiKey": key_ref},
                 "models": {mid: free[mid] for mid in sorted(free)}}}
     return cfg
+
+
+def v2_disabled_providers() -> list[str]:
+    """The providers the course folder switches off with "disabled_providers" on OpenCode 2 (see GUARDED_PROVIDERS)."""
+    return list(DISABLED_PROVIDERS) + list(GUARDED_PROVIDERS)
+
+
+def deny_policies() -> list[dict]:
+    """OpenCode 2 switches off its own providers that list paid models (GUARDED_PROVIDERS), also when the key comes from
+    an environment variable or a sign-in in OpenCode itself."""
+    return [{"action": "provider.use", "resource": pid, "effect": "deny"} for pid in GUARDED_PROVIDERS]
+
+
+def free_provider(pid: str, key_ref: str) -> tuple[dict, dict]:
+    """The course settings for a Groq, Google or NVIDIA key, showing only that provider's free models:
+    - for OpenCode 1.x: its own provider with the key and a "whitelist" of the free models;
+    - for OpenCode 2 (which ignores the whitelist and whose own provider is switched off, deny_policies): a provider of
+      ours, "<id>-free", that lists only the free models.
+    Proven with OpenCode 2: tests/course-setup/test_v2_money_guard.py (a paid model named with -m is refused)."""
+    free = FREE_MODELS[pid]
+    v1 = {"options": {"apiKey": key_ref}, "whitelist": list(free)}
+    name = dict((p, n) for p, n, _u, _h in PROVIDERS).get(pid, pid)
+    v2 = {"package": "@opencode/ai/providers/openai-compatible", "name": f"{name} (free models only)",
+          "settings": {"baseURL": PROVIDER_API[pid], "apiKey": key_ref},
+          "models": {m: {"capabilities": {"tools": True, "input": ["text"], "output": ["text"]}} for m in free}}
+    return v1, v2
 
 
 def global_opencode_config() -> pathlib.Path:
@@ -538,10 +610,15 @@ def write_config(course: pathlib.Path, log=print) -> pathlib.Path:
             if pid == "openrouter":
                 # OpenCode shows only OpenRouter's free models (363 -> 12 on 2026-11-10); a paid OpenRouter model then
                 # cannot even be chosen, also by a student who has bought credits
+                own = guard.get("providers", {})
                 guard = money_guard(ref, openrouter_free_list(course, ref, log))
                 providers[pid] = guard.pop("provider")["openrouter"]
-            else:
-                providers[pid] = {"options": {"apiKey": ref}}
+                guard["providers"] = {**own, **guard.get("providers", {})}
+            elif pid in FREE_MODELS and pid in PROVIDER_API:
+                # only the provider's free models, as for OpenRouter (d-1716fb)
+                providers[pid], guard.setdefault("providers", {})[f"{pid}-free"] = free_provider(pid, ref)
+    if not guard.get("providers"):
+        guard.pop("providers", None)
     if providers:
         cfg["provider"] = providers
     # "policies" always (a sign-in made in OpenCode itself is switched off too), "providers" with a key. OpenCode
@@ -553,8 +630,9 @@ def write_config(course: pathlib.Path, log=print) -> pathlib.Path:
     # GitHub Copilot is switched off: OpenCode 1.x offers it from the GITHUB_TOKEN every Codespace has, and its server
     # shows that token in Copilot's key field (/config/providers; 1.19.6 tested 2026-12-03, d-8bf626). The setting
     # removes both; OpenCode 2.4 accepts it without a warning. Not given to OpenCode before 1.19 (untested there).
+    # OpenCode 2 also gets the providers that list paid models (v2_disabled_providers, d-d6c1f0).
     if not oc_refuses_new_keys():
-        cfg["disabled_providers"] = list(DISABLED_PROVIDERS)
+        cfg["disabled_providers"] = v2_disabled_providers() if oc_major() >= 2 else list(DISABLED_PROVIDERS)
     target = course / "opencode.json"
     if target.exists():
         shutil.copyfile(target, target.with_suffix(".json.bak"))

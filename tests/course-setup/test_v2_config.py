@@ -503,8 +503,8 @@ SAID_403_TEXT = "> build · openai/gpt-oss-120b\nError: Provider request failed 
 SAID_401 = "> build · openai/gpt-oss-120b\nError: Invalid API Key"
 SAID_DEAD_PROXY = ("! retrying (attempt 11): ECONNREFUSED: Unable to connect. Is the computer able to access the url?\n"
                    "Error: ECONNREFUSED: Unable to connect. Is the computer able to access the url?")
-KEY_MODELS = {"openrouter": "openrouter-free/google/gemma-4-31b-it:free", "groq": "groq/openai/gpt-oss-120b",
-              "google": "google/gemini-2.5-flash-lite", "nvidia": "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b"}
+KEY_MODELS = {"openrouter": "openrouter-free/google/gemma-4-31b-it:free", "groq": "groq-free/openai/gpt-oss-120b",
+              "google": "google-free/gemini-3.5-flash-lite", "nvidia": "nvidia-free/z-ai/glm-5.3-flash"}
 PROXY_VARS = ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy")
 
 
@@ -585,3 +585,86 @@ def test_no_answer_note_names_a_dead_proxy(cs, monkeypatch, tmp_path, no_proxy):
 
 def test_ai_step_access_denied_is_a_refusal(cs):
     assert "refuse this network or region" in cs.ai_hint("Error: Provider request failed with HTTP 403: Access denied", False)
+
+
+# ------------------------------------------------------------------ only the free models of Groq, Google and NVIDIA (d-1716fb)
+OTHERS = ("groq", "google", "nvidia")
+
+
+def test_the_course_list_passes_its_own_checks_and_names_free_models(cs):
+    doc = json.loads((ROOT / "lib" / "free-ai.json").read_text(encoding="utf-8"))
+    assert cs.free_ai_problems(doc) == []
+    for pid in OTHERS:
+        assert cs.FREE_MODELS[pid] and cs.PROVIDER_API[pid].startswith("https://")
+    assert not any("mistral" in m.lower() for ms in cs.FREE_MODELS.values() for m in ms)
+
+
+@pytest.mark.parametrize("broken,why", [
+    ({"free_models": []}, "free_models"), ({"free_models": None}, "free_models"),
+    ({"api": "http://x"}, "api must be"), ({"hints": ["no-such"]}, "no hint matches")])
+def test_a_list_without_free_models_is_refused(cs, broken, why):
+    doc = json.loads((ROOT / "lib" / "free-ai.json").read_text(encoding="utf-8"))
+    for pr in doc["providers"]:
+        if pr["id"] == "groq":
+            pr.update(broken)
+    assert any(why in p for p in cs.free_ai_problems(doc))
+
+
+@pytest.mark.parametrize("version", ["opencode v2.4.4", "1.19.6"])
+def test_every_saved_key_shows_only_free_models(cs, monkeypatch, tmp_path, version):
+    cs._OC_MAJOR = None
+    monkeypatch.setattr(cs, "sh", FakeOpenCode(version=version, answers={"opencode/deepseek-v4.1-flash-free": PONG}))
+    for pid in ("openrouter",) + OTHERS:
+        cs.save_key(pid, f"{pid}-test-not-a-real-key")
+    cfg = json.loads(cs.write_config(tmp_path / "course", log=lambda m: None).read_text(encoding="utf-8"))
+    cs._OC_MAJOR = None
+    assert "not-a-real-key" not in json.dumps(cfg)
+    for pid in ("openrouter",) + OTHERS:   # OpenCode 2: the built-in providers are switched off
+        assert {"action": "provider.use", "resource": pid, "effect": "deny"} in cfg["policies"]
+        # and hidden from the model list on OpenCode 2 only (on 1.x it would hide the whitelisted free models too)
+        assert (pid in cfg["disabled_providers"]) is version.startswith("opencode v2")
+    assert "github-copilot" in cfg["disabled_providers"]
+    for pid in OTHERS:
+        assert cfg["provider"][pid]["whitelist"] == cs.FREE_MODELS[pid]                 # OpenCode 1.x's guard
+        own = cfg["providers"][f"{pid}-free"]                                            # OpenCode 2's own provider
+        assert list(own["models"]) == cs.FREE_MODELS[pid]
+        assert own["settings"]["baseURL"] == cs.PROVIDER_API[pid] and own["settings"]["apiKey"].startswith("{file:")
+        assert all(m["capabilities"]["tools"] for m in own["models"].values())
+    assert list(cfg["providers"]["openrouter-free"]["models"]) == list(OR_FREE)
+
+
+def test_without_keys_all_four_are_switched_off(cs, monkeypatch, tmp_path):
+    monkeypatch.setattr(cs, "sh", FakeOpenCode(answers={"opencode/deepseek-v4.1-flash-free": PONG}))
+    cfg = json.loads(cs.write_config(tmp_path / "course", log=lambda m: None).read_text(encoding="utf-8"))
+    assert {p["resource"] for p in cfg["policies"] if p["effect"] == "deny"} >= {"openrouter", "groq", "google", "nvidia"}
+    assert "providers" not in cfg and "provider" not in cfg
+
+
+def test_opencode_before_1_19_gets_only_the_whitelists(cs, monkeypatch, tmp_path):
+    cs._OC_MAJOR = None
+    monkeypatch.setattr(cs, "sh", FakeOpenCode(version="1.18.11", answers={"opencode/deepseek-v4.1-flash-free": PONG}))
+    for pid in OTHERS:
+        cs.save_key(pid, "test-not-a-real-key")
+    cfg = json.loads(cs.write_config(tmp_path / "course", log=lambda m: None).read_text(encoding="utf-8"))
+    cs._OC_MAJOR = None
+    assert "policies" not in cfg and "providers" not in cfg
+    assert all(cfg["provider"][pid]["whitelist"] == cs.FREE_MODELS[pid] for pid in OTHERS)
+
+
+@pytest.mark.parametrize("pid", OTHERS)
+def test_pick_never_takes_a_paid_model_of_any_provider(cs, pid):
+    free = cs.FREE_MODELS[pid][0]
+    hints = dict((p, h) for p, _n, _u, h in cs.PROVIDERS)[pid]
+    for prov in (pid, f"{pid}-free"):
+        paid = [f"{prov}/{h}-paid-model" for h in hints]     # paid models that match every hint
+        assert cs.pick(paid, hints) is None
+        assert cs.pick(paid + [f"{prov}/{free}"], hints + [free]) == f"{prov}/{free}"
+    assert cs.pick([f"other/{free}"], [free]) is None         # an unknown provider is never used
+
+
+@pytest.mark.parametrize("version,want", [("opencode v2.4.4", "groq-free"), ("1.19.6", "groq")])
+def test_key_check_lists_our_free_provider_on_opencode_2(cs, monkeypatch, version, want):
+    cs._OC_MAJOR = None
+    monkeypatch.setattr(cs, "sh", FakeOpenCode(version=version))
+    assert cs.catalog_id("groq") == want
+    cs._OC_MAJOR = None

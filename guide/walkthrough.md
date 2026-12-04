@@ -222,6 +222,9 @@ The built-in free models are enough for the course. If they are busy, you can ad
 | Google AI Studio (Gemini) | Free tier; limits shown in AI Studio | No | You must be 18+. Never link a billing account. On the free tier your prompts may be used by Google, so never paste personal or confidential data. |
 | NVIDIA (build.nvidia.com) | Free "for prototyping" (NVIDIA Developer Program); limits shown on the site | No | Some accounts are asked for a phone number. There is no card field: paid use needs a separate company license. |
 
+OpenCode shows only the free models of each service you connect (for Groq, Google and NVIDIA, the ones on the
+course's list); the paid ones are hidden, so you cannot pick one by mistake.
+
 To add keys:
 
 - **Windows:** in PowerShell, paste: `& "$env:LOCALAPPDATA\MetaScience\pack\install-windows.cmd" -Keys`

@@ -1506,10 +1506,13 @@ function Start-Doctor {
   )
   Set-Content -LiteralPath (Join-Path $help 'SETUP-INFO.txt') -Value $info -Encoding UTF8
   $model = Free-Model
-  # OpenCode's own OpenRouter provider is switched off here as in the course folder (money guard): a key or sign-in
-  # the student saved could otherwise let the helper pick a paid model. OpenCode before 1.19 refuses "policies".
+  # OpenCode's own OpenRouter, Groq, Google and NVIDIA providers are switched off here as in the course folder (money
+  # guard): a key, environment variable or sign-in the student saved could otherwise let the helper pick a paid model.
+  # GitHub Copilot too: it would use (and show) a Codespace's GITHUB_TOKEN (d-464503). The helper uses only OpenCode's
+  # free models; "disabled_providers" hides the paid ones from its model list as well (d-d6c1f0). OpenCode before 1.19
+  # refuses both settings.
   $ocv = OpenCode-ExeVersion 'opencode'
-  $guard = if ($ocv -and ([version]$ocv -lt [version]'1.19.0')) { '' } else { ', "policies": [ { "action": "provider.use", "resource": "openrouter", "effect": "deny" } ]' }
+  $guard = if ($ocv -and ([version]$ocv -lt [version]'1.19.0')) { '' } else { ', "policies": [ ' + ((@('openrouter', 'groq', 'google', 'nvidia') | ForEach-Object { "{ `"action`": `"provider.use`", `"resource`": `"$_`", `"effect`": `"deny`" }" }) -join ', ') + ' ], "disabled_providers": [ "github-copilot", "openrouter", "groq", "google", "nvidia" ]' }
   $cfg = '{ "$schema": "https://opencode.ai/config.json", "share": "disabled", ' +
          '"permission": { "edit": "allow", "webfetch": "allow", "external_directory": "allow", "bash": { "*": "allow", "rm *": "deny", "*rm -rf*": "deny", "sudo *": "deny", "chmod *": "deny", "chown *": "deny", "dd *": "deny", "mkfs*": "deny", "diskutil *": "deny", "Remove-Item*": "deny", "del *": "deny", "rd *": "deny", "rmdir *": "deny", "format *": "deny", "reg *": "deny", "Set-ExecutionPolicy*": "deny" } }' + $guard + $(if ($model) { ", `"model`": `"$model`"" } else { '' }) + ' }'
   [IO.File]::WriteAllText((Join-Path $help 'opencode.json'), $cfg, (New-Object Text.UTF8Encoding($false)))
