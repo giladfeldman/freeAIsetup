@@ -277,7 +277,8 @@ and its add-ons, the website tools, Codex, Claude Code, and the AI assistant wit
 - It removes only what the setup installed. Programs that were on your laptop before the setup are not listed and
   are never touched.
 - Your course folder (**MetaScience**) is kept, unless you type **DELETE** when asked. Copy your work somewhere safe
-  first.
+  first. If you remove OpenCode, the free-AI add-on file the setup put in that folder is removed too (only if you did
+  not change it).
 - For programs installed for the whole computer, Windows may ask for permission and the Mac for your password.
 - Setups from before November 2026 kept no list of what they installed. Then only the course pack and the daily
   update check they added can be removed this way. Remove other programs yourself (Windows: **Settings > Apps > Installed apps**;

@@ -126,11 +126,16 @@ scheduled task, no background check, no program that starts with the computer.
   to the PATH is removed once it is empty; the sign-in folders of the website tools, Codex and Claude Code are
   removed only when the setup installed that tool and the folder did not exist before. The two lines the setup adds to
   R's `.Renviron` so that R uses Quarto's pandoc are taken out once Quarto's folder is gone (a `.metascience-backup`
-  copy of the file is kept).
+  copy of the file is kept). When OpenCode is removed, the free-AI add-on the pack put in a kept course folder
+  (`.opencode/plugins/free-ai-switch.js`) is removed too, but only if the student never changed it.
 - **Opened inside the zip (Windows):** if `install-windows.cmd` is double-clicked inside `metascience-setup.zip`
   without unpacking it, it finds the zip (Downloads, Desktop, Documents, OneDrive), unpacks it into a new folder next
   to it (never over an existing one) and starts the setup from there; if it cannot find the zip, it explains how to
-  unpack it.
+  unpack it. In both of these stops (and when a managed computer's policy forbids setup scripts) it sends the same
+  anonymous result message as the setup (no name, no log, no ID; `MS_NO_COUNT=1` switches it off).
+- **Start page in a Codespace:** it says when the automatic switch to the student's own free account is off (with the
+  reason; the built-in free models still work), and when OpenCode is too old to get the free models and could not be
+  updated (make a new Codespace).
 - **Node.js on Linux** (and on Intel Macs) comes from nodejs.org (the current 22.x, checksum-checked, in the
   student's own folder): Ubuntu's own Node.js is too old for the website tools, Codex and Claude Code. A Node.js
   already on the computer is kept as it is; when it is too old for these tools, the step says so.
