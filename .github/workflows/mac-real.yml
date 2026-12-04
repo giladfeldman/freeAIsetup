@@ -24,11 +24,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Start from a Mac without R, RStudio, Quarto or VS Code
-        run: bash tests/mac-real.sh prep
+        run: bash tests/mac-real.sh prep && /bin/bash tests/mac-real.sh bash
       - name: List what is on the Mac before the setup
         run: bash tests/mac-real.sh snap before
       - name: Run the setup, every part
-        run: bash setup-mac.sh --components=all --yes 2>&1 | tee "$OUT/setup.txt" || true
+        run: /bin/bash setup-mac.sh --components=all --yes 2>&1 | tee "$OUT/setup.txt" || true
       - name: List what is on the Mac after the setup
         if: always()
         run: bash tests/mac-real.sh snap after
@@ -43,13 +43,13 @@ jobs:
         run: bash tests/mac-real.sh gatekeeper
       - name: Remove the VS Code part alone
         if: always()
-        run: bash setup-mac.sh --uninstall --components=vscode --yes 2>&1 | tee "$OUT/uninstall-vscode.txt" || true
+        run: /bin/bash setup-mac.sh --uninstall --components=vscode --yes 2>&1 | tee "$OUT/uninstall-vscode.txt" || true
       - name: Check VS Code is gone and the rest kept
         if: always()
         run: bash tests/mac-real.sh vscode-gone
       - name: Remove everything
         if: always()
-        run: bash setup-mac.sh --uninstall --parts=all --yes --remove-course 2>&1 | tee "$OUT/uninstall-all.txt" || true
+        run: /bin/bash setup-mac.sh --uninstall --parts=all --yes --remove-course 2>&1 | tee "$OUT/uninstall-all.txt" || true
       - name: List what is on the Mac after the uninstall
         if: always()
         run: bash tests/mac-real.sh snap final

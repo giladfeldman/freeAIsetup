@@ -26,7 +26,7 @@ snap() {
   { for d in /Applications "$HOME/Applications"; do [ -d "$d" ] && ls -1 "$d" | sed "s#^#app $d/#"; done
     ls -1 /Library/Frameworks/R.framework/Versions 2>/dev/null | sed 's#^#rver #'
     if brew_on; then brew list --formula -1 2>/dev/null | sed 's#^#brew #'; brew list --cask -1 2>/dev/null | sed 's#^#cask #'; fi
-    for d in "$HOME/.local/bin" "$HOME/.local/share" "$HOME/.config" "$HOME/.vscode/extensions" "$HOME/Library/Application Support" "$HOME/.opencode/bin"; do
+    for d in "$HOME/.local/bin" "$HOME/.local/share" "$HOME/.local/state" "$HOME/.config" "$HOME/.vscode/extensions" "$HOME/Library/Application Support" "$HOME/.opencode/bin"; do
       [ -d "$d" ] && ls -1A "$d" | sed "s#^#file $d/#"; done
     ls -1A "$HOME" | sed "s#^#file $HOME/#"
     for f in .zprofile .zshrc .bash_profile .bashrc .profile; do
@@ -52,6 +52,7 @@ case "${1:-}" in
     sw_vers; uname -m; spctl --status || true
     ;;
   snap) snap > "$OUT/snap-$2.txt"; wc -l "$OUT/snap-$2.txt" ;;
+  bash) echo "bash that runs the setup: $(command -v bash): $BASH_VERSION"; /bin/bash -c 'echo "/bin/bash: $BASH_VERSION"' ;;
   record)
     cp "$T" "$OUT/installed.tsv" 2>/dev/null
     chk "installed.tsv exists" "[ -s \"\$T\" ]"
@@ -60,18 +61,27 @@ case "${1:-}" in
     echo "--- installed.tsv"; cat "$T" 2>/dev/null
     # each new thing must be a recorded target, sit under one, or be named by a recorded cask/formula/R package/add-on
     : > "$OUT/unrecorded.txt"
+    # files a recorded Homebrew cask owns (its app in /Applications): brew's own list while the cask is installed
+    : > "$OUT/cask-files.txt"
+    if brew_on; then awk -F'\t' '$2=="cask" {print $3}' "$T" | while read -r c; do brew list --cask "$c" 2>/dev/null; done > "$OUT/cask-files.txt"; fi
+    r_recorded() { grep -qE "	(pkgdir	/Library/Frameworks/R.framework|cask	r)$" "$T"; }
     while IFS= read -r line; do
       kind="${line%% *}"; item="${line#* }"
       case "$kind" in
-        brew|cask) awk -F'\t' -v n="$item" '($2=="brew"||$2=="cask") && $3==n {f=1} END {exit !f}' "$T" ;;
-        rpkg) awk -F'\t' -v n="$item" '$2=="rpkg" && $3==n {f=1} END {exit !f}' "$T" ;;
-        rver) grep -qF "/Library/Frameworks/R.framework" "$T" ;;
+        # Homebrew renamed the R cask r -> r-app; "brew list/uninstall --cask r" still reach it (d-82e950)
+        brew|cask) n="$item"; [ "$n" = r-app ] && n=r; awk -F'\t' -v n="$n" '($2=="brew"||$2=="cask") && $3==n {f=1} END {exit !f}' "$T" ;;
+        # the packages that come with R itself go with R; the course packages are each recorded
+        rpkg) awk -F'\t' -v n="$item" '$2=="rpkg" && $3==n {f=1} END {exit !f}' "$T" \
+                || { r_recorded && [ -f "/Library/Frameworks/R.framework/Versions/Current/Resources/library/$item/DESCRIPTION" ] \
+                     && grep -qE '^Priority: (base|recommended)' "/Library/Frameworks/R.framework/Versions/Current/Resources/library/$item/DESCRIPTION"; } ;;
+        rver) r_recorded ;;
         receipt) false ;;
         pathline) grep -qE "	path	" "$T" ;;
         *) case "$item" in "$HOME/.vscode/extensions/"*)
              e="$(basename "$item" | tr 'A-Z' 'a-z' | sed -E 's/-[0-9][0-9.]*(-[a-z0-9-]+)?$//')"
              awk -F'\t' -v n="$e" '$2=="vsext" && $3==n {f=1} END {exit !f}' "$T" || grep -qF "	$HOME/.vscode" "$T" ;;
-           *) awk -F'\t' -v p="$item" '$2!="vsext" && $2!="rpkg" && $2!="path" && (p==$3 || index(p, $3"/")==1 || index($3, p"/")==1) {f=1} END {exit !f}' "$T" ;; esac ;;
+           *) awk -F'\t' -v p="$item" '$2!="vsext" && $2!="rpkg" && $2!="path" && (p==$3 || index(p, $3"/")==1 || index($3, p"/")==1) {f=1} END {exit !f}' "$T" \
+              || grep -qxF "${item#app }" "$OUT/cask-files.txt" || grep -qxF "$item" "$OUT/cask-files.txt" ;; esac ;;
       esac || echo "$line" >> "$OUT/unrecorded.txt"
     done < "$OUT/new.txt"
     # receipts: an installer package the setup ran is recorded through the folder it fills, not its receipt name
@@ -82,6 +92,9 @@ case "${1:-}" in
     # and the other way: every recorded file or folder exists
     : > "$OUT/record-missing.txt"
     while IFS=$'\t' read -r part kind target; do
+      # recorded before they exist, by design: sign-in folders the tools make at first sign-in, the setup's own
+      # keys/state folders (made later by --keys and by OpenCode)
+      case "$part:$kind:$target" in (web:*|codex:*|claude:*|core:dir:*/metascience) [ -e "$target" ] || echo "info: recorded ahead: $target"; continue ;; esac
       case "$kind" in dir|file|pkgdir|pathdir) [ -e "$target" ] || echo "$part $kind $target" >> "$OUT/record-missing.txt" ;; esac
     done < "$T"
     echo "--- recorded but not there"; cat "$OUT/record-missing.txt"
@@ -110,7 +123,9 @@ case "${1:-}" in
     chk "OpenCode kept" "zsh -lc 'command -v opencode' >/dev/null 2>&1"
     result vscode-gone ;;
   gone)
-    comm -13 "$OUT/snap-before.txt" "$OUT/snap-final.txt" | noise | grep -v '^receipt ' > "$OUT/left.txt"
+    comm -13 "$OUT/snap-before.txt" "$OUT/snap-final.txt" | noise | grep -v '^receipt ' > "$OUT/left-all.txt"
+    # kept on purpose: the uninstall's copy of a start-up file the student already had, before it took lines out
+    grep -v '\.metascience-backup$' "$OUT/left-all.txt" > "$OUT/left.txt"; grep '\.metascience-backup$' "$OUT/left-all.txt" || true
     echo "--- still on the Mac after --uninstall --parts=all (not there before the setup)"; cat "$OUT/left.txt"
     chk "the uninstall left nothing the setup added" "[ ! -s \"\$OUT/left.txt\" ]"
     comm -23 "$OUT/snap-before.txt" "$OUT/snap-final.txt" | noise > "$OUT/lost.txt"
@@ -128,7 +143,8 @@ case "${1:-}" in
     out="$(spctl --assess --type execute -v "$c" 2>&1)"; rc=$?; echo "control (unsigned app): exit $rc: $out"
     chk "control: an unsigned app is rejected (exit 3)" "[ $rc = 3 ]"
     sed -n 's/.*of \(.*\): exit \([0-9]*\): \(.*\)/\2 \1 \3/p' "$OUT/gatekeeper.txt" > "$OUT/gk-verdicts.txt"
-    chk "the setup recorded at least one verdict" "[ -s \"\$OUT/gk-verdicts.txt\" ]"
+    if [ "$(uname -m)" = x86_64 ]; then chk "the setup recorded a verdict for R, Quarto, RStudio and VS Code" "[ \"\$(grep -cE 'R-.*pkg|quarto-.*pkg|RStudio.app|Visual Studio Code.app' \"\$OUT/gk-verdicts.txt\")\" -ge 4 ]"
+    else echo "Apple chip: the setup installs these with Homebrew casks (no direct download, no verdict expected)"; fi
     chk "every real download was accepted (exit 0)" "! grep -qv '^0 ' \"\$OUT/gk-verdicts.txt\""
     result gatekeeper ;;
   probes)

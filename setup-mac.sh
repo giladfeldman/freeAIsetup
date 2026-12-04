@@ -92,6 +92,18 @@ PACK_ITEMS="install-windows.cmd setup-windows.ps1 setup-mac.sh VERSION lib cours
 STATE_DIR="${MS_STATE_DIR:-$(dirname "$PACK_DIR")}"
 LOG_FILE="${TMPDIR:-/tmp}/metascience-setup-$(date +%Y%m%d-%H%M%S)-$$-${RANDOM}.log"   # pid + random: two runs in one second never share a log (d-623861)
 RUN_START=$(( $(date +%s) - 2 ))   # a folder created after this was made by this run (PATH folders, d-c97c73)
+# Folders the setup's own steps make outside any installer's files (real Macs 2026-12-04: the uninstall left them).
+# The two named metascience are the setup's by name (its AI keys and free-model list; the AI switch's state, written
+# when OpenCode runs later): recorded when missing, as the sign-in folders are. The other two only when this run made
+# them: matplotlib's font cache (the Python check) and uv's install receipt (uv's own installer).
+side_dirs() { printf '%s\n' "$HOME/.config/metascience" "$HOME/.local/state/metascience" "$HOME/.matplotlib" "$HOME/.config/uv"; }
+SIDE_BEFORE="$(side_dirs | while IFS= read -r d; do [ -e "$d" ] && echo "$d"; done)"
+had_side() { printf '%s\n' "$SIDE_BEFORE" | grep -qxF "$1"; }
+record_side() { # $1 = before (the setup's own folders) | after (anything this run made)
+  local d; side_dirs | while IFS= read -r d; do
+    had_side "$d" && continue
+    case "$1:$d" in (before:*/metascience) record_install core dir "$d" ;; (after:*) [ -e "$d" ] && record_install core dir "$d" ;; esac
+  done; return 0; }
 R_PACKAGES="rmarkdown knitr readr dplyr tidyr ggplot2 metafor statcheck irr here mcptools"
 
 DRY_RUN=0; MODE="full"; ASSUME_YES=0; SKIP_AI=0; SKIP_GUI=0; NO_AUTO_UPDATE=0; FROM_UPDATE=0; CHOOSE=0; COMPONENTS=""
@@ -193,6 +205,7 @@ add_path() { # add a directory to PATH now and in the shell start-up files (once
   # Linux (a Codespace) also ~/.bashrc: its terminals are not login shells, so they never read ~/.bash_profile
   local f rc=""; [ "$PLATFORM" = linux ] && rc="$HOME/.bashrc"
   for f in "$HOME/.zprofile" "$HOME/.bash_profile" $rc; do
+    [ -e "$f" ] || record_install core rcfile "$f"   # made by the setup: the uninstall removes it once it holds nothing
     touch "$f"; grep -qF "$1" "$f" 2>/dev/null || { printf '\nexport PATH="%s:$PATH"  # added by MetaScience setup\n' "$1" >> "$f"; record_install "${2:-core}" path "$1"; }
   done
   # made by this run: the uninstall may remove it once empty (a folder the student already had is never removed).
@@ -555,10 +568,18 @@ pkg_manager() {
 # ---------- 3. core tools ----------------------------------------------------
 gatekeeper_note() { # $1 = a downloaded app or installer package, $2 = execute (app) | install (package)
   # macOS's own check of who made a download (Gatekeeper, what a double-click runs) is skipped by a command-line
-  # install. The setup asks for its verdict and RECORDS it in the log; it does not yet refuse a download on it, until a
-  # real Mac run confirms each real download passes (d-4e90ed; Windows refuses an unsigned download already).
+  # install, so the setup asks for its verdict itself and refuses a download Gatekeeper REJECTS (exit 3, "rejected"):
+  # a damaged or swapped file is never installed (d-b24363; Windows refuses an unsigned download the same way).
+  # Real Macs, 2026-12-04 (GitHub's macOS 15 Intel machine): R, Quarto, RStudio and VS Code were each "accepted
+  # source=Notarized Developer ID"; an unsigned app was "rejected" (exit 3). Any other answer (no spctl, an error)
+  # is only logged: it says nothing about the file.
   local out rc; out="$(spctl --assess --type "$2" -v "$1" 2>&1)"; rc=$?
-  echo "Gatekeeper check ($2, not enforced yet) of $1: exit $rc: $out" | tr '\n' ' ' >> "$LOG_FILE"; echo >> "$LOG_FILE"
+  echo "Gatekeeper check ($2) of $1: exit $rc: $out" | tr '
+' ' ' >> "$LOG_FILE"; echo >> "$LOG_FILE"
+  case "$rc:$out" in
+    (3:*rejected*) say "  macOS's security check (Gatekeeper) rejected $(basename "$1"): it was not installed. The download may be damaged or not from its maker; run the setup again later or on another network."
+      return 1 ;;
+  esac
   return 0
 }
 mac_pkg() { # $1 = official installer package address: download it and install it for this Mac (needs the password)
@@ -651,10 +672,11 @@ install_tools_direct() { # Intel Macs (no Homebrew): the same tools, from the ma
     elif [ "$DRY_RUN" = 1 ]; then say "  [dry-run] install RStudio"
     elif retry curl -fL -m 900 -o "$t/RStudio.dmg" "https://rstudio.org/download/latest/stable/desktop/mac/RStudio-latest.dmg" \
          && run hdiutil attach -nobrowse -readonly -mountpoint "$t/mnt" "$t/RStudio.dmg"; then
-      gatekeeper_note "$t/mnt/RStudio.app" execute
-      run $SUDO ditto "$t/mnt/RStudio.app" /Applications/RStudio.app
-      run hdiutil detach "$t/mnt" -quiet
-      [ -d /Applications/RStudio.app ] && { record_install rstudio pkgdir /Applications/RStudio.app; ok "RStudio" "installed"; } || fail "RStudio" "could not copy RStudio into Applications"
+      if gatekeeper_note "$t/mnt/RStudio.app" execute; then
+        run $SUDO ditto "$t/mnt/RStudio.app" /Applications/RStudio.app
+        run hdiutil detach "$t/mnt" -quiet
+        [ -d /Applications/RStudio.app ] && { record_install rstudio pkgdir /Applications/RStudio.app; ok "RStudio" "installed"; } || fail "RStudio" "could not copy RStudio into Applications"
+      else run hdiutil detach "$t/mnt" -quiet; fail "RStudio" "macOS's security check rejected the download from Posit; it was not installed"; fi
     else fail "RStudio" "download from Posit failed"; fi
   fi
   rm -rf "$t"
@@ -1389,6 +1411,7 @@ case "$MODE" in
   full)  # a stop in step 1 or 2 skips the installs but still ends with the summary and the offer to send the report
          choose_parts
          if precheck && pkg_manager; then
+           record_side before
            install_tools; install_opencode; install_extras; install_r_packages; fix_pandoc; setup_course_folder
            [ "$FROM_UPDATE" = 1 ] || install_pack
            if [ "$DRY_RUN" = 0 ] && [ "$FROM_UPDATE" = 0 ]; then
@@ -1397,6 +1420,7 @@ case "$MODE" in
                case "$a" in y|Y|yes) key_wizard ;; esac
              fi
              run_check
+             record_side after
            fi
            # the pack's tools match this version (update.sh reads it)
            [ "$DRY_RUN" = 0 ] && [ "$FAILED" = 0 ] && { mkdir -p "$STATE_DIR" && printf '%s\n' "$SETUP_VERSION" > "$STATE_DIR/applied-version.txt"; } 2>/dev/null

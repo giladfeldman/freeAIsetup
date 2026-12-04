@@ -4,6 +4,8 @@
 # Linux install (tests/linux-full.sh), which must pass the same check.
 #   bash tests/opencode-sums.sh
 set -u
+# without openssl the stand-in's expected sha512 is empty too, and the checks would test nothing
+command -v openssl >/dev/null 2>&1 || { echo "BLOCKED openssl is not on this machine: nothing tested"; echo "RESULT pass=0 fail=1"; exit 1; }
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 pass=0; fail=0
