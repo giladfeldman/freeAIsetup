@@ -10,6 +10,8 @@
 #   bash tests/mac-real.sh gatekeeper      Gatekeeper's verdict on each download, read from the setup log
 #   bash tests/mac-real.sh probes          R cask name (d-82e950) and macOS sed on broken bytes (d-27d232)
 set -u
+# prep and probes delete R, RStudio, Quarto and VS Code: only on GitHub's throwaway machines, never on a person's Mac
+case "${1:-}" in prep|probes) [ "${GITHUB_ACTIONS:-}" = true ] || [ -n "${MS_REAL_TEST_ANYWAY:-}" ] || { echo "refused: '$1' removes programs; it runs only on GitHub's test machines"; exit 2; } ;; esac
 OUT="${OUT:-$PWD/mac-real-out}"; mkdir -p "$OUT"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 STATE="$HOME/Library/Application Support/MetaScience"; T="$STATE/installed.tsv"
