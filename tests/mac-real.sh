@@ -18,6 +18,7 @@ STATE="$HOME/Library/Application Support/MetaScience"; T="$STATE/installed.tsv"
 pass=0; miss=0
 chk() { if eval "$2"; then echo "PASS $1"; pass=$((pass+1)); else echo "MISS $1"; miss=$((miss+1)); fi; }
 result() { echo "RESULT $1 pass=$pass miss=$miss"; [ "$miss" = 0 ]; }
+glob_re() { printf '%s' "$1" | sed 's/[][\\^$.+?(){}|]/\\&/g; s/\*/.*/g'; }   # a * wildcard name as a regular expression
 brew_on() { for p in /opt/homebrew/bin/brew /usr/local/bin/brew; do [ -x "$p" ] && { eval "$("$p" shellenv)"; return 0; }; done; return 1; }
 
 # what can change on a Mac when software is added: one line per item, "<kind> <name>"
@@ -82,8 +83,10 @@ for c in json.load(sys.stdin).get("casks", []): walk(c.get("artifacts", []))' | 
         case "$k" in
           (APP) echo "/Applications/$v"; echo "$HOME/Applications/$v" ;;
           (PATH) echo "$v" ;;
-          (PKGUTIL) pkgutil --pkgs 2>/dev/null | grep -E "^($v)\$" | while read -r id; do
+          # a cask names receipts with * wildcards (org.R-project*), not regular expressions (real Mac, 2026-12-04)
+          (PKGUTIL) re="$(glob_re "$v")"; pkgutil --pkgs 2>/dev/null | grep -E "^($re)\$" | while read -r id; do
               loc="$(pkgutil --pkg-info "$id" 2>/dev/null | sed -n 's/^location: *//p')"; loc="/${loc#/}"; loc="${loc%/}"
+              [ -n "$loc" ] && echo "$loc"   # the install folder itself (quarto's receipt lists files inside /Applications/quarto)
               pkgutil --files "$id" 2>/dev/null | awk -F/ 'NF<=2' | sed "s#^#$loc/#"; done ;;
         esac; done
     done > "$OUT/cask-files.txt"; fi
