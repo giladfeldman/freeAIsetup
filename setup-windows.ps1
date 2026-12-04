@@ -121,9 +121,16 @@ function Get-UserPathRaw {
   $v = $k.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); $k.Close()
   return [string]$v
 }
-function Set-UserPathRaw([string]$value) {
+function Set-UserPathRaw([string]$value) { Set-UserEnvRaw 'Path' $value }
+function Get-UserEnvRaw([string]$name) {   # one setting of this account's environment exactly as stored (TEMP, TMP)
+  $k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
+  if (-not $k) { return '' }
+  $v = $k.GetValue($name, '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); $k.Close()
+  return [string]$v
+}
+function Set-UserEnvRaw([string]$name, [string]$value) {
   $k = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
-  $k.SetValue('Path', $value, [Microsoft.Win32.RegistryValueKind]::ExpandString); $k.Close()
+  $k.SetValue($name, $value, [Microsoft.Win32.RegistryValueKind]::ExpandString); $k.Close()
   try {   # tell Windows, so programs started from the Start menu see the change without logging out
     if (-not ('MsSetup.Env' -as [type])) {
       Add-Type -Namespace MsSetup -Name Env -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Auto)] public static extern IntPtr SendMessageTimeout(IntPtr h, uint m, UIntPtr w, string l, uint f, uint t, out UIntPtr r);'
@@ -270,7 +277,7 @@ function Install-QuartoDirect {
     if (-not (Download $u $zip)) { continue }
     New-Item -ItemType Directory -Force -Path $dest | Out-Null
     $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
-    $code = if (Test-Path -LiteralPath $tar) { Run-Native $tar @('-xf', "`"$zip`"", '-C', "`"$dest`"") 900 } else { 1 }
+    $code = if (Test-Path -LiteralPath $tar) { Run-Native $tar @('-xf', "`"$(Plain-Arg $zip)`"", '-C', "`"$(Plain-Arg $dest)`"") 900 } else { 1 }
     if ($code -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $dest 'bin\quarto.exe'))) {
       try { Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force } catch { Log "Quarto unpack failed: $_" }
     }
@@ -298,7 +305,7 @@ function Install-QuartoFromRStudio {
   foreach ($u in (RStudio-ZipUrls)) {
     if (-not (Download $u $zip)) { continue }
     New-Item -ItemType Directory -Force -Path $dest | Out-Null
-    $code = Run-Native $tar @('-xf', "`"$zip`"", '-C', "`"$dest`"", '--strip-components', '4', 'resources/app/bin/quarto/*') 1800
+    $code = Run-Native $tar @('-xf', "`"$(Plain-Arg $zip)`"", '-C', "`"$(Plain-Arg $dest)`"", '--strip-components', '4', 'resources/app/bin/quarto/*') 1800
     Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
     $q = Join-Path $dest 'bin\quarto.exe'
     if ((Test-Path -LiteralPath $q) -and -not (Signed-By $q 'Quarto')) { Not-Signed 'Quarto' $q; Remove-Item -LiteralPath $dest -Recurse -Force -ErrorAction SilentlyContinue; continue }
@@ -330,7 +337,7 @@ function Install-RStudioDirect {
     if (-not (Download $u $zip)) { continue }
     New-Item -ItemType Directory -Force -Path $dest | Out-Null
     $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
-    $code = if (Test-Path -LiteralPath $tar) { Run-Native $tar @('-xf', "`"$zip`"", '-C', "`"$dest`"") 1800 } else { 1 }
+    $code = if (Test-Path -LiteralPath $tar) { Run-Native $tar @('-xf', "`"$(Plain-Arg $zip)`"", '-C', "`"$(Plain-Arg $dest)`"") 1800 } else { 1 }
     if ($code -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $dest 'rstudio.exe'))) {
       try { Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force } catch { Log "RStudio unpack failed: $_" }
     }
@@ -807,6 +814,64 @@ function Find-CurrentR {   # the bin folder of the newest R 4.5 or newer on this
   }
   return $best
 }
+function Plain-Path($dir) {   # $dir, or Windows' short (8.3) name for it when its name has non-English letters; $null if none
+  if ("$dir" -notmatch '[^\x00-\x7F]') { return $dir }
+  try { $s = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($dir).ShortPath } catch { $s = $null }
+  if ($s -and $s -notmatch '[^\x00-\x7F]') { return $s }
+  return $null
+}
+function Use-QuartoPlainPath {
+  # Quarto cannot make reports from a folder whose name has letters outside English, such as a Quarto installed for
+  # an account with a Chinese name (production report 2026-11-30, d-428c3c: render failed with no message; open
+  # upstream as quarto-dev/quarto-cli#993): its Lua filters lose those letters and cannot find Quarto's own files.
+  # Started through Windows' short name for the same folder (plain letters only), it works; so PATH gets that name.
+  if (-not (Has-Part 'quarto') -or $DryRun -or -not (Have 'quarto')) { return }
+  $bin = Split-Path -Parent (Get-Command quarto).Source
+  if ($bin -notmatch '[^\x00-\x7F]') { return }
+  $plain = Plain-Path $bin
+  if (-not $plain) {
+    Warn 'Quarto' 'its folder name has non-English letters, where Quarto cannot make reports, and Windows keeps no short name for it; reports may fail'
+    return
+  }
+  $key = $bin.TrimEnd('\').ToLowerInvariant()
+  $pathParts = @(Split-PathList (Get-UserPathRaw))
+  $rest = @($pathParts | Where-Object { [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\').ToLowerInvariant() -ne $key })
+  if ($rest.Count -ne $pathParts.Count) { Set-UserPathRaw ($rest -join ';'); Log "took off user PATH (non-English letters): $bin" }
+  $env:Path = (@($env:Path.Split(';') | Where-Object { $_ -and $_.TrimEnd('\').ToLowerInvariant() -ne $key }) -join ';')
+  Add-UserPath $plain 'quarto'
+  Say "  Quarto's folder name has non-English letters, which Quarto cannot work from; it now starts through Windows' short name for that folder ($plain)"
+}
+function Use-PlainTemp {
+  # Quarto cannot make reports when the temporary folder's name has letters outside English either (measured
+  # 2026-12-04 with a profile named with accented letters: Pandoc reads Quarto's temporary files through a garbled
+  # name, "recoverEncode ... '\65533'"; d-428c3c). Windows keeps that folder inside the account's own folder, so an
+  # account name with such letters gives one. The same folder by its short name works, so this account's TEMP and TMP
+  # get that name: nothing moves, and the uninstall puts the old setting back.
+  if ($DryRun -or -not ((Has-Part 'quarto') -or (Has-Part 'r'))) { return }
+  $part = if (Has-Part 'quarto') { 'quarto' } else { 'r' }
+  $set = @(); $warned = $false
+  foreach ($v in 'TEMP', 'TMP') {
+    $raw = Get-UserEnvRaw $v
+    $dir = [Environment]::ExpandEnvironmentVariables($raw)
+    if (-not $raw -or $dir -notmatch '[^\x00-\x7F]' -or -not (Test-Path -LiteralPath $dir -PathType Container)) { continue }
+    $plain = Plain-Path $dir
+    if (-not $plain) {
+      if (-not $warned) { Warn 'Temporary folder' "its name has non-English letters, where Quarto cannot make reports, and Windows keeps no short name for it; reports may fail ($dir)" }
+      $warned = $true; continue
+    }
+    Record-Install $part 'env' "$v=$raw"
+    Set-UserEnvRaw $v $plain; Set-Item -Path "Env:\$v" -Value $plain
+    Log "set this account's $v from $raw to $plain"; $set += $v
+  }
+  if ($set.Count) { Say "  The temporary folder's name has non-English letters, which Quarto cannot work with; $($set -join ' and ') now name it by Windows' short name for the same folder" }
+}
+function Plain-Arg($p) {   # a path for programs that lose non-English letters in their arguments (Windows' tar.exe, d-428c3c)
+  if ("$p" -notmatch '[^\x00-\x7F]') { return $p }
+  if (Test-Path -LiteralPath $p -PathType Container) { $s = Plain-Path $p }
+  else { $d = Plain-Path (Split-Path -Parent $p); $s = if ($d) { Join-Path $d (Split-Path -Leaf $p) } else { $null } }
+  if ($s -and $s -notmatch '[^\x00-\x7F]') { return $s }
+  return $p
+}
 function Put-PathFirst($dir) {   # this folder first on this account's PATH and in this window (an older R further down stays)
   $pathParts = @(Split-PathList (Get-UserPathRaw))
   $key = $dir.TrimEnd('\').ToLowerInvariant()
@@ -1090,6 +1155,8 @@ function Install-Tools {
     elseif ($script:WingetCancelled) { Fail $t.name "Windows asked for administrator permission and it was not given, so $($t.name) was not installed. Run the setup again and click Yes; see $LogFile" }
     else { Fail $t.name "winget could not install $($t.id); see $LogFile" }
   }
+  Use-QuartoPlainPath
+  Use-PlainTemp
   if (Has-Part 'vscode') { Install-CodeExtensions }
   if ($DryRun) { return }
   if ((Find-Tool (Tool-Def 'uv')) -and @(Get-Content -LiteralPath (Join-Path $StateDir 'installed.tsv') -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { $_ -match "^core`t(winget`tastral-sh\.uv|file`t.*\\uv\.exe)$" }).Count) {
@@ -1358,11 +1425,24 @@ function Install-RPackages {
   if ($missing) {
     # why each one does not load, in the log: "missing or not loading" alone left a production report unexplained
     # (2026-11-30: languageserver unpacked fine yet did not load, and nothing said why)
-    $why = (& Rscript -e "for (p in strsplit('$("$missing".Trim())',' ')[[1]]) cat(p, ': ', tryCatch({ loadNamespace(p); 'loads now' }, error = function(e) conditionMessage(e)), '\n', sep = '')") 2>&1 | Out-String
-    Log "R packages that do not load, and why:`n$why"
+    $miss = @("$missing".Trim() -split '\s+' | Where-Object { $_ })
+    $why = @{}
+    foreach ($p in $miss) { $why[$p] = ((& Rscript -e "cat(tryCatch({ loadNamespace('$p'); 'loads now' }, error = function(e) conditionMessage(e)))") 2>&1 | Out-String).Trim() }
+    Log ("R packages that do not load, and why:`n" + (($miss | ForEach-Object { "${_}: $($why[$_])" }) -join "`n"))
+    # languageserver 0.3.22 (CRAN's build for R 4.5 and later) cannot load from a folder whose name has letters
+    # outside English, such as a Chinese Windows account name: it sorts its own file paths in a way R refuses
+    # ("Character encoding must be UTF-8, Latin-1 or bytes"). Installing again cannot help, so it is no setup
+    # failure; the check's 'R in VS Code' row explains it (production report 2026-11-30, d-9805b8).
+    if ($miss -contains 'languageserver' -and (LS-PathBug $why['languageserver'])) {
+      Say '  languageserver is installed but cannot load from a folder with non-English letters (a bug in that package); VS Code''s R code help stays off, everything else works'
+      $miss = @($miss | Where-Object { $_ -ne 'languageserver' })
+      $pkgs = (@($pkgs -split ' ' | Where-Object { $_ -ne 'languageserver' })) -join ' '   # counted below only if it loads
+    }
+    $missing = $miss -join ' '
   }
   if (-not $missing) { Ok 'R packages' "$(($pkgs -split ' ').Count) packages ready" } else { Fail 'R packages' "missing or not loading: $missing" }
 }
+function LS-PathBug($why) { "$why" -match 'Character encoding must be UTF-8, Latin-1 or bytes' }
 function Fix-Pandoc {
   # R must find a working pandoc to make reports. If the first pandoc on PATH is broken for this
   # account (e.g. a shortcut to another user's copy), R is pointed at Quarto's own pandoc instead.

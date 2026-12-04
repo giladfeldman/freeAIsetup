@@ -164,7 +164,7 @@ if (-not $Yes -and -not $DryRun) {
 # order: R packages before R, uv's own data before uv, the desktop app, the update task, programs, folders, the
 # pack itself, and last the PATH entries whose folders are now gone
 # (VS Code's add-ons before VS Code: its own command removes them)
-$order = @{ rpkg = 0; uvdata = 1; app = 2; vsext = 2; task = 3; winget = 4; inno = 4; dir = 5; file = 5; pack = 6; path = 7; pathdir = 7 }
+$order = @{ rpkg = 0; uvdata = 1; app = 2; vsext = 2; task = 3; winget = 4; inno = 4; dir = 5; file = 5; pack = 6; path = 7; pathdir = 7; env = 7 }
 # The daily update task of setups before 2026-11-24 goes in every uninstall, even one of a single part (owner
 # directive 2026-11-24: nothing of the setup runs on its own); the pack stays while other parts stay.
 $todo = @($items | Where-Object { $_.kind -eq 'task' -or ($chosen -contains $_.part -and -not ($keepPack -and $_.kind -eq 'pack')) } | Sort-Object { $order[$_.kind] })
@@ -265,6 +265,22 @@ foreach ($it in $todo) {
       if ($un) { $null = Run-Exe $un.FullName @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') 900; Start-Sleep -Seconds $(if ($Fake) { 0 } else { 3 }) }
       try { if (Test-Path -LiteralPath $t) { Remove-Item -LiteralPath $t -Recurse -Force -ErrorAction Stop }; Ok $t 'removed'; $done += $it }
       catch { Fail $t "could not remove it (is the program still open?): $($_.Exception.Message)" }
+    }
+    'env' {   # TEMP or TMP, which the setup set to Windows' short name for the same folder (Use-PlainTemp): set back
+      $name, $old = $t -split '=', 2
+      $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+      try {
+        $cur = [string]$key.GetValue($name, '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        $curDir = [Environment]::ExpandEnvironmentVariables($cur); $oldDir = [Environment]::ExpandEnvironmentVariables($old)
+        $fso = New-Object -ComObject Scripting.FileSystemObject
+        $same = $false; try { $same = $fso.GetFolder($curDir).ShortPath -eq $fso.GetFolder($oldDir).ShortPath } catch {}
+        if ($cur -ne $old -and $same) {   # still the setup's spelling of the same folder; a folder the student chose since stays
+          if ($Fake) { Log "would set $name back to: $old" } else { $key.SetValue($name, $old, [Microsoft.Win32.RegistryValueKind]::ExpandString) }
+          Ok "Temporary folder ($name)" 'set back to its earlier name'
+        } elseif ($cur -ne $old) { Log "$name is $cur now, not the setup's setting; left as it is" }
+        $done += $it
+      } catch { Fail "Temporary folder ($name)" "could not set it back to $old`: $($_.Exception.Message)" }
+      finally { $key.Close() }
     }
     { $_ -in 'dir', 'file', 'pack' } {
       if (-not (Test-Path -LiteralPath $t)) { $done += $it; break }

@@ -264,6 +264,47 @@ try {
   Check "another editor's code, no VS Code: that editor's command not used for the add-ons" (@($forkCalls -match 'uninstall-extension|list-extensions').Count -eq 0) ($forkCalls -join '; ')
   Check "another editor's code, no VS Code: the recorded VS Code add-on folders deleted" ($code -eq 0 -and -not (Test-Path (Join-Path $vsc 'ext\sst-dev.opencode-1.0.0')) -and -not (Test-Path (Join-Path $vsc 'ext\ms-python.python-2026.10.0'))) "exit $code $(Out)"
 
+  # 11. TEMP and TMP, which the setup set to Windows' short name for the same folder (Use-PlainTemp, d-428c3c): set back
+  # when they still name that folder, left alone when the student chose another since. Fake mode reads this account's
+  # real settings and only logs what it would write.
+  $hk = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
+  $curTemp = if ($hk) { [string]$hk.GetValue('TEMP', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) } else { '' }
+  if ($hk) { $hk.Close() }
+  $curTmp = [Environment]::GetEnvironmentVariable('TMP', 'User')
+  if ($curTemp -and $curTmp) {
+    $tempDir = [Environment]::ExpandEnvironmentVariables($curTemp)
+    $oldTemp = if ($curTemp -match '%') { $tempDir } else { (New-Object -ComObject Scripting.FileSystemObject).GetFolder($tempDir).ShortPath }
+    Make-State; New-Item -ItemType Directory -Force -Path (D 'elsewhere') | Out-Null
+    Add-Content -LiteralPath (Join-Path $state 'installed.tsv') -Encoding UTF8 -Value @("quarto`tenv`tTEMP=$oldTemp", "quarto`tenv`tTMP=$(D 'elsewhere')")
+    $code = Run-Un @('-Parts', 'quarto', '-Yes'); $log = LogOf
+    Check 'temp folder: TEMP, still the same folder under another name, is set back' ($code -eq 0 -and $oldTemp -ne $curTemp -and $log -match [regex]::Escape("would set TEMP back to: $oldTemp")) "exit $code $(Out)"
+    Check 'temp folder: TMP, now another folder, is left alone' ($log -notmatch 'would set TMP back' -and $log -match 'TMP is .* left as it is') $log
+    Check 'temp folder: both records gone' (-not ((Rec) -match "`tenv`t")) ((Rec) -join ' | ')
+  } else { Check 'temp folder: this account has TEMP and TMP settings to test with' $false 'none found' }
+
+  # 12. the setup's Use-PlainTemp, on stand-in settings: a temporary folder with non-English letters gets its short
+  # name and a record; one in plain letters, a dry run, and a setup without Quarto or R are left alone
+  $tokens = $null; $errs = $null
+  $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'setup-windows.ps1'), [ref]$tokens, [ref]$errs)
+  $def3 = ($ast.FindAll({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -in 'Use-PlainTemp', 'Plain-Path', 'Record-Install', 'Log' }, $true) | ForEach-Object { $_.Extent.Text }) -join "`n"
+  $acc = Join-Path $work ('Jos' + [char]0xE9 + '_M' + [char]0xFC + 'ller\Temp'); New-Item -ItemType Directory -Force -Path $acc | Out-Null
+  $short = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($acc).ShortPath
+  $pt = Join-Path $work 'ptstate'
+  $stub3 = "function Has-Part(`$p) { `$global:parts -contains `$p }; function Get-UserEnvRaw(`$n) { `$global:ue[`$n] }; function Set-UserEnvRaw(`$n, `$v) { `$global:ue[`$n] = `$v }; function Say(`$m) {}; function Warn(`$a, `$b) { `$global:warned += `$b }"
+  $envKeep = @{ TEMP = $env:TEMP; TMP = $env:TMP }
+  try {
+    $r = & ([scriptblock]::Create("$def3`n$stub3`n`$StateDir = '$pt'; `$LogFile = '$work\pt.log'; `$global:warned = @()
+      `$global:ue = @{ TEMP = '$acc'; TMP = 'C:\PlainTemp' }; `$global:parts = @('quarto'); `$global:DryRun = `$true; Use-PlainTemp; `$dry = `$global:ue.TEMP
+      `$global:parts = @('python'); `$global:DryRun = `$false; Use-PlainTemp; `$noq = `$global:ue.TEMP
+      `$global:parts = @('quarto'); Use-PlainTemp
+      @(`$dry, `$noq, `$global:ue.TEMP, `$global:ue.TMP, `$env:TEMP, `$global:warned.Count)"))
+  } finally { $env:TEMP = $envKeep.TEMP; $env:TMP = $envKeep.TMP; foreach ($g in 'parts', 'ue', 'warned', 'DryRun') { Remove-Variable -Scope Global -Name $g -ErrorAction SilentlyContinue } }
+  $tl = @(if (Test-Path -LiteralPath (Join-Path $pt 'installed.tsv')) { Get-Content -LiteralPath (Join-Path $pt 'installed.tsv') -Encoding UTF8 })
+  Check 'Use-PlainTemp: dry run and a setup without Quarto or R change nothing' ($r[0] -eq $acc -and $r[1] -eq $acc) ($r -join ' | ')
+  Check "Use-PlainTemp: TEMP with non-English letters gets Windows' short name (in plain letters), here and for new programs" ($short -notmatch '[^\x00-\x7F]' -and $r[2] -eq $short -and $r[4] -eq $short) ($r -join ' | ')
+  Check 'Use-PlainTemp: TMP in plain letters is left alone; no warning' ($r[3] -eq 'C:\PlainTemp' -and $r[5] -eq 0) ($r -join ' | ')
+  Check 'Use-PlainTemp: the old setting is recorded for the uninstall' ($tl.Count -eq 1 -and $tl[0] -eq "quarto`tenv`tTEMP=$acc") ($tl -join ' | ')
+
   # 7. the setup's own Record-Install: one line per thing, no duplicates, nothing in a dry run
   $tokens = $null; $errs = $null
   $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'setup-windows.ps1'), [ref]$tokens, [ref]$errs)
