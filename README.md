@@ -126,7 +126,10 @@ scheduled task, no background check, no program that starts with the computer.
   to the PATH is removed once it is empty; the sign-in folders of the website tools, Codex and Claude Code are
   removed only when the setup installed that tool and the folder did not exist before. The two lines the setup adds to
   R's `.Renviron` so that R uses Quarto's pandoc are taken out once Quarto's folder is gone (a `.metascience-backup`
-  copy of the file is kept). When OpenCode is removed, the free-AI add-on the pack put in a kept course folder
+  copy of the file is kept). On a Mac the setup also records the folders its own steps make (the AI keys folder
+  `~/.config/metascience`, `~/.local/state/metascience`, and matplotlib's and uv's folders when this setup made them)
+  and a shell start-up file it created (`~/.zprofile`, `~/.bash_profile`), so the uninstall removes them; the start-up
+  file only once it holds nothing else. When OpenCode is removed, the free-AI add-on the pack put in a kept course folder
   (`.opencode/plugins/free-ai-switch.js`) is removed too, but only if the student never changed it.
 - **Opened inside the zip (Windows):** if `install-windows.cmd` is double-clicked inside `metascience-setup.zip`
   without unpacking it, it finds the zip (Downloads, Desktop, Documents, OneDrive), unpacks it into a new folder next
@@ -139,6 +142,10 @@ scheduled task, no background check, no program that starts with the computer.
 - **Node.js on Linux** (and on Intel Macs) comes from nodejs.org (the current 22.x, checksum-checked, in the
   student's own folder): Ubuntu's own Node.js is too old for the website tools, Codex and Claude Code. A Node.js
   already on the computer is kept as it is; when it is too old for these tools, the step says so.
+- **Downloads checked by macOS (Intel Macs):** R, Quarto, RStudio and VS Code come straight from their makers there,
+  so the setup asks macOS's own security check (Gatekeeper) about each download first. One it rejects is not installed,
+  and the step says so (checked on a real Intel Mac in December 2026: all four were accepted as notarized by their
+  makers). Apple-chip Macs get these through Homebrew, which checks each download's checksum.
 
 ## Money
 

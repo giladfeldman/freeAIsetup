@@ -1,0 +1,80 @@
+# Real-Mac checks of setup-mac.sh on GitHub's free macOS machines (free for public repositories).
+# Started by hand only (gh workflow run mac-real.yml): never on a push, a pull request or a schedule.
+# Nothing reaches the teacher's log box: success counting off, reports pointed at a dead local address.
+name: mac-real
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  MS_NO_COUNT: "1"
+  MS_LOG_URL: "http://127.0.0.1:9"
+  MS_LOG_ENV: "local"
+  OUT: ${{ github.workspace }}/mac-real-out
+jobs:
+  setup-and-uninstall:
+    # Full setup, then the VS Code part removed alone, then everything removed.
+    # Apple chip: Homebrew route. Intel: the makers' own downloads (Gatekeeper verdicts are read there).
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start from a Mac without R, RStudio, Quarto or VS Code
+        run: bash tests/mac-real.sh prep && /bin/bash tests/mac-real.sh bash
+      - name: List what is on the Mac before the setup
+        run: bash tests/mac-real.sh snap before
+      - name: Run the setup, every part
+        run: /bin/bash setup-mac.sh --components=all --yes 2>&1 | tee "$OUT/setup.txt" || true
+      - name: List what is on the Mac after the setup
+        if: always()
+        run: bash tests/mac-real.sh snap after
+      - name: Check installed.tsv lists every install
+        if: always()
+        run: bash tests/mac-real.sh record
+      - name: Check VS Code and its add-ons
+        if: always()
+        run: bash tests/mac-real.sh vscode
+      - name: Check Gatekeeper's verdict on each download
+        if: always()
+        run: bash tests/mac-real.sh gatekeeper
+      - name: Remove the VS Code part alone
+        if: always()
+        run: /bin/bash setup-mac.sh --uninstall --components=vscode --yes 2>&1 | tee "$OUT/uninstall-vscode.txt" || true
+      - name: Check VS Code is gone and the rest kept
+        if: always()
+        run: bash tests/mac-real.sh vscode-gone
+      - name: Remove everything
+        if: always()
+        run: /bin/bash setup-mac.sh --uninstall --parts=all --yes --remove-course 2>&1 | tee "$OUT/uninstall-all.txt" || true
+      - name: List what is on the Mac after the uninstall
+        if: always()
+        run: bash tests/mac-real.sh snap final
+      - name: Check the uninstall removed what the setup added
+        if: always()
+        run: bash tests/mac-real.sh gone
+      - name: Keep the logs
+        if: always()
+        run: cp "${TMPDIR:-/tmp}"/metascience-*.log "$OUT/" 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-real-${{ matrix.os }}
+          path: mac-real-out/
+
+  probes:
+    # The R cask's new name (r -> r-app) and macOS's own sed on a log with broken bytes.
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Probes
+        run: bash tests/mac-real.sh probes
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-real-probes
+          path: mac-real-out/

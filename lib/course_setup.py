@@ -1017,6 +1017,27 @@ def ai_hint(out: str, limited: bool) -> str:
     return "see log; try the check again later"
 
 
+# Whether R's languageserver package (VS Code's R code help) loads, and if not, R's own reason.
+LS_PROBE = ("if (!nzchar(system.file(package = 'languageserver'))) cat('NOT INSTALLED') else "
+            "cat(tryCatch({ loadNamespace('languageserver'); 'LOADS' }, error = function(e) conditionMessage(e)))")
+# languageserver 0.3.22 (CRAN's build for R 4.5 and later) sorts its own file paths in a way R refuses when a folder
+# name has letters outside English, such as a Chinese Windows account name (production report 2026-11-30, d-9805b8).
+LS_PATH_BUG = "Character encoding must be UTF-8, Latin-1 or bytes"
+
+
+def languageserver_row(out: str, again: str) -> tuple[str, str, str] | None:
+    """The 'R in VS Code' row for LS_PROBE's output; None when the package loads."""
+    if "LOADS" in out:
+        return None
+    if LS_PATH_BUG in out:   # installing again cannot help: say what it is, and that the rest works
+        return ("WARN", "R in VS Code", "code help (the languageserver R package) cannot load from a folder with "
+                "non-English letters in its name, here your account name; a bug in that package. R, RStudio and "
+                "the R add-on otherwise work")
+    if "NOT INSTALLED" in out:
+        return ("WARN", "R in VS Code", f"the R package languageserver is missing (the R add-on needs it); run {again} again")
+    return ("WARN", "R in VS Code", f"the R package languageserver is installed but does not load (see log); run {again} again")
+
+
 def check(course: pathlib.Path, skip_ai: bool, log_file: pathlib.Path, parts: tuple[str, ...] = PARTS) -> int:
     t = Table()
 
@@ -1092,10 +1113,11 @@ def check(course: pathlib.Path, skip_ai: bool, log_file: pathlib.Path, parts: tu
             else:
                 t.add("OK", "VS Code add-ons", names)
             if "r" in parts and "reditorsupport.r" not in missing:
-                code, out = sh(["Rscript", "-e", "cat(requireNamespace('languageserver', quietly=TRUE))"], timeout=120)
+                code, out = sh(["Rscript", "-e", LS_PROBE], timeout=120)
                 record("languageserver", code, out)
-                if "TRUE" not in out:
-                    t.add("WARN", "R in VS Code", f"the R package languageserver is missing (the R add-on needs it); run {again} again")
+                row = languageserver_row(out, again)
+                if row:
+                    t.add(*row)
 
     c = course / "check"
     out_dir = c / "out"
@@ -1112,6 +1134,7 @@ def check(course: pathlib.Path, skip_ai: bool, log_file: pathlib.Path, parts: tu
                            '"test_statistic","t(410) = 2.15, p = .032","t(410) = 2.15, p = .032"\n',
                            encoding="utf-8")
 
+    ai_answered = False   # True only when the AI wrote extract.csv itself
     if skip_ai:
         sample_answer()
         t.add("WARN", "AI step", "skipped on request; a ready-made answer was used")
@@ -1157,6 +1180,7 @@ def check(course: pathlib.Path, skip_ai: bool, log_file: pathlib.Path, parts: tu
                 if upgrade.startswith("now "):
                     tries.insert(attempt, model)   # once more with the same model, on the new OpenCode
         if done:
+            ai_answered = True
             note = "" if done[0] == 1 else f" on try {done[0]}"
             if upgrade and upgrade.startswith("now "):
                 note += f" (OpenCode was too old for the free models and was upgraded: {upgrade})"
@@ -1177,8 +1201,11 @@ def check(course: pathlib.Path, skip_ai: bool, log_file: pathlib.Path, parts: tu
             record("python check", code, out)
             if code == 124 and (out_dir / "python-ok.txt").is_file():
                 code = 0   # the check finished and wrote its marker; only the Python process was slow to exit
+            # with no AI answer the ready-made one was checked: the row must not claim the AI's answer was verified
             t.add("OK" if code == 0 else "FAIL", "Python step",
-                  "AI answer verified; course packages load" if code == 0 else (out.strip().splitlines() or ["see log"])[-1][:90])
+                  ("AI answer verified; course packages load" if ai_answered else
+                   "course packages load (checked on a ready-made answer; the AI gave none)")
+                  if code == 0 else (out.strip().splitlines() or ["see log"])[-1][:90])
         else:
             skip("Python step", "python", " (the AI answer was not verified)")
         if "r" in parts:

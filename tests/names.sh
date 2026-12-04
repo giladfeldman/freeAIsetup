@@ -83,7 +83,7 @@ check "a sed that stops at broken bytes: the log still arrives whole, names and 
 # the same for the one-line installer's report (install.sh scrub_i)
 sed -n '/scrub_i() {/,/printf .%s. "\$o"; }/p' "$ROOT/install.sh" | sed 's/^ *//' > "$W/scrub_i.sh"
 res="$( . "$W/scrub_i.sh" 2>/dev/null
-  sed() { local in; in="$(cat)"; case "$in" in *$'\xff'*) printf '%s' "${in%%$'\xff'*}"; return 1 ;; esac; printf '%s' "$in" | command sed "$@"; }
+  sed() { local in; in="$(cat)"; case "$in" in (*$'\xff'*) printf '%s' "${in%%$'\xff'*}"; return 1 ;; esac; printf '%s' "$in" | command sed "$@"; }
   scrub_i "$(printf 'first\n\xff bytes me@example.org /home/zoe/x\nlast line')" 2>/dev/null )"
 check "install.sh: a sed that stops at broken bytes: the report still arrives whole, e-mail and folder out" 'case "$res" in *"last line"*) ! printf "%s" "$res" | grep -q "me@example.org\|/home/zoe" ;; *) false ;; esac'
 check "json_s reads bytes, not text (LC_ALL=C, as scrub)" 'grep -q "^json_s() { printf .%s. \"\$1\" | LC_ALL=C sed" "$ROOT/setup-mac.sh" && grep -q "| LC_ALL=C tr -d .\\\\000-\\\\037.; }" "$ROOT/setup-mac.sh"'
