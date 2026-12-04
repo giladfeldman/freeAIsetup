@@ -136,7 +136,7 @@ function Set-UserEnvRaw([string]$name, [string]$value) {
       Add-Type -Namespace MsSetup -Name Env -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Auto)] public static extern IntPtr SendMessageTimeout(IntPtr h, uint m, UIntPtr w, string l, uint f, uint t, out UIntPtr r);'
     }
     $r = [UIntPtr]::Zero; [void][MsSetup.Env]::SendMessageTimeout([IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$r)
-  } catch { Log "PATH broadcast failed: $_" }
+  } catch { Log "$name broadcast failed: $_" }
 }
 function Split-PathList([string]$value) {
   # one entry per folder; also splits entries that an older setup version glued together without ';'
@@ -836,9 +836,22 @@ function Use-QuartoPlainPath {
   $key = $bin.TrimEnd('\').ToLowerInvariant()
   $pathParts = @(Split-PathList (Get-UserPathRaw))
   $rest = @($pathParts | Where-Object { [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\').ToLowerInvariant() -ne $key })
-  if ($rest.Count -ne $pathParts.Count) { Set-UserPathRaw ($rest -join ';'); Log "took off user PATH (non-English letters): $bin" }
-  $env:Path = (@($env:Path.Split(';') | Where-Object { $_ -and $_.TrimEnd('\').ToLowerInvariant() -ne $key }) -join ';')
-  Add-UserPath $plain 'quarto'
+  # the setup's own PATH entry for it is replaced; an entry the student made stays (the uninstall could not put it
+  # back), and the short name goes in front of it so that it is the one found
+  $f = Join-Path $StateDir 'installed.tsv'
+  $ours = (Test-Path -LiteralPath $f) -and @(Get-Content -LiteralPath $f -Encoding UTF8 | Where-Object {
+    $c = $_ -split "`t"; $c.Count -ge 3 -and $c[1] -eq 'path' -and $c[2].TrimEnd('\').ToLowerInvariant() -eq $key }).Count
+  if ($ours) {
+    if ($rest.Count -ne $pathParts.Count) { Set-UserPathRaw ($rest -join ';'); Log "took off user PATH (non-English letters): $bin" }
+    $env:Path = (@($env:Path.Split(';') | Where-Object { $_ -and $_.TrimEnd('\').ToLowerInvariant() -ne $key }) -join ';')
+    Add-UserPath $plain 'quarto'
+  } else {
+    $pk = $plain.TrimEnd('\').ToLowerInvariant()
+    $others = @($pathParts | Where-Object { [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\').ToLowerInvariant() -ne $pk })
+    Set-UserPathRaw ((@($plain) + $others) -join ';'); Log "put in front on user PATH: $plain (the student's own Quarto entry stays)"
+    Record-Install 'quarto' 'path' $plain
+    $env:Path = "$plain;" + (@($env:Path.Split(';') | Where-Object { $_ -and $_.TrimEnd('\').ToLowerInvariant() -ne $pk }) -join ';')
+  }
   Say "  Quarto's folder name has non-English letters, which Quarto cannot work from; it now starts through Windows' short name for that folder ($plain)"
 }
 function Use-PlainTemp {
@@ -856,7 +869,7 @@ function Use-PlainTemp {
     if (-not $raw -or $dir -notmatch '[^\x00-\x7F]' -or -not (Test-Path -LiteralPath $dir -PathType Container)) { continue }
     $plain = Plain-Path $dir
     if (-not $plain) {
-      if (-not $warned) { Warn 'Temporary folder' "its name has non-English letters, where Quarto cannot make reports, and Windows keeps no short name for it; reports may fail ($dir)" }
+      if (-not $warned) { Warn 'Quarto' "the temporary folder's name has non-English letters, where Quarto cannot make reports, and Windows keeps no short name for it; reports may fail ($dir)" }
       $warned = $true; continue
     }
     Record-Install $part 'env' "$v=$raw"

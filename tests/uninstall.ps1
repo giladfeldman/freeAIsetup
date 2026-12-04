@@ -305,6 +305,28 @@ try {
   Check 'Use-PlainTemp: TMP in plain letters is left alone; no warning' ($r[3] -eq 'C:\PlainTemp' -and $r[5] -eq 0) ($r -join ' | ')
   Check 'Use-PlainTemp: the old setting is recorded for the uninstall' ($tl.Count -eq 1 -and $tl[0] -eq "quarto`tenv`tTEMP=$acc") ($tl -join ' | ')
 
+  # 13. the setup's Use-QuartoPlainPath, on a stand-in user PATH: a Quarto folder with non-English letters is started
+  # through its short name. The setup's own PATH entry for it is replaced; an entry the student made stays (the
+  # uninstall could not put it back), with the short name in front of it so that one is found first.
+  $def4 = ($ast.FindAll({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -in 'Use-QuartoPlainPath', 'Plain-Path', 'Add-UserPath', 'Split-PathList', 'Record-Install', 'Log' }, $true) | ForEach-Object { $_.Extent.Text }) -join "`n"
+  $qbin = Join-Path $work ('Jos' + [char]0xE9 + '_M' + [char]0xFC + 'ller\Quarto\bin'); New-Item -ItemType Directory -Force -Path $qbin | Out-Null
+  Set-Content -LiteralPath (Join-Path $qbin 'quarto.cmd') -Value '@echo off' -Encoding ASCII
+  $qshort = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($qbin).ShortPath
+  $stub4 = "function Has-Part(`$p) { `$p -eq 'quarto' }; function Have(`$c) { `$true }; function Get-UserPathRaw { `$global:up }; function Set-UserPathRaw(`$v) { `$global:up = `$v }; function Say(`$m) {}; function Warn(`$a, `$b) {}"
+  $pathKeep = $env:Path; $res4 = @{}
+  foreach ($case in 'student', 'setup') {
+    $qs = Join-Path $work "qstate-$case"; New-Item -ItemType Directory -Force -Path $qs | Out-Null
+    if ($case -eq 'setup') { Set-Content -LiteralPath (Join-Path $qs 'installed.tsv') -Value "quarto`tpath`t$qbin" -Encoding UTF8 }
+    try {
+      $env:Path = "$qbin;$pathKeep"
+      $res4[$case] = & ([scriptblock]::Create("$def4`n$stub4`n`$StateDir = '$qs'; `$LogFile = '$work\q.log'; `$DryRun = `$false; `$script:RunStart = Get-Date
+        `$global:up = 'C:\Other;$qbin'; Use-QuartoPlainPath; `$global:up"))
+    } finally { $env:Path = $pathKeep; Remove-Variable -Scope Global -Name up -ErrorAction SilentlyContinue }
+  }
+  $stu = @("$($res4.student)" -split ';'); $set = @("$($res4.setup)" -split ';')
+  Check "Use-QuartoPlainPath: the student's own Quarto entry stays, with the short name in front of it" ($qshort -notmatch '[^\x00-\x7F]' -and $stu[0] -eq $qshort -and $stu -contains $qbin -and $stu -contains 'C:\Other') "$($res4.student)"
+  Check "Use-QuartoPlainPath: the setup's own entry is replaced by the short name" ($set -notcontains $qbin -and $set -contains $qshort -and $set -contains 'C:\Other') "$($res4.setup)"
+
   # 7. the setup's own Record-Install: one line per thing, no duplicates, nothing in a dry run
   $tokens = $null; $errs = $null
   $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'setup-windows.ps1'), [ref]$tokens, [ref]$errs)

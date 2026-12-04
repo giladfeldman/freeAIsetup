@@ -223,7 +223,7 @@ if ($ext.Count) {
 foreach ($it in $todo) {
   if ($it.kind -in 'rpkg', 'path', 'pathdir', 'vsext') { continue }
   $t = $it.target
-  if ($DryRun) { Say "  [dry-run] remove $($it.kind) $t"; continue }
+  if ($DryRun) { Say "  [dry-run] $(if ($it.kind -eq 'env') { 'set back' } else { 'remove' }) $($it.kind) $t"; continue }
   switch ($it.kind) {
     'uvdata' {
       $uv = Get-Command uv -ErrorAction SilentlyContinue
@@ -268,19 +268,27 @@ foreach ($it in $todo) {
     }
     'env' {   # TEMP or TMP, which the setup set to Windows' short name for the same folder (Use-PlainTemp): set back
       $name, $old = $t -split '=', 2
-      $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+      $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
       try {
         $cur = [string]$key.GetValue($name, '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
         $curDir = [Environment]::ExpandEnvironmentVariables($cur); $oldDir = [Environment]::ExpandEnvironmentVariables($old)
         $fso = New-Object -ComObject Scripting.FileSystemObject
         $same = $false; try { $same = $fso.GetFolder($curDir).ShortPath -eq $fso.GetFolder($oldDir).ShortPath } catch {}
         if ($cur -ne $old -and $same) {   # still the setup's spelling of the same folder; a folder the student chose since stays
-          if ($Fake) { Log "would set $name back to: $old" } else { $key.SetValue($name, $old, [Microsoft.Win32.RegistryValueKind]::ExpandString) }
+          if ($Fake) { Log "would set $name back to: $old" } else {
+            $key.SetValue($name, $old, [Microsoft.Win32.RegistryValueKind]::ExpandString)
+            try {   # tell Windows, so programs started from the Start menu see it without logging out
+              if (-not ('MsUninstall.Env' -as [type])) {
+                Add-Type -Namespace MsUninstall -Name Env -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Auto)] public static extern IntPtr SendMessageTimeout(IntPtr h, uint m, UIntPtr w, string l, uint f, uint t, out UIntPtr r);'
+              }
+              $r = [UIntPtr]::Zero; [void][MsUninstall.Env]::SendMessageTimeout([IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$r)
+            } catch { Log "$name broadcast failed: $_" }
+          }
           Ok "Temporary folder ($name)" 'set back to its earlier name'
         } elseif ($cur -ne $old) { Log "$name is $cur now, not the setup's setting; left as it is" }
         $done += $it
       } catch { Fail "Temporary folder ($name)" "could not set it back to $old`: $($_.Exception.Message)" }
-      finally { $key.Close() }
+      finally { if ($key) { $key.Close() } }
     }
     { $_ -in 'dir', 'file', 'pack' } {
       if (-not (Test-Path -LiteralPath $t)) { $done += $it; break }
