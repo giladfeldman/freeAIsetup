@@ -48,6 +48,13 @@ check "all: uv data cleaned, update check removed" 'printf "%s" "$L" | grep -q "
 check "all: Homebrew left in place, with how to remove it" 'grep -q "Homebrew (/opt/homebrew) was installed by the setup and is left in place" "$W/out.txt"'
 check "all: what was here before is untouched, course kept" '[ -f "$W/was-here-before/keep.txt" ] && [ -f "$W/course/my-notes.txt" ]'
 check "all: the state folder is gone" '[ ! -e "$MS_STATE_DIR" ]'
+# uv's own clean-up makes ~/.local/share/uv when there was none (real Apple-chip Mac, 2026-12-04): it goes again;
+# a uv folder the student already had stays
+make_state; export XDG_DATA_HOME="$W/xdg" MS_TEST_UV_MAKES_DIRS=1; rc="$(un '' --parts=all --yes)"
+check "all: a uv folder made by uv's own clean-up is removed again" '[ ! -e "$W/xdg/uv" ] && logof | grep -q "uv made it during the uninstall"'
+make_state; mkdir -p "$W/xdg/uv/python"; : > "$W/xdg/uv/python/mine"; rc="$(un '' --parts=all --yes)"
+check "all: a uv folder that was there before stays" '[ -f "$W/xdg/uv/python/mine" ]'
+unset XDG_DATA_HOME MS_TEST_UV_MAKES_DIRS
 
 # 2d (d-eaab8c). the setup's OpenCode removed, course kept: the pack's add-on file goes when unchanged; kept when changed
 plant_addon() { # $1 = content of the course copy ('' = same as the pack's), $2 = 1 to record the setup's ~/.opencode

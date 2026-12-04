@@ -19,7 +19,7 @@ T="$(printf '\t')"
   . "$W/f.sh"
   SIDE_BEFORE="$(side_dirs | while IFS= read -r d; do [ -e "$d" ] && echo "$d"; done)"
   record_side before 2>/dev/null
-  mkdir -p "$HOME/.matplotlib" "$HOME/.config/metascience"     # what the check makes
+  mkdir -p "$HOME/.matplotlib" "$HOME/.config/metascience" "$HOME/.local/share/uv/python"   # what the check makes
   add_path "$W/tool/bin" core
   record_side after 2>/dev/null
 ) > "$W/setup-out.txt" 2>&1
@@ -27,6 +27,7 @@ R="$W/state/installed.tsv"
 check "the setup's keys folder is recorded" "grep -qxF \"core${T}dir${T}$W/home/.config/metascience\" \"$R\""
 check "the AI switch's state folder is recorded before it exists" "grep -qxF \"core${T}dir${T}$W/home/.local/state/metascience\" \"$R\""
 check "matplotlib's folder, made by this run, is recorded" "grep -qxF \"core${T}dir${T}$W/home/.matplotlib\" \"$R\""
+check "uv's data folder, made by this run, is recorded" "grep -qxF \"core${T}dir${T}$W/home/.local/share/uv\" \"$R\""
 check "uv's folder, there before, is not recorded" "! grep -qF '.config/uv' \"$R\""
 check "a ~/.zprofile the setup created is recorded" "grep -qxF \"core${T}rcfile${T}$W/home/.zprofile\" \"$R\""
 # the uninstall side
@@ -40,6 +41,7 @@ check "a ~/.zprofile the setup created is recorded" "grep -qxF \"core${T}rcfile$
 check "uninstall exit 0" "grep -q '^Done.' \"$W/un-out.txt\" || { cat \"$W/un-out.txt\"; false; }"
 check "keys folder removed" "[ ! -e \"$W/home/.config/metascience\" ]"
 check "matplotlib folder removed" "[ ! -e \"$W/home/.matplotlib\" ]"
+check "uv's data folder removed" "[ ! -e \"$W/home/.local/share/uv\" ]"
 check "uv's own earlier folder kept" "[ -d \"$W/home/.config/uv\" ]"
 check "the empty ~/.zprofile the setup made is gone, with its copy" "[ ! -e \"$W/home/.zprofile\" ] && [ ! -e \"$W/home/.zprofile.metascience-backup\" ]"
 check "a start-up file with the student's own line stays, without the setup's line" "grep -qx 'alias ll=\"ls -l\"' \"$W/home/.bash_profile\" && ! grep -q 'MetaScience setup' \"$W/home/.bash_profile\""
