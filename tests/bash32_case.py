@@ -72,6 +72,13 @@ def newer(text):
     return out
 
 
+LITERAL_NL = re.compile(r"\btr '" + chr(10) + "'")   # tr '<real line break>': a scripted edit's mangled backslash-n (2026-12-04)
+
+
+def literal_nl(text):
+    return [text.count(chr(10), 0, m.start()) + 1 for m in LITERAL_NL.finditer(text)]
+
+
 def scan(text):
     out = []
     for j, body in subst_bodies(text):
@@ -89,6 +96,7 @@ def self_test():
     ok = bool(scan(bad)) and not scan(good) and not scan(plain) and bool(scan(second))
     ok = ok and bool(newer('declare -A m')) and bool(newer('echo "${x,,}"')) and bool(newer('mapfile -t a < f'))
     ok = ok and not newer('# no ${x,,} here') and not newer("sed 's|a|&b|' f")
+    ok = ok and bool(literal_nl("echo a | tr '" + chr(10) + "' ' '")) and not literal_nl(r"echo a | tr '\n' ' '")
     print(f"self-test: {'PASS' if ok else 'FAIL'}")
     return ok
 
@@ -104,9 +112,12 @@ def main():
         new = newer(text)
         for line, b in new:
             print(f"FAIL {f}:{line}: newer than bash 3.2: {b!r}")
+        lit = literal_nl(text)
+        for line in lit:
+            print(f"FAIL {f}:{line}: a line break written literally inside tr's quotes (meant backslash-n)")
         for line, b in hits:
             print(f"FAIL {f}:{line}: case pattern without '(' inside $( ): {b!r}")
-        if hits or new:
+        if hits or new or lit:
             failed += 1
         else:
             passed += 1
