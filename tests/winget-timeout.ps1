@@ -75,6 +75,16 @@ function Refresh-Path {}; function Log(`$m) { Add-Content -LiteralPath '$work\lo
   $listed = @([regex]::Matches($m.Groups[1].Value, "'([^']+)'") | ForEach-Object { $_.Groups[1].Value })
   Check 'second routes found (at least uv, Node.js, Git, R, RStudio, Quarto, VS Code)' ($routes.Count -ge 7) ($routes -join ', ')
   foreach ($r in $routes) { Check "winget ""success"" without the program: $r goes on to its second route" ($listed -contains $r) "list: $($listed -join ', ')" }
+  # 8. every per-tool winget flag starts clean before each tool's winget step, also when that step is skipped (GitHub
+  #    blocked): a flag left from the tool before read as this tool's (cross-model review 2026-12-05: WingetTimedOut
+  #    carried over; WingetCancelled was never reset, so one "No" made every later tool fail as "permission refused").
+  #    Checked on the loop's text (the statement right before the winget call), and every flag Winget-Install sets is named.
+  $setFlags = @([regex]::Matches($def, '\$script:(Winget\w+) = \$true') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+  $mr = [regex]::Match($txt, '(?m)^(.*)\r?\n\s*\$wingetOk = .*\(Winget-Install \$t\.id\)')
+  Check 'install loop: the line before the winget call found' $mr.Success
+  foreach ($fl in @($setFlags + 'WingetFresh' | Sort-Object -Unique)) {
+    Check "install loop: `$script:$fl is reset before each tool's winget step" ($mr.Groups[1].Value -match "\`$script:$fl = \`$false") $mr.Groups[1].Value
+  }
 } finally { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
 "RESULT pass=$pass fail=$fail"
 exit $fail

@@ -956,15 +956,14 @@ $GuiParts = @('rstudio', 'vscode')   # desktop programs: left out with -NoGui
 # gb: installed size, measured on one Windows 11 computer on 2026-11-12 (not yet on a fresh computer);
 # web, codex and claude measured 2026-11-16 (npm installs into an empty folder: 462, 492 and 356 MB; GitHub CLI ~50 MB)
 $PartInfo = @{
-  # Measured on a fresh Windows 11 VM, 2026-12-04 (tests/vm/real-install.ps1): R 0.19 + packages 0.16 so far (two of
-  # them had not downloaded), RStudio 1.45, Quarto 0.46, Python 0.94 (uv's Python and cache 0.47 + the course folder 0.47),
+  # Measured on a fresh Windows 11 VM, 2026-12-04 (tests/vm/real-install.ps1): R 0.19 + all course packages 0.20, RStudio 1.45, Quarto 0.46, Python 0.94 (uv's Python and cache 0.47 + the course folder 0.47),
   # Node.js 0.09, VS Code 1.23 with its add-ons and settings. Rounded up: the free-space check relies on these.
   r       = @{ name = 'R and the course R packages';              gb = 0.4 }
   rstudio = @{ name = 'RStudio (an editor for R; needs R)';       gb = 1.5 }
   quarto  = @{ name = 'Quarto (turns an analysis into a report)'; gb = 0.5 }
   python  = @{ name = 'Python course packages';                   gb = 1.0 }
   node    = @{ name = 'Node.js (a few optional AI tools need it)'; gb = 0.1 }
-  vscode  = @{ name = 'VS Code (code editor; OpenCode, Python and R add-ons)'; gb = 1.2 }
+  vscode  = @{ name = 'VS Code (code editor; OpenCode, Python and R add-ons)'; gb = 1.3 }
   web     = @{ name = 'Website tools (GitHub CLI, Vercel, Neon, Railway)'; gb = 0.5 }
   codex   = @{ name = 'Codex (OpenAI; for a ChatGPT plan)';       gb = 0.5 }
   claude  = @{ name = 'Claude Code (Anthropic; for a paid Claude plan)'; gb = 0.4 }
@@ -1163,7 +1162,9 @@ function Install-Tools {
     }
     if ($DryRun) { Say "  [dry-run] winget install $($t.id) (just for this account if possible)"; continue }
     $ghOnly = $t.name -in 'Git', 'Quarto', 'uv'   # winget fetches these from GitHub
-    $script:WingetFresh = $false
+    # every winget flag starts clean for each tool: a skipped winget (GitHub blocked) would otherwise read the last
+    # tool's, and one "No" to an admin prompt made every later tool say permission was refused (cross-model review 2026-12-05)
+    $script:WingetFresh = $false; $script:WingetTimedOut = $false; $script:WingetCancelled = $false
     $wingetOk = (-not ($ghOnly -and $script:Blocked -contains 'github.com')) -and (Winget-Install $t.id)
     if ($wingetOk) { $found = Find-Tool $t }
     # every winget try failed, but one ran out of time and the program is here now: that try installed it
@@ -1468,7 +1469,7 @@ function Install-RPackages {
   # statcheck, which needs ggplot2, with them. 15 minutes per file, and one more round for what still does not load.
   $expr = "options(timeout = max(900, getOption('timeout'))); lib <- Sys.getenv('R_LIBS_USER'); dir.create(lib, recursive=TRUE, showWarnings=FALSE); .libPaths(c(lib,.libPaths())); pk <- strsplit('$pkgs',' ')[[1]]; for (round in 1:2) { miss <- pk[!vapply(pk, function(p) suppressWarnings(suppressMessages(requireNamespace(p, quietly=TRUE))), NA)]; if (length(miss)) install.packages(miss, lib=lib, repos='$($script:Cran)', type='binary') }"
   # a package counts as ready only when it loads (its folder can be there while a package it needs is missing)
-  Run-Native 'Rscript' @('-e', "`"$expr`"") 1800 | Out-Null
+  Run-Native 'Rscript' @('-e', "`"$expr`"") 3600 | Out-Null   # an hour: R allows 15 min per download, two rounds
   $missing = (& Rscript -e "pk <- strsplit('$pkgs',' ')[[1]]; miss <- pk[!vapply(pk, function(p) suppressWarnings(suppressMessages(requireNamespace(p, quietly=TRUE))), NA)]; cat(miss)") 2>$null
   foreach ($pk in @("$((& Rscript -e $listLib) 2>$null)" -split '\s+' | Where-Object { $_ })) { if ($before -notcontains $pk) { Record-Install 'r' 'rpkg' $pk } }
   if ($DryRun) { return }

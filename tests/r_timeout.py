@@ -70,5 +70,11 @@ with tempfile.TemporaryDirectory() as tmp:
         r = subprocess.run([rscript, "-e", STUB + expr], capture_output=True, text=True, env=env, timeout=120)
         check(f"{name} (control): a package that loads is not installed", "CALL" not in r.stdout, r.stdout[-200:])
 
+# the Windows R step's own time limit must leave room for two rounds of 15-minute downloads (cross-model review
+# 2026-12-05: it was 30 minutes, so a slow line could stop R mid-install)
+lim = re.search(r"Run-Native 'Rscript' @\('-e', \"`\"\$expr`\"\"\) (\d+)", win)
+check("Windows: the R package step may run an hour (two rounds of slow downloads)", bool(lim) and int(lim.group(1)) >= 3600,
+      lim.group(0) if lim else "Run-Native 'Rscript' line not found")
+
 print(f"RESULT pass={passed} fail={failed}")
 sys.exit(1 if failed else 0)
