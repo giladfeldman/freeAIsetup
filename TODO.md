@@ -253,3 +253,7 @@ Open work for this project, one line per item: severity, urgency, value, size, t
 ## Hong Kong
 
 - [x] [MED · soon · val:high · S · sonnet-medium] Groq may refuse Hong Kong students (Globalping 2026-11-30: 403 'Forbidden' from 2 HK networks vs 401 from 2 German ones; also 403 to a Singapore VPN address). No further Hong Kong testing is possible (owner 2026-12-01), so handle it in code: when Groq's key check answers 403 'Forbidden'/'Access denied', the key step says 'Groq is not available in your region' and offers the other free providers, tested locally with a stubbed 403 (src: HK session 2026-11-30 (was d-881def in worktree hk-vpn, never committed); tests saved in tmp/hk-vpn-tests) ^d-b247bc (fixed 2026-12-03: 6f28bd4: key check names a region refusal (403) and offers the other providers (test_key_refused_by_region x12 fail on old). Rechecked by the lead session 2026-12-03 after merge ab9583b: tests/course-setup 99 passed 2 skipped; test_v2_config.py against course_setup.py before 6f28bd4: 30 failed 41 passed)
+
+## Release and tests
+
+- [ ] [LOW · later · val:low · S · sonnet-medium] Release gate 0.65 (hosting hygiene) treats lib/ shell scripts as web files and FAILs robots/favicon for this repo, which has no website; ask the shared check to skip non-web repos (src: hosting-hygiene-check.py --if-touched origin/HEAD..HEAD) ^d-499bd7
