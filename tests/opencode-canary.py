@@ -39,6 +39,7 @@ SAFETY_CFG = {          # the same rules the setup gives the helper; v1 format, 
                             "del *": "deny"}},
 }
 fails = 0
+GUARD_CHECKS = 15   # tests in course-setup/test_v2_money_guard.py that run without OpenCode 1.x
 
 
 def say(ok: bool | None, what: str, detail: str = "") -> None:
@@ -177,15 +178,19 @@ def check_version(version: str) -> None:
     # the repo's own deeper checks, run against this version when they exist
     guard = ROOT / "tests" / "course-setup" / "test_v2_money_guard.py"
     if guard.is_file() and vtuple(version) >= (2, 0, 0):
-        os.environ["MS_TEST_OPENCODE"] = str(exe)
+        # 15 checks (OpenRouter, Groq, Google, NVIDIA x settings/env/sign-in keys, ...), each ~20-60 s: two tries per
+        # check instead of three keeps one version under the time limit (three took 9-15 min, over the old 900 s)
+        os.environ.update(MS_TEST_OPENCODE=str(exe), MS_TEST_GUARD_RUNS=os.environ.get("MS_TEST_GUARD_RUNS", "2"))
         try:
-            c, o = run(pathlib.Path(sys.executable), ["-m", "pytest", "-q", "-rs", str(guard)], ROOT, 900)
+            c, o = run(pathlib.Path(sys.executable), ["-m", "pytest", "-q", "-rs", str(guard)], ROOT, 1500)
         finally:
             os.environ.pop("MS_TEST_OPENCODE", None)
         last = o.strip().splitlines()[-1] if o.strip() else ""
-        # a skip is not a pass (a green result from nothing): the three v2 checks must really run and pass
+        # a skip is not a pass (a green result from nothing): every v2 check must really run and pass (only the
+        # OpenCode 1.x check may skip here)
         m = re.search(r"(\d+) passed", last)
-        say(c == 0 and m is not None and int(m.group(1)) >= 3, f"{version}: paid OpenRouter models hidden and refused", last)
+        say(c == 0 and m is not None and int(m.group(1)) >= GUARD_CHECKS,
+            f"{version}: paid OpenRouter, Groq, Google and NVIDIA models hidden and refused", last)
     sw = ROOT / "tests" / "free-ai-switch" / "run.sh"
     bash = shutil.which("bash") if os.name != "nt" else r"C:\Program Files\Git\bin\bash.exe"
     if sw.is_file() and bash and pathlib.Path(bash).exists():
