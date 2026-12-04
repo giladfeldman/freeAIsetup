@@ -417,6 +417,12 @@ def v2_disabled_providers() -> list[str]:
     return list(DISABLED_PROVIDERS) + list(GUARDED_PROVIDERS)
 
 
+def free_entry() -> dict:
+    """A free model in a provider of ours when its limits are not known: it can use tools (the course's tasks read and
+    write files; an entry without "tools" left OpenCode without them, d-1716fb)."""
+    return {"capabilities": {"tools": True, "input": ["text"], "output": ["text"]}}
+
+
 def deny_policies() -> list[dict]:
     """OpenCode 2 switches off its own providers that list paid models (GUARDED_PROVIDERS), also when the key comes from
     an environment variable or a sign-in in OpenCode itself."""
@@ -434,7 +440,7 @@ def free_provider(pid: str, key_ref: str) -> tuple[dict, dict]:
     name = dict((p, n) for p, n, _u, _h in PROVIDERS).get(pid, pid)
     v2 = {"package": "@opencode/ai/providers/openai-compatible", "name": f"{name} (free models only)",
           "settings": {"baseURL": PROVIDER_API[pid], "apiKey": key_ref},
-          "models": {m: {"capabilities": {"tools": True, "input": ["text"], "output": ["text"]}} for m in free}}
+          "models": {m: free_entry() for m in free}}
     return v1, v2
 
 
@@ -539,7 +545,8 @@ def openrouter_free_list(course: pathlib.Path, key_ref: str, log=print) -> dict[
     with tempfile.TemporaryDirectory(prefix="ms-openrouter-", ignore_cleanup_errors=True) as tmp:
         (pathlib.Path(tmp) / "opencode.json").write_text(opencode_json(
             {"provider": {"openrouter": {"options": {"apiKey": key_ref}}}}), encoding="utf-8")
-        free = {m.split("/", 1)[1]: {} for m in list_models("openrouter", pathlib.Path(tmp)) if m.endswith(":free")}
+        listed = list_models("openrouter", pathlib.Path(tmp))
+        free = {m.split("/", 1)[1]: free_entry() for m in listed if m.endswith(":free")}
     if free:
         log(f"note: OpenRouter's model list could not be read; took {len(free)} free models from OpenCode's catalogue")
         return free
@@ -548,11 +555,14 @@ def openrouter_free_list(course: pathlib.Path, key_ref: str, log=print) -> dict[
     except (OSError, ValueError):
         old = {}
     try:
-        free = {k: v for k, v in old["providers"][OPENROUTER_FREE_ID]["models"].items()
+        # an entry an older setup wrote without limits ({}) gets the tools capability (d-1716fb)
+        free = {k: v if v.get("capabilities") else free_entry()
+                for k, v in old["providers"][OPENROUTER_FREE_ID]["models"].items()
                 if k.endswith(":free") and isinstance(v, dict)}
     except (KeyError, TypeError, AttributeError):
         try:
-            free = {m: {} for m in old["provider"]["openrouter"]["whitelist"] if isinstance(m, str) and m.endswith(":free")}
+            free = {m: free_entry() for m in old["provider"]["openrouter"]["whitelist"]
+                    if isinstance(m, str) and m.endswith(":free")}
         except (KeyError, TypeError):
             free = {}
     log(f"note: OpenRouter's free models could not be listed now; kept {len(free)} from the previous settings"

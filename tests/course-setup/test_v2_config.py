@@ -240,6 +240,22 @@ def test_free_list_falls_back_to_previous_settings(cs, monkeypatch, tmp_path):
     assert cs.openrouter_free_list(course, "{file:x}", log=lambda m: None) == OR_FREE
 
 
+@pytest.mark.parametrize("source", ["catalogue", "old-entry-without-limits", "old-whitelist"])
+def test_every_free_list_fallback_gives_models_tools(cs, monkeypatch, tmp_path, source):
+    """d-1716fb: an entry without "tools" left OpenCode without its file tools. Every fallback source carries them."""
+    monkeypatch.setattr(cs, "openrouter_free_models", lambda timeout=60: {})
+    listed = ["openrouter/a/one:free", "openrouter/b/paid"] if source == "catalogue" else []
+    monkeypatch.setattr(cs, "sh", FakeOpenCode(listed=listed))
+    course = tmp_path / "course"
+    course.mkdir()
+    old = {"old-entry-without-limits": {"providers": {"openrouter-free": {"models": {"a/one:free": {}}}}},
+           "old-whitelist": {"provider": {"openrouter": {"whitelist": ["a/one:free", "b/paid"]}}}}.get(source, {})
+    (course / "opencode.json").write_text(json.dumps(old))
+    got = cs.openrouter_free_list(course, "{file:x}", log=lambda m: None)
+    assert got == {"a/one:free": cs.free_entry()}
+    assert got["a/one:free"]["capabilities"]["tools"] is True
+
+
 def test_key_test_writes_backup_with_the_free_provider(cs, monkeypatch, tmp_path):
     fake = FakeOpenCode(answers={"openrouter-free/google/gemma-4-31b-it:free": PONG})
     monkeypatch.setattr(cs, "sh", fake)
