@@ -1085,7 +1085,9 @@ install_r_packages() {
   local before pk; before=" $(Rscript -e "cat(rownames(installed.packages(lib.loc='$lib')))" 2>/dev/null) "
   # On Linux, Posit's server sends ready-made (binary) packages only if R identifies itself this way
   local ua="options(HTTPUserAgent = sprintf('R/%s R (%s)', getRversion(), paste(getRversion(), R.version[['platform']], R.version[['arch']], R.version[['os']])));"
-  run Rscript -e "$ua pk <- strsplit('$pkgs',' ')[[1]]; miss <- pk[!vapply(pk, function(p) suppressWarnings(suppressMessages(requireNamespace(p, quietly=TRUE))), NA)]; if (length(miss)) install.packages(miss, lib='$lib', repos='$repo', Ncpus=2)"
+  # R stops any download after 60 s by default (Windows VM 2026-12-04: ggplot2 and stringi failed so on slow Wi-Fi):
+  # 15 minutes per file, and one more round for what still does not load
+  run Rscript -e "$ua options(timeout = max(900, getOption('timeout'))); pk <- strsplit('$pkgs',' ')[[1]]; for (round in 1:2) { miss <- pk[!vapply(pk, function(p) suppressWarnings(suppressMessages(requireNamespace(p, quietly=TRUE))), NA)]; if (length(miss)) install.packages(miss, lib='$lib', repos='$repo', Ncpus=2) }"
   for pk in $(Rscript -e "cat(rownames(installed.packages(lib.loc='$lib')))" 2>/dev/null); do
     case "$before" in *" $pk "*) ;; *) record_install r rpkg "$pk" ;; esac
   done

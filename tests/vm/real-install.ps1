@@ -2,7 +2,12 @@
 # disk space of each part (d-d30643). Results in tests\vm\results\<Tag>\ (host.txt, measure-*.txt, uninstall-*.txt).
 #   $env:MSVM_ACCOUNTS = "<path to vm-test-accounts.txt>"; powershell -ExecutionPolicy Bypass -File tests\vm\real-install.ps1
 # Needs dist\metascience-setup.zip (python make_zip.py) copied to tests\vm\metascience-setup.zip.
-param([string]$Tag = 'RI1', [int]$MaxMin = 240, [switch]$Running)   # -Running: use the VM as it runs now (already restored and signed in)
+param([string]$Tag = 'RI1', [int]$MaxMin = 240, [switch]$Running,   # -Running: use the VM as it runs now (already restored and signed in)
+  [string]$SetupArgs = '-Yes',    # e.g. '-Yes -Components vscode': one part per run gives that part's size and fits in an hour
+  [string]$UnParts = 'all',       # what the uninstall removes (-Parts)
+  [switch]$UninstallOnly,         # the install is already on the VM's disk (an earlier, cut-off run): only measure and uninstall
+  [string]$UserPrep = '',          # PowerShell run as the student before the setup (run-case -UserPrep), e.g. a broken winget
+  [string]$BeforeUninstall = '')   # PowerShell run as the student before the uninstall, e.g. undo the UserPrep
 . "$PSScriptRoot\vmlib.ps1"
 $res = Join-Path $Results $Tag
 function Note($t) { $line = (Get-Date -Format HH:mm:ss) + " [$Tag] $t"; Write-Output $line; Add-Content -LiteralPath (Join-Path $res 'host.txt') -Value $line }
@@ -38,27 +43,40 @@ Get-ChildItem "$env:TEMP\metascience-setup-*.log" -ErrorAction SilentlyContinue 
 
 # free space and folder sizes before anything is installed
 New-Item -ItemType Directory -Force $res | Out-Null
-if ($Running) { Note "using the running VM ($(VMState))" } else { Note (VM-Restore 'student-ready2'); VM-Start }
+if ($Running -or $UninstallOnly) { if ((VMState) -ne 'running') { VM-Start }; Note "using the VM as it is on disk ($(VMState))" } else { Note (VM-Restore 'student-ready2'); VM-Start }
 if (-not (Wait-GA)) { Note 'BLOCKED: guest additions not ready'; VM-Stop; exit 2 }
 if (-not (Wait-Login 'student' 900)) { Note 'BLOCKED: student never logged in'; VM-Stop; exit 2 }
 G $measure 'student' 600 | Set-Content -LiteralPath (Join-Path $res 'measure-0-before.txt') -Encoding UTF8
 Note "before: $((Get-Content (Join-Path $res 'measure-0-before.txt') -TotalCount 1))"
 
 # the real install, as a student would run it (no snapshot restore: the VM keeps running)
-& "$PSScriptRoot\run-case.ps1" -Tag "$Tag-setup" -Snapshot '' -SetupArgs '-Yes' -KeepRunning -MaxMin $MaxMin | ForEach-Object { Note "  case> $_" }
+if ($UninstallOnly) { $case = @('finished: True (the install of an earlier run, left on the disk)') }
+else { $case = @(& "$PSScriptRoot\run-case.ps1" -Tag "$Tag-setup" -Snapshot '' -SetupArgs $SetupArgs -KeepRunning -MaxMin $MaxMin -UserPrep $UserPrep) }
+$case | ForEach-Object { Note "  case> $_" }
+# an unfinished setup is still running in the guest and has not copied its pack yet: an uninstall now tests nothing
+# (RI2 2026-12-04 ran it anyway: "-File ... setup-windows.ps1 does not exist", exit -196608)
+if (-not ($case -match 'finished: True')) {
+  G $measure 'student' 900 | Set-Content -LiteralPath (Join-Path $res 'measure-1-unfinished.txt') -Encoding UTF8
+  Note 'BLOCKED: the setup did not finish within -MaxMin; no uninstall run'; VM-Stop; exit 3
+}
 G $measure 'student' 900 | Set-Content -LiteralPath (Join-Path $res 'measure-1-installed.txt') -Encoding UTF8
 Note "installed: $((Get-Content (Join-Path $res 'measure-1-installed.txt') -TotalCount 1))"
 
 # the uninstall of everything, in the student's own desktop session (a removal may show a Windows prompt)
 $un = @'
 $o = 'C:\Users\Public\mstest\out\uninstall'; New-Item -ItemType Directory -Force $o | Out-Null
+$env:MS_NO_COUNT = '1'; $env:MS_LOG_ENV = 'local'   # a test run: no anonymous count to the log box
 $t0 = Get-Date
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\MetaScience\pack\setup-windows.ps1" -Uninstall -Parts all -Yes *> "$o\console.txt"
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\MetaScience\pack\setup-windows.ps1" -Uninstall -Parts __UNPARTS__ -Yes *> "$o\console.txt"
 "exit=$LASTEXITCODE minutes=$([math]::Round(((Get-Date) - $t0).TotalMinutes, 1))" | Set-Content "$o\runner.txt"
 Start-Sleep 20   # the uninstaller runs a copy from the temp folder; let it finish
 Set-Content "$o\DONE" 'done'
 '@
-$uf = Join-Path $env:TEMP 'un.ps1'; Set-Content -LiteralPath $uf -Value $un -Encoding UTF8; Copy-In $uf 'C:\Users\Public\mstest' | Out-Null
+if ($BeforeUninstall) { G $BeforeUninstall 'student' 300 | ForEach-Object { Note "  before-uninstall> $_" } }
+$uf = Join-Path $env:TEMP 'un.ps1'; Set-Content -LiteralPath $uf -Value ($un -replace '__UNPARTS__', $UnParts) -Encoding UTF8; Copy-In $uf 'C:\Users\Public\mstest' | Out-Null
+# a DONE left from an earlier run with the same name would end the wait at once and report that run's result
+# (ND1 2026-12-04: the uninstall 'finished' in 41 s with the previous run's runner.txt)
+GA "Remove-Item -LiteralPath 'C:\Users\Public\mstest\out\uninstall' -Recurse -Force -ErrorAction SilentlyContinue" 120 | Out-Null
 GA @"
 `$a = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -ExecutionPolicy Bypass -EncodedCommand $(Enc-Boot 'C:\Users\Public\mstest\un.ps1')'
 `$pr = New-ScheduledTaskPrincipal -UserId 'student' -LogonType Interactive

@@ -61,6 +61,9 @@ Copy-In (Join-Path $zt 'metascience-setup.zip') 'C:\Users\Public\mstest' | Out-N
 if ($UserPrep) { G $UserPrep $User 600 | ForEach-Object { Note "  userprep> $_" } }
 # check in a NEW session: the session that changes culture or folders keeps showing the old values
 if ($Locale -or $UserPrep) { G "'culture ' + (Get-Culture).Name + ' ' + (1234.5).ToString() + ' | docs ' + [Environment]::GetFolderPath('MyDocuments')" $User 60 | ForEach-Object { Note "  verified> $_" } }
+# a DONE left from an earlier run with the same name would end the wait at once and report that run's result
+# (ND1 2026-12-04: the uninstall 'finished' in 41 s with the previous run's runner.txt)
+GA "Remove-Item -LiteralPath 'C:\Users\Public\mstest\out\$Tag' -Recurse -Force -ErrorAction SilentlyContinue" 120 | Out-Null
 GA @"
 `$a = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -ExecutionPolicy Bypass -EncodedCommand $(Enc-Boot 'C:\Users\Public\mstest\runner.ps1')'
 `$pr = New-ScheduledTaskPrincipal -UserId '$User' -LogonType Interactive

@@ -107,6 +107,13 @@ function Record-Install($part, $kind, $target) {
     }
   } catch { Log "could not record '$line': $_" }
 }
+function Record-Leftover($part, $kind, $dir, $wasThere) {
+  # A direct install that failed or ran out of time can leave its folder, whole or in part (VM 2026-12-04: the OpenCode
+  # app's installer was cut off after 10 minutes and left 0.34 GB that the uninstall did not know of). A folder this run
+  # made is recorded, so the uninstall removes it; a folder that was there before the run is never recorded.
+  if ($DryRun -or $wasThere -or -not (Test-Path -LiteralPath $dir)) { return }
+  Record-Install $part $kind $dir; Log "a failed install left $dir; recorded, so the uninstall removes it"
+}
 
 function Refresh-Path {
   # pick up PATH changes made by installers, without restarting the window
@@ -228,9 +235,14 @@ function Winget-Install($id) {
   # Node.js: winget has only its all-users installer, which asks for admin rights (production 2026-12-03: a student
   # clicked No and got no Node.js); its zip installs for this account with no prompt (Install-NodeDirect, d-1c0491).
   if ($id -in 'astral-sh.uv', 'Posit.Quarto', 'Microsoft.VisualStudioCode', 'OpenJS.NodeJS.LTS') { $scopes = @(, @('--scope', 'user')) }
+  # A try that runs out of time may still have installed the program (VM 2026-12-04: Git's per-account run was cut off
+  # after 60 min with Git in place, and the next run said "already installed"). Remembered, so that program still counts
+  # as this setup's (installed.tsv) and the uninstall removes it.
+  $script:WingetTimedOut = $false
   foreach ($scope in $scopes) {
     for ($try = 1; $try -le 4; $try++) {
       $code = Run-Native 'winget' ($base + $scope) 3600   # RStudio alone is ~500 MB: on shared class Wi-Fi 30 min is not enough
+      if ($code -eq 124) { $script:WingetTimedOut = $true }
       # winget updates itself in the background (Microsoft Store); while it does, it cannot be started for
       # a minute or two ("The file cannot be accessed by the system"). Wait and try again.
       if ($code -ne 126) { break }
@@ -239,7 +251,7 @@ function Winget-Install($id) {
     # 0 = installed; 0x8A15002B (no applicable upgrade) and 0x8A150061 (already installed) also count as done
     # only exit 0 means THIS run installed it; "already installed" must never reach installed.tsv, or the uninstall
     # would later remove a program that was here before the setup
-    if ($code -eq 0 -or $code -eq -1978335189 -or $code -eq -1978335135) { $script:WingetFresh = ($code -eq 0); Refresh-Path; return $true }
+    if ($code -eq 0 -or $code -eq -1978335189 -or $code -eq -1978335135) { $script:WingetFresh = ($code -eq 0 -or $script:WingetTimedOut); Refresh-Path; return $true }
     Log "winget $id $($scope -join ' ') exit $code"
     # 0x8A15010C: the student clicked No on Windows' admin question (installer exit 1602); the message says so
     if ($code -eq -1978334964) { $script:WingetCancelled = $true }
@@ -253,6 +265,7 @@ function Install-QuartoDirect {
   # 2026-11-13), then GitHub, then the Quarto inside RStudio (Install-QuartoFromRStudio).
   # Returns the folder that holds quarto.exe, or $null.
   $dest = Join-Path $env:LOCALAPPDATA 'Programs\Quarto'
+  $had = Test-Path -LiteralPath $dest
   $zip = Join-Path $env:TEMP 'quarto-win.zip'
   $urls = @('https://quarto.org/download/latest/quarto-win.zip')
   if ($script:Blocked -notcontains 'github.com') {
@@ -279,6 +292,7 @@ function Install-QuartoDirect {
     if ((Test-Path -LiteralPath $q) -and -not (Signed-By $q 'Quarto')) { Not-Signed 'Quarto' $q; Remove-Item -LiteralPath $dest -Recurse -Force -ErrorAction SilentlyContinue; continue }
     if (Test-Path -LiteralPath $q) { return (Join-Path $dest 'bin') }
   }
+  Record-Leftover 'quarto' 'dir' $dest $had
   return (Install-QuartoFromRStudio)
 }
 function Install-QuartoFromRStudio {
@@ -291,6 +305,7 @@ function Install-QuartoFromRStudio {
     if (Test-Path -LiteralPath (Join-Path $q 'quarto.exe')) { Log "Quarto: the one inside RStudio ($q)"; return $q }
   }
   $dest = Join-Path $env:LOCALAPPDATA 'Programs\Quarto'
+  $had = Test-Path -LiteralPath $dest
   $zip = Join-Path $env:TEMP 'rstudio-win.zip'
   $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
   if (-not (Test-Path -LiteralPath $tar)) { Log 'Quarto from RStudio: tar.exe missing'; return $null }
@@ -305,6 +320,7 @@ function Install-QuartoFromRStudio {
     if (Test-Path -LiteralPath $q) { Log "Quarto unpacked from $u"; return (Join-Path $dest 'bin') }
     Log "Quarto from RStudio's zip: not unpacked (tar exit $code)"
   }
+  Record-Leftover 'quarto' 'dir' $dest $had
   return $null
 }
 function RStudio-ZipUrls {   # Posit's own server (not GitHub), then its Amazon copy
@@ -323,6 +339,7 @@ function Install-RStudioDirect {
   # folder, plus a Start-menu entry. Needs no admin and no winget (winget often cannot start for minutes on a
   # fresh laptop, and RStudio's installer only installs for the whole computer).
   $dest = Join-Path $env:LOCALAPPDATA 'Programs\RStudio'
+  $had = Test-Path -LiteralPath $dest
   $urls = RStudio-ZipUrls
   $zip = Join-Path $env:TEMP 'rstudio-win.zip'
   Say '  Downloading RStudio for this account only (about 700 MB; on slow Wi-Fi this can take 20 minutes)...'
@@ -347,6 +364,7 @@ function Install-RStudioDirect {
       return $true
     }
   }
+  Record-Leftover 'rstudio' 'dir' $dest $had
   return $false
 }
 
@@ -423,10 +441,11 @@ function Install-VSCodeDirect {
   if (-not (Download "https://update.code.visualstudio.com/latest/$arch/stable" $exe)) { return $null }
   if (-not (Signed-By $exe 'VS Code')) { Not-Signed 'VS Code' $exe; return $null }
   $dir = Join-Path $env:LOCALAPPDATA 'Programs\Microsoft VS Code'
+  $had = Test-Path -LiteralPath $dir
   $code = Run-Native $exe @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/MERGETASKS=!runcode') 1800
   Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue
   if ($code -eq 0 -and (Test-Path -LiteralPath (Join-Path $dir 'bin\code.cmd'))) { return $dir }
-  Log "VS Code installer exit $code"; return $null
+  Log "VS Code installer exit $code"; Record-Leftover 'vscode' 'inno' $dir $had; return $null
 }
 function Install-CodeExtensions {
   # Checks each add-on the course uses: a missing one is added, one older than the version this release was tested
@@ -494,6 +513,7 @@ function Install-GitDirect {
     }
   } catch { Log "Git mirror lookup failed: $_" }
   $dest = Join-Path $env:LOCALAPPDATA 'Programs\MinGit'
+  $had = Test-Path -LiteralPath $dest
   $zip = Join-Path $env:TEMP 'mingit.zip'
   foreach ($u in $urls) {
     Log "MinGit from $u"
@@ -504,6 +524,7 @@ function Install-GitDirect {
     if ((Test-Path -LiteralPath $g) -and -not (Signed-By $g 'Git')) { Not-Signed 'Git' $g; Remove-Item -LiteralPath $dest -Recurse -Force -ErrorAction SilentlyContinue; continue }
     if (Test-Path -LiteralPath $g) { return $true }
   }
+  Record-Leftover 'core' 'dir' $dest $had
   return $false
 }
 function Install-NodeDirect {
@@ -835,10 +856,11 @@ function Install-RDirect {   # the current R from CRAN, for this account only; r
   if (-not (Download "$($script:Cran)/bin/windows/base/$name" $exe)) { return $null }
   if (-not (Signed-By $exe 'R')) { Not-Signed 'R' $exe; return $null }
   $dir = Join-Path $env:LOCALAPPDATA ("Programs\R\" + ($name -replace '-win\.exe$', ''))
+  $had = Test-Path -LiteralPath $dir
   $code = Run-Native $exe @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', '/NOICONS', "/DIR=`"$dir`"") 1800
   Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue
   if ($code -eq 0 -and (Test-Path -LiteralPath (Join-Path $dir 'bin\Rscript.exe'))) { return $dir }
-  Log "R installer exit $code"; return $null
+  Log "R installer exit $code"; Record-Leftover 'r' 'inno' $dir $had; return $null
 }
 
 # ---------- parts the student chooses (owner request 2026-11-12) ---------------------
@@ -856,13 +878,15 @@ $GuiParts = @('rstudio', 'vscode')   # desktop programs: left out with -NoGui
 # gb: installed size, measured on one Windows 11 computer on 2026-11-12 (not yet on a fresh computer);
 # web, codex and claude measured 2026-11-16 (npm installs into an empty folder: 462, 492 and 356 MB; GitHub CLI ~50 MB)
 $PartInfo = @{
+  # Measured on a fresh Windows 11 VM, 2026-12-04 (tests/vm/real-install.ps1): R 0.19 + packages 0.16 so far (two of
+  # them had not downloaded), RStudio 1.45, Quarto 0.46, Python 0.94 (uv's Python and cache 0.47 + the course folder 0.47),
+  # Node.js 0.09, VS Code 1.23 with its add-ons and settings. Rounded up: the free-space check relies on these.
   r       = @{ name = 'R and the course R packages';              gb = 0.4 }
-  rstudio = @{ name = 'RStudio (an editor for R; needs R)';       gb = 1.9 }
+  rstudio = @{ name = 'RStudio (an editor for R; needs R)';       gb = 1.5 }
   quarto  = @{ name = 'Quarto (turns an analysis into a report)'; gb = 0.5 }
-  python  = @{ name = 'Python course packages';                   gb = 0.5 }
-  node    = @{ name = 'Node.js (a few optional AI tools need it)'; gb = 0.2 }
-  # VS Code 0.8 GB (one version) + its OpenCode, Python and R add-ons 0.2 GB (measured on Windows 11, 2026-11-16)
-  vscode  = @{ name = 'VS Code (code editor; OpenCode, Python and R add-ons)'; gb = 1.0 }
+  python  = @{ name = 'Python course packages';                   gb = 1.0 }
+  node    = @{ name = 'Node.js (a few optional AI tools need it)'; gb = 0.1 }
+  vscode  = @{ name = 'VS Code (code editor; OpenCode, Python and R add-ons)'; gb = 1.2 }
   web     = @{ name = 'Website tools (GitHub CLI, Vercel, Neon, Railway)'; gb = 0.5 }
   codex   = @{ name = 'Codex (OpenAI; for a ChatGPT plan)';       gb = 0.5 }
   claude  = @{ name = 'Claude Code (Anthropic; for a paid Claude plan)'; gb = 0.4 }
@@ -1064,10 +1088,14 @@ function Install-Tools {
     $script:WingetFresh = $false
     $wingetOk = (-not ($ghOnly -and $script:Blocked -contains 'github.com')) -and (Winget-Install $t.id)
     if ($wingetOk) { $found = Find-Tool $t }
+    # every winget try failed, but one ran out of time and the program is here now: that try installed it
+    elseif ($script:WingetTimedOut -and ($found = Find-Tool $t)) { $wingetOk = $true; $script:WingetFresh = $true; Log "winget $($t.id) ran out of time but $($t.name) is here now: counted as installed by this setup" }
     if ($wingetOk -and $found) {
       if ($script:WingetFresh) { Record-Install $t.part 'winget' $t.id; if ($t.name -eq 'VS Code') { foreach ($d in $codeData) { Record-Install 'vscode' 'dir' $d } } }
       if ($t.cmd) { Add-UserPath $found }; Ok $t.name 'installed' }
-    elseif ($wingetOk -and $t.name -notin 'uv', 'Git', 'Quarto', 'RStudio', 'VS Code') { Fail $t.name "winget reported success but $($t.exe) was not found; see $LogFile" }
+    # every tool with a second route below must be in this list, or a winget "success" without the program never reaches
+    # that route (VM 2026-12-04: Node.js and R were missing from it; tests/winget-timeout.ps1 checks the list)
+    elseif ($wingetOk -and $t.name -notin 'uv', 'Git', 'Quarto', 'RStudio', 'VS Code', 'Node.js', 'R') { Fail $t.name "winget reported success but $($t.exe) was not found; see $LogFile" }
     # winget failed, or said "installed" but the program is missing: try the direct download
     elseif ($t.name -eq 'uv' -and (Install-UvDirect)) {
       foreach ($e in 'uv.exe', 'uvx.exe', 'uvw.exe') { Record-Install 'core' 'file' (Join-Path $env:USERPROFILE ".local\bin\$e") }
@@ -1223,7 +1251,10 @@ function Install-OpenCode {
   $got = Download "$base/$app" $setup
   if ($got -and -not (Signed-By $setup 'OpenCode')) { Not-Signed 'OpenCode' $setup 'OpenCode desktop app'; $script:Failed++; return }
   if (-not $got) { Fail 'OpenCode desktop app' 'download failed'; return }
-  $code = Run-Native $setup @('/S') 600     # per-user silent install, no administrator needed
+  $appDir = Join-Path $env:LOCALAPPDATA 'Programs\ai.opencode.desktop'; $had = Test-Path -LiteralPath $appDir
+  # per-user silent install, no administrator needed. 30 minutes like the other installers: 10 ran out twice on a slow
+  # computer (VM 2026-11-15 and 2026-12-04)
+  $code = Run-Native $setup @('/S') 1800
   if ($code -eq 0) {
     # an older app (1.x) in another folder than the 2.x app's: removed only now that the new app is in place (d-cc698e:
     # a failed install used to leave the student with no app), so two apps are not left
@@ -1241,7 +1272,11 @@ function Install-OpenCode {
     if ($removed) { $code2 = Run-Native $setup @('/S') 600; if ($code2 -ne 0) { Log "OpenCode app re-run after removing the old app: exit $code2" } }
     if (-not $theirs) { Record-Install 'core' 'app' 'OpenCode*' }
     Ok 'OpenCode desktop app' $(if ($entries.Count) { "updated to $OpenCodeMin (it updates itself from now on)" } else { 'installed (Start menu: OpenCode)' })
-  } else { Fail 'OpenCode desktop app' "installer exit code $code" }
+  } else {
+    if (-not $theirs -and -not $had -and (Test-Path -LiteralPath $appDir)) { Record-Install 'core' 'app' 'OpenCode*' }   # its Windows entry, if it got that far
+    Record-Leftover 'core' 'dir' $appDir $had
+    Fail 'OpenCode desktop app' "installer exit code $code"
+  }
 }
 
 # ---------- 4b. optional: website tools, Codex, Claude Code (owner request 2026-11-16) -----------------
@@ -1349,7 +1384,9 @@ function Install-RPackages {
   $pkgs = if (Has-Part 'vscode') { "$RPackages languageserver" } else { $RPackages }
   $listLib = "cat(rownames(installed.packages(lib.loc=Sys.getenv('R_LIBS_USER'))))"
   $before = @("$((& Rscript -e $listLib) 2>$null)" -split '\s+' | Where-Object { $_ })
-  $expr = "lib <- Sys.getenv('R_LIBS_USER'); dir.create(lib, recursive=TRUE, showWarnings=FALSE); .libPaths(c(lib,.libPaths())); pk <- strsplit('$pkgs',' ')[[1]]; miss <- pk[!vapply(pk, function(p) suppressWarnings(suppressMessages(requireNamespace(p, quietly=TRUE))), NA)]; if (length(miss)) install.packages(miss, lib=lib, repos='$($script:Cran)', type='binary')"
+  # R stops any download after 60 s by default: on slow Wi-Fi ggplot2 and stringi failed that way (VM 2026-12-04), and
+  # statcheck, which needs ggplot2, with them. 15 minutes per file, and one more round for what still does not load.
+  $expr = "options(timeout = max(900, getOption('timeout'))); lib <- Sys.getenv('R_LIBS_USER'); dir.create(lib, recursive=TRUE, showWarnings=FALSE); .libPaths(c(lib,.libPaths())); pk <- strsplit('$pkgs',' ')[[1]]; for (round in 1:2) { miss <- pk[!vapply(pk, function(p) suppressWarnings(suppressMessages(requireNamespace(p, quietly=TRUE))), NA)]; if (length(miss)) install.packages(miss, lib=lib, repos='$($script:Cran)', type='binary') }"
   # a package counts as ready only when it loads (its folder can be there while a package it needs is missing)
   Run-Native 'Rscript' @('-e', "`"$expr`"") 1800 | Out-Null
   $missing = (& Rscript -e "pk <- strsplit('$pkgs',' ')[[1]]; miss <- pk[!vapply(pk, function(p) suppressWarnings(suppressMessages(requireNamespace(p, quietly=TRUE))), NA)]; cat(miss)") 2>$null

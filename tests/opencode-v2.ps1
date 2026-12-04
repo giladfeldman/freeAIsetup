@@ -20,7 +20,7 @@ function Try-Value([scriptblock]$b) { try { & $b } catch { "ERROR: $($_.Exceptio
 $tokens = $null; $errs = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile($Setup, [ref]$tokens, [ref]$errs)
 $names = 'Have', 'OpenCode-Version', 'OpenCode-AtLeast', 'OpenCode-BinDir', 'OpenCode-ExeVersion', 'Desktop-IsCurrent',
-         'Record-Install', 'Add-UserPath', 'Split-PathList', 'Remove-OldOpenCode', 'OpenCode-First', 'Install-OpenCode'
+         'Record-Install', 'Record-Leftover', 'Add-UserPath', 'Split-PathList', 'Remove-OldOpenCode', 'OpenCode-First', 'Install-OpenCode'
 $defs = @($ast.FindAll({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $names -contains $a.Name }, $true))
 $assign = @($ast.FindAll({ param($a) $a -is [Management.Automation.Language.AssignmentStatementAst] -and $a.Left.Extent.Text -in '$OpenCodeMin', '$OpenCodeVersion' -and $a.Parent.Parent -is [Management.Automation.Language.ScriptBlockAst] }, $true))
 $lib = (@($assign | ForEach-Object { $_.Extent.Text }) + @($defs | ForEach-Object { $_.Extent.Text })) -join "`n"
@@ -98,7 +98,7 @@ function Set-UserPathRaw([string]`$value) { Set-Content -LiteralPath '$c\userpat
 function Download(`$url, `$dest) { Add-Content -LiteralPath '$c\downloads.txt' -Value `$url; if (`$url -like '*/opencode-windows-x64-baseline.zip') { Copy-Item -LiteralPath '$zip' -Destination `$dest; return `$true }; if (`$url -like '*/opencode-desktop-win-x64.exe') { Set-Content -LiteralPath `$dest -Value 'x'; return `$true }; return `$false }
 function Signed-By(`$file, `$name) { `$true }
 function Not-Signed(`$name, `$file, `$label = `$name) { Log "NOT SIGNED `$file" }
-function Run-Native(`$exe, [string[]]`$argList, `$timeoutSec = 1800) { Add-Content -LiteralPath '$c\runs.txt' -Value ("`$exe " + (`$argList -join ' ')); if (`$exe -like '*opencode-desktop-win-*') { $InstallerExit } else { 0 } }
+function Run-Native(`$exe, [string[]]`$argList, `$timeoutSec = 1800) { Add-Content -LiteralPath '$c\runs.txt' -Value ("`$exe " + (`$argList -join ' ')); if (`$exe -like '*opencode-desktop-win-*') { Add-Content -LiteralPath '$c\limits.txt' -Value `$timeoutSec; if ($InstallerExit -eq 124) { New-Item -ItemType Directory -Force (Join-Path `$env:LOCALAPPDATA 'Programs\ai.opencode.desktop') | Out-Null }; $InstallerExit } else { 0 } }
 function OpenCode-DesktopEntries { $desktop }
 $lib
 $(if ($Real) { $realLib })
@@ -112,6 +112,7 @@ $After
     $r.path = Get-Content -LiteralPath (Join-Path $c 'userpath.txt') -Raw
     $r.rec = @(if (Test-Path (Join-Path $c 'state\installed.tsv')) { @(Get-Content -LiteralPath (Join-Path $c 'state\installed.tsv')) } else { @() })
     $r.dl = @(if (Test-Path (Join-Path $c 'downloads.txt')) { @(Get-Content -LiteralPath (Join-Path $c 'downloads.txt')) } else { @() })
+    $r.limits = @(if (Test-Path (Join-Path $c 'limits.txt')) { @(Get-Content -LiteralPath (Join-Path $c 'limits.txt')) } else { @() })
     $r.runs = @(if (Test-Path (Join-Path $c 'runs.txt')) { @(Get-Content -LiteralPath (Join-Path $c 'runs.txt')) } else { @() })
     $r.resolved = if ($out -match 'resolved=(.*)') { $Matches[1].Trim() } else { '' }
     return $r
@@ -185,6 +186,24 @@ $After
   Plant 'b8' 'profile\.opencode\bin' 'v2'
   $r = Run-Case 'b8' @('<c>\profile\.opencode\bin') "@($v1app)" -records @("core`tapp`tOpenCode*") -InstallerExit 1
   Check 'B8 new app installer fails: the 1.x app is not uninstalled' (($r.runs -match 'uninstall\.exe').Count -eq 0 -and $r.log -match 'FAIL OpenCode desktop app installer exit code 1') "$($r.runs -join ' | ') / $($r.log)"
+  # B9-B11: the app's installer runs out of time with part of the app in place (VM 2026-11-15 and 2026-12-04: cut off
+  # after 10 minutes, 0.34 GB left that the uninstall did not know of)
+  Plant 'b9' 'profile\.opencode\bin' 'v2'
+  $r = Run-Case 'b9' @('<c>\profile\.opencode\bin') -InstallerExit 124
+  $app = Join-Path $r.dir 'local\Programs\ai.opencode.desktop'
+  Check 'B9 app installer runs out of time: FAIL named, its folder and Windows entry recorded for the uninstall' ($r.log -match 'FAIL OpenCode desktop app installer exit code 124' -and $r.rec -contains "core`tdir`t$app" -and $r.rec -contains "core`tapp`tOpenCode*") "$($r.rec -join ' | ') / $($r.log)"
+  Check 'B9 ... the installer gets 30 minutes, like the other installers (10 ran out on a slow computer)' ($r.limits.Count -ge 1 -and @($r.limits | Where-Object { [int]$_ -lt 1800 }).Count -eq 0) "limits: $($r.limits -join ', ')"
+  Plant 'b10' 'profile\.opencode\bin' 'v2'
+  New-Item -ItemType Directory -Force (Join-Path $work 'b10\local\Programs\ai.opencode.desktop') | Out-Null
+  $r = Run-Case 'b10' @('<c>\profile\.opencode\bin') -InstallerExit 124
+  Check 'B10 the same, the app folder was there before: nothing recorded' ($r.log -match 'FAIL OpenCode desktop app installer exit code 124' -and @($r.rec | Where-Object { $_ -match 'ai\.opencode\.desktop|OpenCode\*' }).Count -eq 0) "$($r.rec -join ' | ')"
+  Plant 'b11' 'profile\.opencode\bin' 'v2'
+  $r = Run-Case 'b11' @('<c>\profile\.opencode\bin') "@($v1app)" -InstallerExit 124
+  $app = Join-Path $r.dir 'local\Programs\ai.opencode.desktop'
+  Check 'B11 the same over the student''s own 1.x app: the new folder recorded, the Windows entry (theirs too) not' ($r.rec -contains "core`tdir`t$app" -and $r.rec -notcontains "core`tapp`tOpenCode*") "$($r.rec -join ' | ')"
+  Plant 'b12' 'profile\.opencode\bin' 'v2'
+  $r = Run-Case 'b12' @('<c>\profile\.opencode\bin') -InstallerExit 1
+  Check 'B12 control: the installer fails with no folder left: no folder recorded' (@($r.rec | Where-Object { $_ -match 'ai\.opencode\.desktop' }).Count -eq 0 -and $r.log -match 'FAIL OpenCode desktop app installer exit code 1') "$($r.rec -join ' | ')"
   # B7: a student's own older app (not in the record): updated, but not recorded as the setup's
   Plant 'b7' 'profile\.opencode\bin' 'v2'
   $r = Run-Case 'b7' @('<c>\profile\.opencode\bin') "@($v1app)"
