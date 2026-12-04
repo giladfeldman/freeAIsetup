@@ -14,11 +14,14 @@ function Check($name, [bool]$ok, $detail = '') { if ($ok) { "PASS $name"; $scrip
 $tokens = $null; $errs = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile($Setup, [ref]$tokens, [ref]$errs)
 Check 'setup-windows.ps1 parses' ($errs.Count -eq 0) ($errs | Out-String)
+$names = 'Record-Install', 'Record-Leftover', 'Install-QuartoDirect', 'Install-QuartoFromRStudio', 'Install-RStudioDirect',
+         'Install-VSCodeDirect', 'Install-GitDirect', 'Install-RDirect', 'Plain-Path', 'Plain-Arg'
+# lifted by name in this form, so tests\lifted-helpers.ps1 checks that every setup function they call is here too
+$defs = @($ast.FindAll({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $names -contains $a.Name }, $true))
+$lib = ($defs | ForEach-Object { $_.Extent.Text }) -join "`n"
+# every function of the setup, for the class check at the end
 $fns = @{}
 foreach ($f in $ast.FindAll({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] }, $true)) { $fns[$f.Name] = $f.Extent.Text }
-$names = 'Record-Install', 'Record-Leftover', 'Install-QuartoDirect', 'Install-QuartoFromRStudio', 'Install-RStudioDirect',
-         'Install-VSCodeDirect', 'Install-GitDirect', 'Install-RDirect'
-$lib = ($names | ForEach-Object { $fns[$_] }) -join "`n"
 
 # What each installer leaves when it works: the file the function looks for
 $done = @{ Quarto = 'bin\quarto.exe'; RStudio = 'rstudio.exe'; 'Microsoft VS Code' = 'bin\code.cmd'; MinGit = 'cmd\git.exe' }
@@ -72,7 +75,11 @@ $lib
 "returned=`$([bool]`$r)"
 "@
     if ($Before) { $d = Join-Path $c ('local\' + $script:case.dir); New-Item -ItemType Directory -Force $d | Out-Null }
+    # an error inside the step (e.g. a setup function the list above lacks) shows in the output and fails the checks,
+    # instead of stopping this test with no RESULT line
+    $ErrorActionPreference = 'Continue'
     $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $s 2>&1 | Out-String
+    $ErrorActionPreference = 'Stop'
     @{ out = $out; dir = (Join-Path $c ('local\' + $script:case.dir))
        rec = @(if (Test-Path (Join-Path $c 'state\installed.tsv')) { Get-Content -LiteralPath (Join-Path $c 'state\installed.tsv') -Encoding UTF8 })
        log = $(if (Test-Path (Join-Path $c 'setup.log')) { Get-Content -LiteralPath (Join-Path $c 'setup.log') -Raw } else { '' }) }
