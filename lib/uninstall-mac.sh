@@ -191,7 +191,14 @@ while IFS="$TAB" read -r part kind target; do
   case "$kind" in rpkg|path|pathdir|vsext|rcfile) continue ;; esac
   if [ "$DRY_RUN" = 1 ]; then say "  [dry-run] remove $kind $target"; continue; fi
   case "$kind" in
-    uvdata) if have uv || [ -n "$FAKE" ]; then run uv cache clean; run uv python uninstall --all; fi
+    # uv's own clean-up makes its data folder when there was none (real Apple-chip Mac, 2026-12-04: ~/.local/share/uv
+    # appeared only after the uninstall): a uv folder missing before these commands goes again, one already there stays
+    uvdata) uvnew=""; for d in "${XDG_DATA_HOME:-$HOME/.local/share}/uv" "${UV_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/uv}"; do
+              [ -e "$d" ] || uvnew="$uvnew$d$TAB"; done
+            if have uv || [ -n "$FAKE" ]; then run uv cache clean; run uv python uninstall --all; fi
+            [ -n "$FAKE" ] && [ -n "${MS_TEST_UV_MAKES_DIRS:-}" ] && mkdir -p "${XDG_DATA_HOME:-$HOME/.local/share}/uv/python"  # tests: what real uv does
+            printf '%s' "$uvnew" | tr "$TAB" '\n' | while IFS= read -r d; do
+              [ -n "$d" ] && [ -e "$d" ] && rm -rf "$d" && echo "removed $d (uv made it during the uninstall)" >> "$LOG_FILE"; done
             ok "Python and downloads kept by uv" "removed"; done_item "$part" "$kind" "$target" ;;
     launchd) if [ -f "$target" ] || [ -n "$FAKE" ]; then run launchctl unload "$target"; [ -n "$FAKE" ] || rm -f "$target"; fi
              # still loaded without its file (a newer setup removed the file while the job ran): unload it by name

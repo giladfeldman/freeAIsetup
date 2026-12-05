@@ -18,6 +18,7 @@ STATE="$HOME/Library/Application Support/MetaScience"; T="$STATE/installed.tsv"
 pass=0; miss=0
 chk() { if eval "$2"; then echo "PASS $1"; pass=$((pass+1)); else echo "MISS $1"; miss=$((miss+1)); fi; }
 result() { echo "RESULT $1 pass=$pass miss=$miss"; [ "$miss" = 0 ]; }
+glob_re() { printf '%s' "$1" | sed 's/[][\\^$.+?(){}|]/\\&/g; s/\*/.*/g'; }   # a * wildcard name as a regular expression
 brew_on() { for p in /opt/homebrew/bin/brew /usr/local/bin/brew; do [ -x "$p" ] && { eval "$("$p" shellenv)"; return 0; }; done; return 1; }
 
 # what can change on a Mac when software is added: one line per item, "<kind> <name>"
@@ -61,10 +62,40 @@ case "${1:-}" in
     echo "--- installed.tsv"; cat "$T" 2>/dev/null
     # each new thing must be a recorded target, sit under one, or be named by a recorded cask/formula/R package/add-on
     : > "$OUT/unrecorded.txt"
-    # files a recorded Homebrew cask owns (its app in /Applications): brew's own list while the cask is installed
+    # files a recorded Homebrew cask owns: brew lists only its own Caskroom copy (real Mac, 2026-12-04: R.app, quarto,
+    # RStudio.app and VS Code read as unrecorded), so also the cask's app names in /Applications and the top folders of
+    # every installer receipt its uninstall step names (a pkg cask's /Applications/R.app, /Applications/quarto)
     : > "$OUT/cask-files.txt"
-    if brew_on; then awk -F'\t' '$2=="cask" {print $3}' "$T" | while read -r c; do brew list --cask "$c" 2>/dev/null; done > "$OUT/cask-files.txt"; fi
+    if brew_on; then awk -F'\t' '$2=="cask" {print $3}' "$T" | while read -r c; do
+      brew list --cask "$c" 2>/dev/null
+      brew info --cask --json=v2 "$c" 2>/dev/null | /usr/bin/python3 -c '
+import json, sys
+def walk(x, key=""):
+    if isinstance(x, dict):
+        for k, v in x.items(): walk(v, k)
+    elif isinstance(x, list):
+        for v in x: walk(v, key)
+    elif isinstance(x, str):
+        if key == "app" or x.endswith(".app"): print("APP\t" + x.split("/")[-1])
+        elif key == "pkgutil": print("PKGUTIL\t" + x)
+        elif x.startswith("/"): print("PATH\t" + x)
+for c in json.load(sys.stdin).get("casks", []): walk(c.get("artifacts", []))' | while IFS="$(printf '\t')" read -r k v; do
+        case "$k" in
+          (APP) echo "/Applications/$v"; echo "$HOME/Applications/$v" ;;
+          (PATH) echo "$v" ;;
+          # a cask names receipts with * wildcards (org.R-project*), not regular expressions (real Mac, 2026-12-04)
+          (PKGUTIL) re="$(glob_re "$v")"; pkgutil --pkgs 2>/dev/null | grep -E "^($re)\$" | while read -r id; do
+              loc="$(pkgutil --pkg-info "$id" 2>/dev/null | sed -n 's/^location: *//p')"; loc="/${loc#/}"; loc="${loc%/}"
+              [ -n "$loc" ] && echo "$loc"   # the install folder itself (quarto's receipt lists files inside /Applications/quarto)
+              pkgutil --files "$id" 2>/dev/null | awk -F/ 'NF<=2' | sed "s#^#$loc/#"; done ;;
+        esac; done
+    done > "$OUT/cask-files.txt"; fi
+    echo "--- files and folders the recorded casks own: $(wc -l < "$OUT/cask-files.txt") lines"
     r_recorded() { grep -qE "	(pkgdir	/Library/Frameworks/R.framework|cask	r)$" "$T"; }
+    # the packages R's own installer put in (its receipt; 'translations' has no Priority line, real Mac 2026-12-04)
+    pkgutil --pkgs 2>/dev/null | grep -E '^org\.R-project\.(.*\.)?R\.fw\.pkg$' | while read -r id; do
+      pkgutil --files "$id" 2>/dev/null | sed -n 's#.*Resources/library/\([^/]*\)/DESCRIPTION$#\1#p'; done | sort -u > "$OUT/r-own-pkgs.txt"
+    echo "--- packages R's installer put in: $(wc -l < "$OUT/r-own-pkgs.txt")"
     while IFS= read -r line; do
       kind="${line%% *}"; item="${line#* }"
       case "$kind" in
@@ -72,6 +103,7 @@ case "${1:-}" in
         brew|cask) n="$item"; [ "$n" = r-app ] && n=r; awk -F'\t' -v n="$n" '($2=="brew"||$2=="cask") && $3==n {f=1} END {exit !f}' "$T" ;;
         # the packages that come with R itself go with R; the course packages are each recorded
         rpkg) awk -F'\t' -v n="$item" '$2=="rpkg" && $3==n {f=1} END {exit !f}' "$T" \
+                || { r_recorded && grep -qxF "$item" "$OUT/r-own-pkgs.txt"; } \
                 || { r_recorded && [ -f "/Library/Frameworks/R.framework/Versions/Current/Resources/library/$item/DESCRIPTION" ] \
                      && grep -qE '^Priority: (base|recommended)' "/Library/Frameworks/R.framework/Versions/Current/Resources/library/$item/DESCRIPTION"; } ;;
         rver) r_recorded ;;

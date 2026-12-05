@@ -95,8 +95,10 @@ RUN_START=$(( $(date +%s) - 2 ))   # a folder created after this was made by thi
 # Folders the setup's own steps make outside any installer's files (real Macs 2026-12-04: the uninstall left them).
 # The two named metascience are the setup's by name (its AI keys and free-model list; the AI switch's state, written
 # when OpenCode runs later): recorded when missing, as the sign-in folders are. The other two only when this run made
-# them: matplotlib's font cache (the Python check) and uv's install receipt (uv's own installer).
-side_dirs() { printf '%s\n' "$HOME/.config/metascience" "$HOME/.local/state/metascience" "$HOME/.matplotlib" "$HOME/.config/uv"; }
+# them: matplotlib's font cache (the Python check), uv's install receipt (uv's own installer) and uv's data folder (a
+# Python uv downloads).
+side_dirs() { printf '%s\n' "$HOME/.config/metascience" "$HOME/.local/state/metascience" "$HOME/.matplotlib" "$HOME/.config/uv" \
+  "$HOME/.local/share/uv"; }
 SIDE_BEFORE="$(side_dirs | while IFS= read -r d; do [ -e "$d" ] && echo "$d"; done)"
 had_side() { printf '%s\n' "$SIDE_BEFORE" | grep -qxF "$1"; }
 record_side() { # $1 = before (the setup's own folders) | after (anything this run made)
@@ -850,8 +852,12 @@ install_tools() {
         say "  Your R ($rv) is too old for the course packages. Installing the current R next to it (your old R stays; macOS may ask for your password)."
         if cran_r "$rv"; then ok "R" "installed (R $CRAN_R; old R $rv kept)"; else fail "R" "download or install of R from CRAN failed"; fi
       else
-        local rhad=0; brew_had --cask r && rhad=1
-        retry brew install --cask r && { [ "$rhad" = 0 ] && record_install r cask r; ok "R" "installed"; } || fail "R" "brew install --cask r failed"
+        local rhad=0 rfw=0; brew_had --cask r && rhad=1; [ -e /Library/Frameworks/R.framework ] && rfw=1
+        # brew's removal takes only the files R's installer listed: the folder the course packages went into stayed
+        # (real Apple-chip Mac, 2026-12-04: R.framework/Versions/4.6 left), so a folder this run made is recorded too
+        retry brew install --cask r && { [ "$rhad" = 0 ] && record_install r cask r
+          [ "$rhad" = 0 ] && [ "$rfw" = 0 ] && record_install r pkgdir /Library/Frameworks/R.framework; ok "R" "installed"; } \
+          || fail "R" "brew install --cask r failed"
       fi
     fi
     if ! has_part quarto; then skip "Quarto"

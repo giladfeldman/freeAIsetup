@@ -71,7 +71,7 @@ t "arm64 desktop app downloaded" "opencode-desktop-mac-arm64.zip"
 t "desktop app unpacked"        "^ditto -x -k"
 if [ -d /Applications/OpenCode.app ] || [ -d "$HOME/Applications/OpenCode.app" ]; then echo "PASS app copied"; pass=$((pass+1)); else echo "MISS app copied"; failn=$((failn+1)); fi
 REC="$(ls "$HOME"/Library/Application\ Support/MetaScience/installed.tsv 2>/dev/null | head -1)"
-for k in "core	brew	git" "r	cask	r" "quarto	cask	quarto" "rstudio	cask	rstudio" "vscode	cask	visual-studio-code" "vscode	vsext	sst-dev.opencode" "vscode	vsext	ms-python.python" "vscode	vsext	ms-python.vscode-pylance" "vscode	vsext	reditorsupport.r" "vscode	vsext	reditorsupport.r-syntax" "vscode	dir	$HOME/.vscode"; do
+for k in "core	brew	git" "r	cask	r" "r	pkgdir	/Library/Frameworks/R.framework" "quarto	cask	quarto" "rstudio	cask	rstudio" "vscode	cask	visual-studio-code" "vscode	vsext	sst-dev.opencode" "vscode	vsext	ms-python.python" "vscode	vsext	ms-python.vscode-pylance" "vscode	vsext	reditorsupport.r" "vscode	vsext	reditorsupport.r-syntax" "vscode	dir	$HOME/.vscode"; do
   if [ -n "$REC" ] && grep -qxF "$k" "$REC"; then echo "PASS recorded: $k"; pass=$((pass+1)); else echo "MISS recorded: $k"; failn=$((failn+1)); fi
 done
 grep -q 'MetaScience setup' "$HOME/.zprofile" && { echo "PASS PATH added to .zprofile"; pass=$((pass+1)); } || { echo "MISS PATH added to .zprofile"; failn=$((failn+1)); }
