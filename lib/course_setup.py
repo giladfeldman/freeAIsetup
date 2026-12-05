@@ -127,6 +127,8 @@ def free_ai_problems(doc) -> list[str]:
             bad.append(f"{pid}: a provider that needs a card is never offered")
         if not str(pr.get("key_page", "")).startswith("https://"):
             bad.append(f"{pid}: key_page must be an https address")
+        if "name" in pr and not (isinstance(pr["name"], str) and pr["name"]):   # shown in messages: text only
+            bad.append(f"{pid}: name must be a text")
         h = pr.get("hints")
         hints_ok = isinstance(h, list) and bool(h) and all(isinstance(x, str) and x for x in h)
         if not hints_ok:   # checked once: a non-string hint must be refused here, never raise below
@@ -172,7 +174,7 @@ def load_free_ai() -> None:
     DEFAULT_MODEL_PREFERENCE = ["opencode/" + m for m in doc["opencode_free"]]
     EU_UNAVAILABLE = [m for m in doc.get("opencode_free_eu_unavailable", []) if isinstance(m, str)]
     WITHDRAWN = [m for m in doc.get("opencode_free_withdrawn", []) if isinstance(m, str)]
-    PROVIDERS = [(p["id"], p.get("name") or p["id"], p["key_page"], list(p["hints"])) for p in doc["providers"]]
+    PROVIDERS = [(p["id"], str(p.get("name") or p["id"]), p["key_page"], list(p["hints"])) for p in doc["providers"]]
     FREE_MODELS = {p["id"]: list(p["free_models"]) for p in doc["providers"] if p["id"] != "openrouter"}
     PROVIDER_API = {p["id"]: p["api"] for p in doc["providers"] if p["id"] != "openrouter"}
 
@@ -341,6 +343,8 @@ def free_model(log=print, record=None) -> tuple[str | None, list[str]]:
 def is_free_model(m: str) -> bool:
     """True for a model the course may use from a student's key: OpenRouter's ":free" ones, and for the other
     providers (theirs, or ours named "<id>-free") only the models on the course's free list."""
+    if not isinstance(m, str):
+        return False
     prov, _, mid = m.partition("/")
     base = prov[:-5] if prov.endswith("-free") else prov
     if base == "openrouter":
