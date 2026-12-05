@@ -140,14 +140,23 @@ def setup_minutes() -> int | None:
 
 
 def ai_status() -> dict:
+    # both files are written by other programs: a damaged one (wrong shape) reads as "nothing known", never an error
+    # (review 2026-12-05)
     st = read_json(STATE, {})
+    st = st if isinstance(st, dict) else {}
     backups = read_json(FALLBACK, [])
+    backups = backups if isinstance(backups, list) else []
     now = time.time() * 1000
-    limited = (st.get("limitedUntil") or 0) > now
+    lu = st.get("limitedUntil")
+    lu = lu if isinstance(lu, (int, float)) and not isinstance(lu, bool) and now < lu < now + 366 * 86400_000 else 0
+    limited = lu > now
     keys = [name for pid, name, _u, _h in cs.PROVIDERS if cs.key_path(pid).is_file()]
-    until = time.strftime("%H:%M", time.localtime(st["limitedUntil"] / 1000)) if limited else ""
-    return {"limited": limited, "until": until, "backups": [b.get("name") for b in backups if isinstance(b, dict)],
-            "keys": keys, "last": st.get("lastEvent", ""), "job": JOB,
+    until = time.strftime("%H:%M", time.localtime(lu / 1000)) if limited else ""
+    # the page puts the backup names into its HTML: text only, escaped here
+    names = [b.get("name") for b in backups if isinstance(b, dict)]
+    last = st.get("lastEvent", "")
+    return {"limited": limited, "until": until, "backups": [html.escape(n) for n in names if isinstance(n, str) and n],
+            "keys": keys, "last": last if isinstance(last, str) else "", "job": JOB,
             "setup": setup_minutes(), "too_old": too_old(), "addon_error": addon_error(st)}
 
 

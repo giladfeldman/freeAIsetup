@@ -107,12 +107,16 @@ def free_ai_problems(doc) -> list[str]:
     if not isinstance(doc, dict):
         return ["not a JSON object"]
     ids = re.compile(r"^[a-z0-9][a-z0-9.-]{0,40}$")
+    # an OpenCode free model id, never an empty or blank one: the withdrawn and EU lists are matched as parts of model
+    # names, and an empty entry matched every model, so no free model was offered (review 2026-12-05)
+    oc_id = re.compile(r"[a-z0-9][\w.:/-]{0,79}-free")
     of = doc.get("opencode_free")
-    if not isinstance(of, list) or not of or not all(isinstance(m, str) and m.endswith("-free") for m in of):
+    if not isinstance(of, list) or not of or not all(isinstance(m, str) and oc_id.fullmatch(m) for m in of):
         bad.append("opencode_free must be a non-empty list of OpenCode model ids ending in -free")
     for key in ("opencode_free_eu_unavailable", "opencode_free_withdrawn"):
-        if not isinstance(doc.get(key, []), list) or not all(isinstance(m, str) for m in doc.get(key, [])):
-            bad.append(f"{key} must be a list of model ids")
+        lst = doc.get(key, [])
+        if not isinstance(lst, list) or not all(isinstance(m, str) and oc_id.fullmatch(m) for m in lst):
+            bad.append(f"{key} must be a list of OpenCode model ids ending in -free")
     provs = doc.get("providers")
     if not isinstance(provs, list):
         return bad + ["providers must be a list"]
@@ -127,10 +131,11 @@ def free_ai_problems(doc) -> list[str]:
             bad.append(f"{pid}: a provider that needs a card is never offered")
         if not str(pr.get("key_page", "")).startswith("https://"):
             bad.append(f"{pid}: key_page must be an https address")
-        if "name" in pr and not (isinstance(pr["name"], str) and pr["name"]):   # shown in messages: text only
+        if "name" in pr and not (isinstance(pr["name"], str) and pr["name"].strip()):   # shown in messages: text only
             bad.append(f"{pid}: name must be a text")
         h = pr.get("hints")
-        hints_ok = isinstance(h, list) and bool(h) and all(isinstance(x, str) and x for x in h)
+        hints_ok = isinstance(h, list) and bool(h) and all(isinstance(x, str) and re.fullmatch(r"[\w.:/-]{1,80}", x)
+                                                           for x in h)
         if not hints_ok:   # checked once: a non-string hint must be refused here, never raise below
             bad.append(f"{pid}: hints must be a non-empty list")
         if pid == "openrouter" and h != [":free"]:
@@ -397,22 +402,35 @@ def openrouter_free_entries(data) -> dict[str, dict]:
     (the course's tasks read and write files), each in OpenCode 2's model shape with the limits OpenRouter states."""
     out: dict[str, dict] = {}
     for m in data if isinstance(data, list) else []:
-        mid = m.get("id") if isinstance(m, dict) else None
-        if not isinstance(mid, str) or not mid.endswith(":free") or not _all_zero(m.get("pricing")):
+        try:   # one entry of a wrong shape is skipped, never a stop: the fallbacks still run (review 2026-12-05)
+            mid, entry = _openrouter_entry(m)
+        except (TypeError, AttributeError, ValueError):
             continue
-        if "tools" not in (m.get("supported_parameters") or []):
-            continue
-        ins = (m.get("architecture") or {}).get("input_modalities") or []
-        entry: dict = {"capabilities": {"tools": True, "input": [x for x in ("text", "image") if x in ins] or ["text"],
-                                        "output": ["text"]}}
-        ctx = m.get("context_length")
-        mx = (m.get("top_provider") or {}).get("max_completion_tokens")
-        if isinstance(ctx, int) and ctx > 0:
-            entry["limit"] = {"context": ctx}
-            if isinstance(mx, int) and 0 < mx <= ctx:
-                entry["limit"]["output"] = mx
-        out[mid] = entry
+        if mid:
+            out[mid] = entry
     return out
+
+
+def _openrouter_entry(m) -> tuple[str | None, dict]:
+    """One model of OpenRouter's list as (id, entry), or (None, {}) when it is not a free model that can use tools."""
+    mid = m.get("id") if isinstance(m, dict) else None
+    if not isinstance(mid, str) or not mid.endswith(":free") or not _all_zero(m.get("pricing")):
+        return None, {}
+    params = m.get("supported_parameters")
+    if not isinstance(params, list) or "tools" not in params:
+        return None, {}
+    arch, top = m.get("architecture"), m.get("top_provider")
+    ins = arch.get("input_modalities") if isinstance(arch, dict) else None
+    ins = ins if isinstance(ins, list) else []   # a text here would match "image" inside "no images"
+    entry: dict = {"capabilities": {"tools": True, "input": [x for x in ("text", "image") if x in ins] or ["text"],
+                                    "output": ["text"]}}
+    ctx = m.get("context_length")
+    mx = top.get("max_completion_tokens") if isinstance(top, dict) else None
+    if isinstance(ctx, int) and not isinstance(ctx, bool) and ctx > 0:
+        entry["limit"] = {"context": ctx}
+        if isinstance(mx, int) and not isinstance(mx, bool) and 0 < mx <= ctx:
+            entry["limit"]["output"] = mx
+    return mid, entry
 
 
 def money_guard(key_ref: str | None, free: dict[str, dict]) -> dict:

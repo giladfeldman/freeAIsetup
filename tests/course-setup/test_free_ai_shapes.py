@@ -73,6 +73,7 @@ def use_loaded_lists(cs):
     assert all(isinstance(m, str) for m in cs.DEFAULT_MODEL_PREFERENCE + cs.EU_UNAVAILABLE + cs.WITHDRAWN)
     cs.pick(cs.DEFAULT_MODEL_PREFERENCE, ["free"])
     cs.money_guard(None, {})
+    assert cs.free_model_candidates(cs.DEFAULT_MODEL_PREFERENCE)   # a free model is always left
     cs.deny_policies()
     cs.v2_disabled_providers()
 
@@ -180,3 +181,141 @@ def test_a_damaged_saved_model_choice_is_ignored(cs, tmp_path, monkeypatch, shap
     course.mkdir()
     (course / "opencode.json").write_text(json.dumps({"model": OLD_MODEL_SHAPES[shape]}), encoding="utf-8")
     assert cs.previous_free_model(course, []) in (None, OLD_MODEL_SHAPES[shape])
+
+
+# --- empty or blank entries in every list that names models or providers (an empty withdrawn entry matched every
+# model, so no free model was offered: review 2026-12-05)
+BLANKS = {"empty text": "", "spaces": "   ", "tab": "\t", "newline": "\n"}
+LIST_FIELDS = [(None, "opencode_free"), (None, "opencode_free_withdrawn"), (None, "opencode_free_eu_unavailable"),
+               ("groq", "hints"), ("groq", "free_models"), ("openrouter", "hints")]
+
+
+@pytest.mark.parametrize("alone", [True, False], ids=["alone", "among good entries"])
+@pytest.mark.parametrize("blank", list(BLANKS))
+@pytest.mark.parametrize("where,field", LIST_FIELDS)
+def test_a_blank_entry_in_a_name_list_is_refused(cs, where, field, blank, alone):
+    doc = good_doc()
+    target = doc if where is None else next(p for p in doc["providers"] if p["id"] == where)
+    target[field] = [BLANKS[blank]] if alone else list(target.get(field) or []) + [BLANKS[blank]]
+    assert cs.free_ai_problems(doc), f"{field} with {blank!r} was accepted"
+
+
+@pytest.mark.parametrize("blank", list(BLANKS))
+@pytest.mark.parametrize("field", ["id", "name"])
+def test_a_blank_provider_id_or_name_is_refused(cs, field, blank):
+    doc = good_doc()
+    next(p for p in doc["providers"] if p["id"] == "groq")[field] = BLANKS[blank]
+    assert cs.free_ai_problems(doc)
+
+
+def test_an_accepted_list_always_leaves_a_free_model(cs, tmp_path, monkeypatch):
+    """The good list, loaded: the course's own free models are still candidates."""
+    check(cs, tmp_path, monkeypatch, good_doc())
+    assert cs.free_model_candidates(cs.DEFAULT_MODEL_PREFERENCE)
+
+
+# --- OpenRouter's downloaded model list (the first source of the free OpenRouter models)
+GOOD_OR = {"id": "a/b:free", "pricing": {"prompt": "0", "completion": "0"}, "supported_parameters": ["tools"],
+           "architecture": {"input_modalities": ["text"]}, "context_length": 1000,
+           "top_provider": {"max_completion_tokens": 100}}
+OR_FIELDS = ["id", "pricing", "supported_parameters", "architecture", "context_length", "top_provider",
+             "pricing.prompt", "architecture.input_modalities", "top_provider.max_completion_tokens"]
+
+
+def valid_or_entries(cs, out):
+    assert isinstance(out, dict)
+    for k, v in out.items():
+        assert isinstance(k, str) and k.endswith(":free")
+        cap = v["capabilities"]
+        assert cap["tools"] is True and set(cap["input"]) <= {"text", "image"} and cap["output"] == ["text"]
+        for n in (v.get("limit") or {}).values():
+            assert isinstance(n, int) and not isinstance(n, bool) and n > 0
+
+
+@pytest.mark.parametrize("shape", list(SHAPES) + ["huge number", "text with image in it"])
+@pytest.mark.parametrize("field", OR_FIELDS)
+def test_a_damaged_openrouter_model_is_skipped_never_raised(cs, field, shape):
+    bad = copy.deepcopy(GOOD_OR)
+    value = {"huge number": 10 ** 30, "text with image in it": "no images"}.get(shape, SHAPES.get(shape))
+    holder, key = (bad, field) if "." not in field else (bad.setdefault(field.split(".")[0], {}), field.split(".")[1])
+    if not isinstance(holder, dict):
+        holder = bad[field.split(".")[0]] = {}
+    put(holder, key, value)
+    other = dict(copy.deepcopy(GOOD_OR), id="c/d:free")
+    out = cs.openrouter_free_entries([bad, other])          # must not raise
+    valid_or_entries(cs, out)
+    assert "c/d:free" in out                                # one damaged model never hides the others
+    if field == "architecture.input_modalities" and shape == "text with image in it":
+        assert out.get("a/b:free", {}).get("capabilities", {}).get("input", ["text"]) == ["text"]
+
+
+@pytest.mark.parametrize("shape", ["not a document"] + [s for s in SHAPES if SHAPES[s] is not MISSING])
+def test_a_damaged_openrouter_download_gives_no_models_never_raised(cs, monkeypatch, shape):
+    body = "x" if shape == "not a document" else json.dumps(SHAPES[shape])
+    for doc_body in (body, json.dumps({"data": SHAPES.get(shape)})):
+        class R:
+            def __init__(self, text): self.text = text.encode()
+            def read(self, *a): return self.text
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+        monkeypatch.setattr("urllib.request.urlopen", lambda *a, _b=doc_body, **k: R(_b))
+        valid_or_entries(cs, cs.openrouter_free_models())  # must not raise
+
+
+# --- the Codespace start page's status files (written by the add-on and by the setup)
+@pytest.fixture(scope="module")
+def sp(tmp_path_factory, cs_module):
+    import os
+    import sys
+    tmp = tmp_path_factory.mktemp("startpage")
+    mp = pytest.MonkeyPatch()
+    for k, v in dict(MS_FREE_AI_STATE=str(tmp / "state.json"), MS_FREE_AI_FALLBACK=str(tmp / "fallback.json"),
+                     MS_SETUP_MARK=str(tmp / "setup-running"), HOME=str(tmp), USERPROFILE=str(tmp)).items():
+        mp.setenv(k, v)
+    spec = importlib.util.spec_from_file_location("startpage_shapes", ROOT / ".devcontainer" / "startpage" / "server.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    mod.cs.KEY_DIR = tmp / "keys"
+    yield mod
+    mp.undo()
+
+
+def status_of(sp, state, fallback):
+    for path, value in ((sp.STATE, state), (sp.FALLBACK, fallback)):
+        if value is MISSING:
+            path.unlink(missing_ok=True)
+        else:
+            path.write_text(value if isinstance(value, str) and value == "not json{" else json.dumps(value),
+                            encoding="utf-8")
+    s = sp.ai_status()                                       # must not raise
+    json.dumps(s)
+    assert isinstance(s["limited"], bool) and isinstance(s["until"], str)
+    assert all(isinstance(b, str) and b and "<" not in b for b in s["backups"])
+    return s
+
+
+STATE_SHAPES = dict(SHAPES, **{"not json": "not json{", "huge number": 10 ** 30, "far future": 10 ** 15 * 99})
+
+
+@pytest.mark.parametrize("shape", list(STATE_SHAPES))
+@pytest.mark.parametrize("where", ["state file", "limitedUntil", "lastEvent", "addon", "fallback file",
+                                   "a backup's name", "a backup entry"])
+def test_a_damaged_start_page_status_file_never_raises(sp, where, shape):
+    v = STATE_SHAPES[shape]
+    state, fallback = {"limitedUntil": 0, "lastEvent": "", "addon": {"ok": True}}, [{"name": "Groq"}]
+    if where == "state file":
+        state = v
+    elif where == "fallback file":
+        fallback = v
+    elif where == "a backup's name":
+        put(fallback[0], "name", v)
+    elif where == "a backup entry":
+        fallback = [v] if v is not MISSING else []
+    else:
+        put(state, where, v)
+    status_of(sp, state, fallback)
+
+
+def test_a_backup_name_is_escaped_for_the_page(sp):
+    s = status_of(sp, {}, [{"name": "<img src=x onerror=alert(1)>"}])
+    assert s["backups"] == ["&lt;img src=x onerror=alert(1)&gt;"]
