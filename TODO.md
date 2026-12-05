@@ -163,6 +163,8 @@ Open work for this project, one line per item: severity, urgency, value, size, t
 - [ ] [LOW · later · val:low · S · sonnet-medium] Trim the freeaisetup-qa skill (audit-bloat 80/100 NEEDS WORK) and run the full /context-audit its edit triggered — /release 2026-12-05 hygiene step: the QA SKILL.md changed after the last full audit (2026-12-03), which triggers a full /context-audit; not run in that release (child session, deploy queued). Extract long sections into references/. (src: audit-bloat.sh freeaisetup-qa) ^d-228932
 - [ ] [LOW · later · val:low · S · sonnet-medium] tests/renviron.ps1 sends bash a snippet that starts with a UTF-8 BOM ('$'\357\273\277set': command not found'); write it without a BOM and check the skipped set line was not needed (src: QA /release 2026-12-05 attempt 2 (renviron.ps1 still 11 passed, 0 failed)) ^d-b422b6
 - [ ] [LOW · later · val:low · S · sonnet-medium] tests/mac-real.sh: limit the cask PATH artifacts treated as owned to app/binary/pkg keys (not uninstall/zap paths), or print them, so a leftover in a path the cask only names for removal is not hidden (src: freeaisetup-review 2026-12-05 finding 1, tests/mac-real.sh PATH branch) ^d-ed476e
+- [ ] [LOW · later · val:low · S · sonnet-medium] tests/nonascii-profile.ps1: set StateDir in the lifted helper so Join-Path does not print a null-path error mid-run (src: QA 2026-12-05 after merge: tests/nonascii-profile.ps1 line 19) ^d-5beaa1
+- [ ] [LOW · later · val:low · S · sonnet-medium] tests/names.sh: run sed with LC_ALL=C (or UTF-8 locale) so Git bash prints no 'illegal byte sequence' (src: QA 2026-12-05 after merge: tests/names.sh on Git bash) ^d-f379d7
 
 ## Windows install
 
