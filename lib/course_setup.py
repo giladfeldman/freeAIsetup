@@ -134,7 +134,7 @@ def free_ai_problems(doc) -> list[str]:
             bad.append("openrouter: only its :free models may be used")
         if pid != "openrouter":
             # a provider the money guard does not switch off would leave OpenCode's own provider, with every paid
-            # model, live with the student's key on OpenCode 2 (cross-model review, 2026-12-05)
+            # model, live with the student's key on OpenCode 2 (2026-12-05)
             if pid not in GUARDED_PROVIDERS:
                 bad.append(f"{pid}: not one of the providers the money guard switches off ({', '.join(GUARDED_PROVIDERS)})")
             fm = pr.get("free_models")
@@ -145,8 +145,13 @@ def free_ai_problems(doc) -> list[str]:
                 bad.append(f"{pid}: no hint matches one of its free_models")
             # the student's key goes to this address: only the provider's own host (https://api.groq.com.evil.example
             # passed the old startswith check)
-            api = urllib.parse.urlsplit(str(pr.get("api", "")))
-            if api.scheme != "https" or api.hostname != API_HOSTS.get(pid) or api.port or api.username:
+            try:   # a malformed address (bad port, broken brackets) raises here: a problem, never a crash
+                api = urllib.parse.urlsplit(str(pr.get("api", "")))
+                ok = (api.scheme == "https" and api.hostname == API_HOSTS.get(pid) and api.port is None
+                      and api.username is None and api.password is None)
+            except ValueError:
+                ok = False
+            if not ok:
                 bad.append(f"{pid}: api must be an https address on {API_HOSTS.get(pid, 'its own host')}")
     return bad
 
@@ -158,7 +163,10 @@ def load_free_ai() -> None:
         doc = json.loads(FREE_AI_FILE.read_text(encoding="utf-8"))
     except Exception:
         return
-    if free_ai_problems(doc):
+    try:   # a list the checks cannot even read keeps the built-in lists (setup must still start)
+        if free_ai_problems(doc):
+            return
+    except Exception:
         return
     DEFAULT_MODEL_PREFERENCE = ["opencode/" + m for m in doc["opencode_free"]]
     EU_UNAVAILABLE = [m for m in doc.get("opencode_free_eu_unavailable", []) if isinstance(m, str)]

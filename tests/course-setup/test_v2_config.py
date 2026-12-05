@@ -618,10 +618,15 @@ def test_the_course_list_passes_its_own_checks_and_names_free_models(cs):
 @pytest.mark.parametrize("broken,why", [
     ({"free_models": []}, "free_models"), ({"free_models": None}, "free_models"),
     ({"api": "http://x"}, "api must be"), ({"hints": ["no-such"]}, "no hint matches"),
-    # the key goes to this address: only the provider's own host (cross-model review 2026-12-05)
+    # the key goes to this address: only the provider's own host (2026-12-05)
     ({"api": "https://api.groq.com.evil.example/openai/v1"}, "api must be"),
     ({"api": "https://api.groq.com@evil.example/openai/v1"}, "api must be"),
     ({"api": "https://api.groq.com:8443/openai/v1"}, "api must be"),
+    # malformed addresses: refused, never a crash (review 2026-12-05: urlsplit raised and stopped every command)
+    ({"api": "https://api.groq.com:abc/openai/v1"}, "api must be"),
+    ({"api": "https://[bad/openai/v1"}, "api must be"),
+    ({"api": "https://api.groq.com:0/openai/v1"}, "api must be"),
+    ({"api": "https://user:pw@api.groq.com/openai/v1"}, "api must be"),
     ({"free_models": ["openai/gpt-oss-20b\n"]}, "free_models")])
 def test_a_list_without_free_models_is_refused(cs, broken, why):
     doc = json.loads((ROOT / "lib" / "free-ai.json").read_text(encoding="utf-8"))
@@ -629,6 +634,23 @@ def test_a_list_without_free_models_is_refused(cs, broken, why):
         if pr["id"] == "groq":
             pr.update(broken)
     assert any(why in p for p in cs.free_ai_problems(doc))
+
+
+@pytest.mark.parametrize("api", ["https://api.groq.com:abc/openai/v1", "https://[bad/openai/v1"])
+def test_a_malformed_list_keeps_the_built_in_lists(cs, monkeypatch, tmp_path, api):
+    """A free-ai.json the checks cannot read must not stop the setup: the built-in lists stay."""
+    doc = json.loads((ROOT / "lib" / "free-ai.json").read_text(encoding="utf-8"))
+    for pr in doc["providers"]:
+        if pr["id"] == "groq":
+            pr["api"] = api
+            pr["free_models"] = ["only-in-the-broken-file"]
+            pr["hints"] = ["only-in"]
+    f = tmp_path / "free-ai.json"
+    f.write_text(json.dumps(doc), encoding="utf-8")
+    monkeypatch.setattr(cs, "FREE_AI_FILE", f)
+    before = (dict(cs.FREE_MODELS), dict(cs.PROVIDER_API))
+    cs.load_free_ai()   # must not raise
+    assert (cs.FREE_MODELS, cs.PROVIDER_API) == before
 
 
 def test_a_provider_the_money_guard_does_not_cover_is_refused(cs):
