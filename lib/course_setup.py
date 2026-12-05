@@ -117,7 +117,7 @@ def free_ai_problems(doc) -> list[str]:
     if not isinstance(provs, list):
         return bad + ["providers must be a list"]
     for pr in provs:
-        if not isinstance(pr, dict) or not ids.match(str(pr.get("id", ""))):
+        if not isinstance(pr, dict) or not isinstance(pr.get("id"), str) or not ids.match(pr["id"]):
             bad.append(f"provider without a valid id: {pr!r:.60}")
             continue
         pid = pr["id"]
@@ -128,7 +128,8 @@ def free_ai_problems(doc) -> list[str]:
         if not str(pr.get("key_page", "")).startswith("https://"):
             bad.append(f"{pid}: key_page must be an https address")
         h = pr.get("hints")
-        if not isinstance(h, list) or not h or not all(isinstance(x, str) and x for x in h):
+        hints_ok = isinstance(h, list) and bool(h) and all(isinstance(x, str) and x for x in h)
+        if not hints_ok:   # checked once: a non-string hint must be refused here, never raise below
             bad.append(f"{pid}: hints must be a non-empty list")
         if pid == "openrouter" and h != [":free"]:
             bad.append("openrouter: only its :free models may be used")
@@ -141,7 +142,7 @@ def free_ai_problems(doc) -> list[str]:
             if not isinstance(fm, list) or not fm or not all(isinstance(x, str) and re.fullmatch(r"[\w.:/-]{1,80}", x)
                                                              for x in fm):
                 bad.append(f"{pid}: free_models must be a non-empty list of model ids (only these are offered)")
-            elif isinstance(h, list) and not any(x in m for x in h for m in fm):
+            elif hints_ok and not any(x in m for x in h for m in fm):
                 bad.append(f"{pid}: no hint matches one of its free_models")
             # the student's key goes to this address: only the provider's own host (https://api.groq.com.evil.example
             # passed the old startswith check)

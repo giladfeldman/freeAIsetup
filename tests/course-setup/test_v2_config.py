@@ -618,6 +618,9 @@ def test_the_course_list_passes_its_own_checks_and_names_free_models(cs):
 @pytest.mark.parametrize("broken,why", [
     ({"free_models": []}, "free_models"), ({"free_models": None}, "free_models"),
     ({"api": "http://x"}, "api must be"), ({"hints": ["no-such"]}, "no hint matches"),
+    # a non-string hint or id: refused, never raised (review 2026-12-05)
+    ({"hints": [1]}, "hints must be"), ({"hints": [None]}, "hints must be"),
+    ({"id": 5}, "provider without a valid id"), ({"id": ["groq"]}, "provider without a valid id"),
     # the key goes to this address: only the provider's own host (2026-12-05)
     ({"api": "https://api.groq.com.evil.example/openai/v1"}, "api must be"),
     ({"api": "https://api.groq.com@evil.example/openai/v1"}, "api must be"),
