@@ -132,7 +132,9 @@ scheduled task, no background check, no program that starts with the computer.
   file only once it holds nothing else. When OpenCode is removed, the free-AI add-on the pack put in a kept course folder
   (`.opencode/plugins/free-ai-switch.js`) is removed too, but only if the student never changed it.
   A tool whose install failed or was cut off (for example after the 10-minute limit) can leave a half-installed folder; the
-  setup records a folder that was not there before and the uninstall removes it. R package downloads wait up to 15 minutes each
+  setup records a folder that was not there before and the uninstall removes it. On a Mac with an Apple chip, when the setup
+  installed R, R's folder (`/Library/Frameworks/R.framework`, holding the course packages) is removed with R, and a uv folder
+  that uv's own clean-up creates during the uninstall (`~/.local/share/uv`, `~/.cache/uv`) is removed again. R package downloads wait up to 15 minutes each
   (the whole R package step up to one hour), so a slow Wi-Fi no longer ends the step early.
 - **Opened inside the zip (Windows):** if `install-windows.cmd` is double-clicked inside `metascience-setup.zip`
   without unpacking it, it finds the zip (Downloads, Desktop, Documents, OneDrive), unpacks it into a new folder next

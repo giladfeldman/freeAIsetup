@@ -160,6 +160,7 @@ Open work for this project, one line per item: severity, urgency, value, size, t
 - [x] [LOW · soon · val:med · S · sonnet-medium] Check tests/no_count.py lands: QA skill step 3c already calls it, but on 2026-12-04 it existed only uncommitted in the Windows VM and Codespace checks session (branch claude/happy-mccarthy-d7337a, with tests/linux-full.sh and tests/vm/*); a timing gap between sessions, not missing work. Close once that branch is merged and the check runs (src: .claude/skills/freeaisetup-qa/SKILL.md step 3c) ^d-8959e5 (fixed 2026-12-05: tests/no_count.py committed with the VM work (pass=22, control on the old harness fails 3) and listed in QA step 3c)
 - [ ] [MED · soon · val:med · S · sonnet-medium] OpenCode canary: report 'Free usage limit reached' as an outside block (not a code FAIL), and say when to re-run — 2026-12-05: all three preferred free models answered 'Free usage limit reached' on this machine, for OpenCode 2.4.2 and 2.4.4, on this branch AND on origin/main 5881052 (same 2 FAILs), so it is the service's per-user/IP limit, not our code. The canary counts it as FAIL, which blocks every release until the limit resets. Label it BLOCKED-EXTERNAL (never PASS), still fail on any other error. Same message seen on the VM run RR1. (src: tests/opencode-canary.py line ~158) ^d-cbeffe
 - [ ] [LOW · later · val:low · S · sonnet-medium] Trim the freeaisetup-qa skill (audit-bloat 80/100 NEEDS WORK) and run the full /context-audit its edit triggered — /release 2026-12-05 hygiene step: the QA SKILL.md changed after the last full audit (2026-12-03), which triggers a full /context-audit; not run in that release (child session, deploy queued). Extract long sections into references/. (src: audit-bloat.sh freeaisetup-qa) ^d-228932
+- [ ] [LOW · later · val:low · S · sonnet-medium] tests/mac-real.sh: limit the cask PATH artifacts treated as owned to app/binary/pkg keys (not uninstall/zap paths), or print them, so a leftover in a path the cask only names for removal is not hidden (src: freeaisetup-review 2026-12-05 finding 1, tests/mac-real.sh PATH branch) ^d-ed476e
 
 ## Windows install
 
@@ -278,3 +279,7 @@ Open work for this project, one line per item: severity, urgency, value, size, t
 ## Mac and Linux setup
 
 - [ ] [LOW · later · val:low · S · sonnet-medium] setup-mac.sh add_path creates ~/.bash_profile when missing; a login bash then skips ~/.profile (on Linux/Codespace that file sources ~/.bashrc). Only append to files that exist, or create ~/.bash_profile that sources ~/.profile (src: setup-mac.sh add_path) ^d-9aba29
+
+## AI assistant
+
+- [ ] [HIGH · soon · val:high · M · opus-medium] Find out what OpenCode's 'Free usage limit reached' counts (per machine, per network address, per day?) and whether a class on one university network hits it together; if so, make the free-AI switch move students to another free provider when they see it (src: tests/opencode-canary.py 2026-12-04: all 3 preferred free models on 2.4.2 and 2.4.4 answered 'Free usage limit reached' after the third canary run of the day; reset by 2026-12-05 09:38 (canary fail=0)) ^d-5670d0
