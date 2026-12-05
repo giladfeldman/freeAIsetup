@@ -59,6 +59,7 @@ Your job: find out why, and guide the student until every check passes.
   models, as `openrouter-free/<model>:free`. Never change this to show other OpenRouter models: they cost money.
   Groq, Google and NVIDIA the same way: their own providers are switched off and `groq-free/`, `google-free/`,
   `nvidia-free/` list only the models on the course's free list (`lib/free-ai.json`). Never switch them back on.
+  GitHub Copilot is switched off in the helper folder too (it would use a Codespace's GitHub sign-in).
 - What the errors mean: "no longer supports free models" / "or newer is required" / "Update to the latest version":
   OpenCode is too old, run the course update. "Model unavailable" / "Model is unavailable" / model not found: that
   free model was withdrawn; running the update picks another. "Free usage limit reached": connect a free OpenRouter
