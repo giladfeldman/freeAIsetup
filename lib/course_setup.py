@@ -578,8 +578,9 @@ def openrouter_free_list(course: pathlib.Path, key_ref: str, log=print) -> dict[
     except (OSError, ValueError):
         old = {}
     try:
-        # an entry an older setup wrote without limits ({}) gets the tools capability (d-1716fb)
-        free = {k: v if v.get("capabilities") else free_entry()
+        # an entry an older setup wrote without limits ({}), or a damaged one, gets the tools capability (d-1716fb)
+        free = {k: v if isinstance(v.get("capabilities"), dict) and v["capabilities"].get("tools") is True
+                else free_entry()
                 for k, v in old["providers"][OPENROUTER_FREE_ID]["models"].items()
                 if k.endswith(":free") and isinstance(v, dict)}
     except (KeyError, TypeError, AttributeError):
