@@ -107,6 +107,13 @@ function Record-Install($part, $kind, $target) {
     }
   } catch { Log "could not record '$line': $_" }
 }
+function Record-Leftover($part, $kind, $dir, $wasThere) {
+  # A direct install that failed or ran out of time can leave its folder, whole or in part (VM 2026-12-04: the OpenCode
+  # app's installer was cut off after 10 minutes and left 0.34 GB that the uninstall did not know of). A folder this run
+  # made is recorded, so the uninstall removes it; a folder that was there before the run is never recorded.
+  if ($DryRun -or $wasThere -or -not (Test-Path -LiteralPath $dir)) { return }
+  Record-Install $part $kind $dir; Log "a failed install left $dir; recorded, so the uninstall removes it"
+}
 
 function Refresh-Path {
   # pick up PATH changes made by installers, without restarting the window
@@ -121,15 +128,22 @@ function Get-UserPathRaw {
   $v = $k.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); $k.Close()
   return [string]$v
 }
-function Set-UserPathRaw([string]$value) {
+function Set-UserPathRaw([string]$value) { Set-UserEnvRaw 'Path' $value }
+function Get-UserEnvRaw([string]$name) {   # one setting of this account's environment exactly as stored (TEMP, TMP)
+  $k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
+  if (-not $k) { return '' }
+  $v = $k.GetValue($name, '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); $k.Close()
+  return [string]$v
+}
+function Set-UserEnvRaw([string]$name, [string]$value) {
   $k = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
-  $k.SetValue('Path', $value, [Microsoft.Win32.RegistryValueKind]::ExpandString); $k.Close()
+  $k.SetValue($name, $value, [Microsoft.Win32.RegistryValueKind]::ExpandString); $k.Close()
   try {   # tell Windows, so programs started from the Start menu see the change without logging out
     if (-not ('MsSetup.Env' -as [type])) {
       Add-Type -Namespace MsSetup -Name Env -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Auto)] public static extern IntPtr SendMessageTimeout(IntPtr h, uint m, UIntPtr w, string l, uint f, uint t, out UIntPtr r);'
     }
     $r = [UIntPtr]::Zero; [void][MsSetup.Env]::SendMessageTimeout([IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$r)
-  } catch { Log "PATH broadcast failed: $_" }
+  } catch { Log "$name broadcast failed: $_" }
 }
 function Split-PathList([string]$value) {
   # one entry per folder; also splits entries that an older setup version glued together without ';'
@@ -228,9 +242,14 @@ function Winget-Install($id) {
   # Node.js: winget has only its all-users installer, which asks for admin rights (production 2026-12-03: a student
   # clicked No and got no Node.js); its zip installs for this account with no prompt (Install-NodeDirect, d-1c0491).
   if ($id -in 'astral-sh.uv', 'Posit.Quarto', 'Microsoft.VisualStudioCode', 'OpenJS.NodeJS.LTS') { $scopes = @(, @('--scope', 'user')) }
+  # A try that runs out of time may still have installed the program (VM 2026-12-04: Git's per-account run was cut off
+  # after 60 min with Git in place, and the next run said "already installed"). Remembered, so that program still counts
+  # as this setup's (installed.tsv) and the uninstall removes it.
+  $script:WingetTimedOut = $false
   foreach ($scope in $scopes) {
     for ($try = 1; $try -le 4; $try++) {
       $code = Run-Native 'winget' ($base + $scope) 3600   # RStudio alone is ~500 MB: on shared class Wi-Fi 30 min is not enough
+      if ($code -eq 124) { $script:WingetTimedOut = $true }
       # winget updates itself in the background (Microsoft Store); while it does, it cannot be started for
       # a minute or two ("The file cannot be accessed by the system"). Wait and try again.
       if ($code -ne 126) { break }
@@ -239,7 +258,7 @@ function Winget-Install($id) {
     # 0 = installed; 0x8A15002B (no applicable upgrade) and 0x8A150061 (already installed) also count as done
     # only exit 0 means THIS run installed it; "already installed" must never reach installed.tsv, or the uninstall
     # would later remove a program that was here before the setup
-    if ($code -eq 0 -or $code -eq -1978335189 -or $code -eq -1978335135) { $script:WingetFresh = ($code -eq 0); Refresh-Path; return $true }
+    if ($code -eq 0 -or $code -eq -1978335189 -or $code -eq -1978335135) { $script:WingetFresh = ($code -eq 0 -or $script:WingetTimedOut); Refresh-Path; return $true }
     Log "winget $id $($scope -join ' ') exit $code"
     # 0x8A15010C: the student clicked No on Windows' admin question (installer exit 1602); the message says so
     if ($code -eq -1978334964) { $script:WingetCancelled = $true }
@@ -253,6 +272,7 @@ function Install-QuartoDirect {
   # 2026-11-13), then GitHub, then the Quarto inside RStudio (Install-QuartoFromRStudio).
   # Returns the folder that holds quarto.exe, or $null.
   $dest = Join-Path $env:LOCALAPPDATA 'Programs\Quarto'
+  $had = Test-Path -LiteralPath $dest
   $zip = Join-Path $env:TEMP 'quarto-win.zip'
   $urls = @('https://quarto.org/download/latest/quarto-win.zip')
   if ($script:Blocked -notcontains 'github.com') {
@@ -270,7 +290,7 @@ function Install-QuartoDirect {
     if (-not (Download $u $zip)) { continue }
     New-Item -ItemType Directory -Force -Path $dest | Out-Null
     $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
-    $code = if (Test-Path -LiteralPath $tar) { Run-Native $tar @('-xf', "`"$zip`"", '-C', "`"$dest`"") 900 } else { 1 }
+    $code = if (Test-Path -LiteralPath $tar) { Run-Native $tar @('-xf', "`"$(Plain-Arg $zip)`"", '-C', "`"$(Plain-Arg $dest)`"") 900 } else { 1 }
     if ($code -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $dest 'bin\quarto.exe'))) {
       try { Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force } catch { Log "Quarto unpack failed: $_" }
     }
@@ -279,6 +299,7 @@ function Install-QuartoDirect {
     if ((Test-Path -LiteralPath $q) -and -not (Signed-By $q 'Quarto')) { Not-Signed 'Quarto' $q; Remove-Item -LiteralPath $dest -Recurse -Force -ErrorAction SilentlyContinue; continue }
     if (Test-Path -LiteralPath $q) { return (Join-Path $dest 'bin') }
   }
+  Record-Leftover 'quarto' 'dir' $dest $had
   return (Install-QuartoFromRStudio)
 }
 function Install-QuartoFromRStudio {
@@ -291,6 +312,7 @@ function Install-QuartoFromRStudio {
     if (Test-Path -LiteralPath (Join-Path $q 'quarto.exe')) { Log "Quarto: the one inside RStudio ($q)"; return $q }
   }
   $dest = Join-Path $env:LOCALAPPDATA 'Programs\Quarto'
+  $had = Test-Path -LiteralPath $dest
   $zip = Join-Path $env:TEMP 'rstudio-win.zip'
   $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
   if (-not (Test-Path -LiteralPath $tar)) { Log 'Quarto from RStudio: tar.exe missing'; return $null }
@@ -298,13 +320,14 @@ function Install-QuartoFromRStudio {
   foreach ($u in (RStudio-ZipUrls)) {
     if (-not (Download $u $zip)) { continue }
     New-Item -ItemType Directory -Force -Path $dest | Out-Null
-    $code = Run-Native $tar @('-xf', "`"$zip`"", '-C', "`"$dest`"", '--strip-components', '4', 'resources/app/bin/quarto/*') 1800
+    $code = Run-Native $tar @('-xf', "`"$(Plain-Arg $zip)`"", '-C', "`"$(Plain-Arg $dest)`"", '--strip-components', '4', 'resources/app/bin/quarto/*') 1800
     Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
     $q = Join-Path $dest 'bin\quarto.exe'
     if ((Test-Path -LiteralPath $q) -and -not (Signed-By $q 'Quarto')) { Not-Signed 'Quarto' $q; Remove-Item -LiteralPath $dest -Recurse -Force -ErrorAction SilentlyContinue; continue }
     if (Test-Path -LiteralPath $q) { Log "Quarto unpacked from $u"; return (Join-Path $dest 'bin') }
     Log "Quarto from RStudio's zip: not unpacked (tar exit $code)"
   }
+  Record-Leftover 'quarto' 'dir' $dest $had
   return $null
 }
 function RStudio-ZipUrls {   # Posit's own server (not GitHub), then its Amazon copy
@@ -323,6 +346,7 @@ function Install-RStudioDirect {
   # folder, plus a Start-menu entry. Needs no admin and no winget (winget often cannot start for minutes on a
   # fresh laptop, and RStudio's installer only installs for the whole computer).
   $dest = Join-Path $env:LOCALAPPDATA 'Programs\RStudio'
+  $had = Test-Path -LiteralPath $dest
   $urls = RStudio-ZipUrls
   $zip = Join-Path $env:TEMP 'rstudio-win.zip'
   Say '  Downloading RStudio for this account only (about 700 MB; on slow Wi-Fi this can take 20 minutes)...'
@@ -330,7 +354,7 @@ function Install-RStudioDirect {
     if (-not (Download $u $zip)) { continue }
     New-Item -ItemType Directory -Force -Path $dest | Out-Null
     $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
-    $code = if (Test-Path -LiteralPath $tar) { Run-Native $tar @('-xf', "`"$zip`"", '-C', "`"$dest`"") 1800 } else { 1 }
+    $code = if (Test-Path -LiteralPath $tar) { Run-Native $tar @('-xf', "`"$(Plain-Arg $zip)`"", '-C', "`"$(Plain-Arg $dest)`"") 1800 } else { 1 }
     if ($code -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $dest 'rstudio.exe'))) {
       try { Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force } catch { Log "RStudio unpack failed: $_" }
     }
@@ -347,6 +371,7 @@ function Install-RStudioDirect {
       return $true
     }
   }
+  Record-Leftover 'rstudio' 'dir' $dest $had
   return $false
 }
 
@@ -423,10 +448,11 @@ function Install-VSCodeDirect {
   if (-not (Download "https://update.code.visualstudio.com/latest/$arch/stable" $exe)) { return $null }
   if (-not (Signed-By $exe 'VS Code')) { Not-Signed 'VS Code' $exe; return $null }
   $dir = Join-Path $env:LOCALAPPDATA 'Programs\Microsoft VS Code'
+  $had = Test-Path -LiteralPath $dir
   $code = Run-Native $exe @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/MERGETASKS=!runcode') 1800
   Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue
   if ($code -eq 0 -and (Test-Path -LiteralPath (Join-Path $dir 'bin\code.cmd'))) { return $dir }
-  Log "VS Code installer exit $code"; return $null
+  Log "VS Code installer exit $code"; Record-Leftover 'vscode' 'inno' $dir $had; return $null
 }
 function Install-CodeExtensions {
   # Checks each add-on the course uses: a missing one is added, one older than the version this release was tested
@@ -494,6 +520,7 @@ function Install-GitDirect {
     }
   } catch { Log "Git mirror lookup failed: $_" }
   $dest = Join-Path $env:LOCALAPPDATA 'Programs\MinGit'
+  $had = Test-Path -LiteralPath $dest
   $zip = Join-Path $env:TEMP 'mingit.zip'
   foreach ($u in $urls) {
     Log "MinGit from $u"
@@ -504,6 +531,7 @@ function Install-GitDirect {
     if ((Test-Path -LiteralPath $g) -and -not (Signed-By $g 'Git')) { Not-Signed 'Git' $g; Remove-Item -LiteralPath $dest -Recurse -Force -ErrorAction SilentlyContinue; continue }
     if (Test-Path -LiteralPath $g) { return $true }
   }
+  Record-Leftover 'core' 'dir' $dest $had
   return $false
 }
 function Install-NodeDirect {
@@ -807,6 +835,77 @@ function Find-CurrentR {   # the bin folder of the newest R 4.5 or newer on this
   }
   return $best
 }
+function Plain-Path($dir) {   # $dir, or Windows' short (8.3) name for it when its name has non-English letters; $null if none
+  if ("$dir" -notmatch '[^\x00-\x7F]') { return $dir }
+  try { $s = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($dir).ShortPath } catch { $s = $null }
+  if ($s -and $s -notmatch '[^\x00-\x7F]') { return $s }
+  return $null
+}
+function Use-QuartoPlainPath {
+  # Quarto cannot make reports from a folder whose name has letters outside English, such as a Quarto installed for
+  # an account with a Chinese name (production report 2026-11-30, d-428c3c: render failed with no message; open
+  # upstream as quarto-dev/quarto-cli#993): its Lua filters lose those letters and cannot find Quarto's own files.
+  # Started through Windows' short name for the same folder (plain letters only), it works; so PATH gets that name.
+  if (-not (Has-Part 'quarto') -or $DryRun -or -not (Have 'quarto')) { return }
+  $bin = Split-Path -Parent (Get-Command quarto).Source
+  if ($bin -notmatch '[^\x00-\x7F]') { return }
+  $plain = Plain-Path $bin
+  if (-not $plain) {
+    Warn 'Quarto' 'its folder name has non-English letters, where Quarto cannot make reports, and Windows keeps no short name for it; reports may fail'
+    return
+  }
+  $key = $bin.TrimEnd('\').ToLowerInvariant()
+  $pathParts = @(Split-PathList (Get-UserPathRaw))
+  $rest = @($pathParts | Where-Object { [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\').ToLowerInvariant() -ne $key })
+  # the setup's own PATH entry for it is replaced; an entry the student made stays (the uninstall could not put it
+  # back), and the short name goes in front of it so that it is the one found
+  $f = Join-Path $StateDir 'installed.tsv'
+  $ours = (Test-Path -LiteralPath $f) -and @(Get-Content -LiteralPath $f -Encoding UTF8 | Where-Object {
+    $c = $_ -split "`t"; $c.Count -ge 3 -and $c[1] -eq 'path' -and $c[2].TrimEnd('\').ToLowerInvariant() -eq $key }).Count
+  if ($ours) {
+    if ($rest.Count -ne $pathParts.Count) { Set-UserPathRaw ($rest -join ';'); Log "took off user PATH (non-English letters): $bin" }
+    $env:Path = (@($env:Path.Split(';') | Where-Object { $_ -and $_.TrimEnd('\').ToLowerInvariant() -ne $key }) -join ';')
+    Add-UserPath $plain 'quarto'
+  } else {
+    $pk = $plain.TrimEnd('\').ToLowerInvariant()
+    $others = @($pathParts | Where-Object { [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\').ToLowerInvariant() -ne $pk })
+    Set-UserPathRaw ((@($plain) + $others) -join ';'); Log "put in front on user PATH: $plain (the student's own Quarto entry stays)"
+    Record-Install 'quarto' 'path' $plain
+    $env:Path = "$plain;" + (@($env:Path.Split(';') | Where-Object { $_ -and $_.TrimEnd('\').ToLowerInvariant() -ne $pk }) -join ';')
+  }
+  Say "  Quarto's folder name has non-English letters, which Quarto cannot work from; it now starts through Windows' short name for that folder ($plain)"
+}
+function Use-PlainTemp {
+  # Quarto cannot make reports when the temporary folder's name has letters outside English either (measured
+  # 2026-12-04 with a profile named with accented letters: Pandoc reads Quarto's temporary files through a garbled
+  # name, "recoverEncode ... '\65533'"; d-428c3c). Windows keeps that folder inside the account's own folder, so an
+  # account name with such letters gives one. The same folder by its short name works, so this account's TEMP and TMP
+  # get that name: nothing moves, and the uninstall puts the old setting back.
+  if ($DryRun -or -not ((Has-Part 'quarto') -or (Has-Part 'r'))) { return }
+  $part = if (Has-Part 'quarto') { 'quarto' } else { 'r' }
+  $set = @(); $warned = $false
+  foreach ($v in 'TEMP', 'TMP') {
+    $raw = Get-UserEnvRaw $v
+    $dir = [Environment]::ExpandEnvironmentVariables($raw)
+    if (-not $raw -or $dir -notmatch '[^\x00-\x7F]' -or -not (Test-Path -LiteralPath $dir -PathType Container)) { continue }
+    $plain = Plain-Path $dir
+    if (-not $plain) {
+      if (-not $warned) { Warn 'Quarto' "the temporary folder's name has non-English letters, where Quarto cannot make reports, and Windows keeps no short name for it; reports may fail ($dir)" }
+      $warned = $true; continue
+    }
+    Record-Install $part 'env' "$v=$raw"
+    Set-UserEnvRaw $v $plain; Set-Item -Path "Env:\$v" -Value $plain
+    Log "set this account's $v from $raw to $plain"; $set += $v
+  }
+  if ($set.Count) { Say "  The temporary folder's name has non-English letters, which Quarto cannot work with; $($set -join ' and ') now name it by Windows' short name for the same folder" }
+}
+function Plain-Arg($p) {   # a path for programs that lose non-English letters in their arguments (Windows' tar.exe, d-428c3c)
+  if ("$p" -notmatch '[^\x00-\x7F]') { return $p }
+  if (Test-Path -LiteralPath $p -PathType Container) { $s = Plain-Path $p }
+  else { $d = Plain-Path (Split-Path -Parent $p); $s = if ($d) { Join-Path $d (Split-Path -Leaf $p) } else { $null } }
+  if ($s -and $s -notmatch '[^\x00-\x7F]') { return $s }
+  return $p
+}
 function Put-PathFirst($dir) {   # this folder first on this account's PATH and in this window (an older R further down stays)
   $pathParts = @(Split-PathList (Get-UserPathRaw))
   $key = $dir.TrimEnd('\').ToLowerInvariant()
@@ -835,10 +934,11 @@ function Install-RDirect {   # the current R from CRAN, for this account only; r
   if (-not (Download "$($script:Cran)/bin/windows/base/$name" $exe)) { return $null }
   if (-not (Signed-By $exe 'R')) { Not-Signed 'R' $exe; return $null }
   $dir = Join-Path $env:LOCALAPPDATA ("Programs\R\" + ($name -replace '-win\.exe$', ''))
+  $had = Test-Path -LiteralPath $dir
   $code = Run-Native $exe @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', '/NOICONS', "/DIR=`"$dir`"") 1800
   Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue
   if ($code -eq 0 -and (Test-Path -LiteralPath (Join-Path $dir 'bin\Rscript.exe'))) { return $dir }
-  Log "R installer exit $code"; return $null
+  Log "R installer exit $code"; Record-Leftover 'r' 'inno' $dir $had; return $null
 }
 
 # ---------- parts the student chooses (owner request 2026-11-12) ---------------------
@@ -856,13 +956,14 @@ $GuiParts = @('rstudio', 'vscode')   # desktop programs: left out with -NoGui
 # gb: installed size, measured on one Windows 11 computer on 2026-11-12 (not yet on a fresh computer);
 # web, codex and claude measured 2026-11-16 (npm installs into an empty folder: 462, 492 and 356 MB; GitHub CLI ~50 MB)
 $PartInfo = @{
+  # Measured on a fresh Windows 11 VM, 2026-12-04 (tests/vm/real-install.ps1): R 0.19 + all course packages 0.20, RStudio 1.45, Quarto 0.46, Python 0.94 (uv's Python and cache 0.47 + the course folder 0.47),
+  # Node.js 0.09, VS Code 1.23 with its add-ons and settings. Rounded up: the free-space check relies on these.
   r       = @{ name = 'R and the course R packages';              gb = 0.4 }
-  rstudio = @{ name = 'RStudio (an editor for R; needs R)';       gb = 1.9 }
+  rstudio = @{ name = 'RStudio (an editor for R; needs R)';       gb = 1.5 }
   quarto  = @{ name = 'Quarto (turns an analysis into a report)'; gb = 0.5 }
-  python  = @{ name = 'Python course packages';                   gb = 0.5 }
-  node    = @{ name = 'Node.js (a few optional AI tools need it)'; gb = 0.2 }
-  # VS Code 0.8 GB (one version) + its OpenCode, Python and R add-ons 0.2 GB (measured on Windows 11, 2026-11-16)
-  vscode  = @{ name = 'VS Code (code editor; OpenCode, Python and R add-ons)'; gb = 1.0 }
+  python  = @{ name = 'Python course packages';                   gb = 1.0 }
+  node    = @{ name = 'Node.js (a few optional AI tools need it)'; gb = 0.1 }
+  vscode  = @{ name = 'VS Code (code editor; OpenCode, Python and R add-ons)'; gb = 1.3 }
   web     = @{ name = 'Website tools (GitHub CLI, Vercel, Neon, Railway)'; gb = 0.5 }
   codex   = @{ name = 'Codex (OpenAI; for a ChatGPT plan)';       gb = 0.5 }
   claude  = @{ name = 'Claude Code (Anthropic; for a paid Claude plan)'; gb = 0.4 }
@@ -1061,13 +1162,19 @@ function Install-Tools {
     }
     if ($DryRun) { Say "  [dry-run] winget install $($t.id) (just for this account if possible)"; continue }
     $ghOnly = $t.name -in 'Git', 'Quarto', 'uv'   # winget fetches these from GitHub
-    $script:WingetFresh = $false
+    # every winget flag starts clean for each tool: a skipped winget (GitHub blocked) would otherwise read the last
+    # tool's, and one "No" to an admin prompt made every later tool say permission was refused (cross-model review 2026-12-05)
+    $script:WingetFresh = $false; $script:WingetTimedOut = $false; $script:WingetCancelled = $false
     $wingetOk = (-not ($ghOnly -and $script:Blocked -contains 'github.com')) -and (Winget-Install $t.id)
     if ($wingetOk) { $found = Find-Tool $t }
+    # every winget try failed, but one ran out of time and the program is here now: that try installed it
+    elseif ($script:WingetTimedOut -and ($found = Find-Tool $t)) { $wingetOk = $true; $script:WingetFresh = $true; Log "winget $($t.id) ran out of time but $($t.name) is here now: counted as installed by this setup" }
     if ($wingetOk -and $found) {
       if ($script:WingetFresh) { Record-Install $t.part 'winget' $t.id; if ($t.name -eq 'VS Code') { foreach ($d in $codeData) { Record-Install 'vscode' 'dir' $d } } }
       if ($t.cmd) { Add-UserPath $found }; Ok $t.name 'installed' }
-    elseif ($wingetOk -and $t.name -notin 'uv', 'Git', 'Quarto', 'RStudio', 'VS Code') { Fail $t.name "winget reported success but $($t.exe) was not found; see $LogFile" }
+    # every tool with a second route below must be in this list, or a winget "success" without the program never reaches
+    # that route (VM 2026-12-04: Node.js and R were missing from it; tests/winget-timeout.ps1 checks the list)
+    elseif ($wingetOk -and $t.name -notin 'uv', 'Git', 'Quarto', 'RStudio', 'VS Code', 'Node.js', 'R') { Fail $t.name "winget reported success but $($t.exe) was not found; see $LogFile" }
     # winget failed, or said "installed" but the program is missing: try the direct download
     elseif ($t.name -eq 'uv' -and (Install-UvDirect)) {
       foreach ($e in 'uv.exe', 'uvx.exe', 'uvw.exe') { Record-Install 'core' 'file' (Join-Path $env:USERPROFILE ".local\bin\$e") }
@@ -1090,6 +1197,8 @@ function Install-Tools {
     elseif ($script:WingetCancelled) { Fail $t.name "Windows asked for administrator permission and it was not given, so $($t.name) was not installed. Run the setup again and click Yes; see $LogFile" }
     else { Fail $t.name "winget could not install $($t.id); see $LogFile" }
   }
+  Use-QuartoPlainPath
+  Use-PlainTemp
   if (Has-Part 'vscode') { Install-CodeExtensions }
   if ($DryRun) { return }
   if ((Find-Tool (Tool-Def 'uv')) -and @(Get-Content -LiteralPath (Join-Path $StateDir 'installed.tsv') -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { $_ -match "^core`t(winget`tastral-sh\.uv|file`t.*\\uv\.exe)$" }).Count) {
@@ -1223,7 +1332,10 @@ function Install-OpenCode {
   $got = Download "$base/$app" $setup
   if ($got -and -not (Signed-By $setup 'OpenCode')) { Not-Signed 'OpenCode' $setup 'OpenCode desktop app'; $script:Failed++; return }
   if (-not $got) { Fail 'OpenCode desktop app' 'download failed'; return }
-  $code = Run-Native $setup @('/S') 600     # per-user silent install, no administrator needed
+  $appDir = Join-Path $env:LOCALAPPDATA 'Programs\ai.opencode.desktop'; $had = Test-Path -LiteralPath $appDir
+  # per-user silent install, no administrator needed. 30 minutes like the other installers: 10 ran out twice on a slow
+  # computer (VM 2026-11-15 and 2026-12-04)
+  $code = Run-Native $setup @('/S') 1800
   if ($code -eq 0) {
     # an older app (1.x) in another folder than the 2.x app's: removed only now that the new app is in place (d-cc698e:
     # a failed install used to leave the student with no app), so two apps are not left
@@ -1241,7 +1353,11 @@ function Install-OpenCode {
     if ($removed) { $code2 = Run-Native $setup @('/S') 600; if ($code2 -ne 0) { Log "OpenCode app re-run after removing the old app: exit $code2" } }
     if (-not $theirs) { Record-Install 'core' 'app' 'OpenCode*' }
     Ok 'OpenCode desktop app' $(if ($entries.Count) { "updated to $OpenCodeMin (it updates itself from now on)" } else { 'installed (Start menu: OpenCode)' })
-  } else { Fail 'OpenCode desktop app' "installer exit code $code" }
+  } else {
+    if (-not $theirs -and -not $had -and (Test-Path -LiteralPath $appDir)) { Record-Install 'core' 'app' 'OpenCode*' }   # its Windows entry, if it got that far
+    Record-Leftover 'core' 'dir' $appDir $had
+    Fail 'OpenCode desktop app' "installer exit code $code"
+  }
 }
 
 # ---------- 4b. optional: website tools, Codex, Claude Code (owner request 2026-11-16) -----------------
@@ -1349,20 +1465,35 @@ function Install-RPackages {
   $pkgs = if (Has-Part 'vscode') { "$RPackages languageserver" } else { $RPackages }
   $listLib = "cat(rownames(installed.packages(lib.loc=Sys.getenv('R_LIBS_USER'))))"
   $before = @("$((& Rscript -e $listLib) 2>$null)" -split '\s+' | Where-Object { $_ })
-  $expr = "lib <- Sys.getenv('R_LIBS_USER'); dir.create(lib, recursive=TRUE, showWarnings=FALSE); .libPaths(c(lib,.libPaths())); pk <- strsplit('$pkgs',' ')[[1]]; miss <- pk[!vapply(pk, function(p) suppressWarnings(suppressMessages(requireNamespace(p, quietly=TRUE))), NA)]; if (length(miss)) install.packages(miss, lib=lib, repos='$($script:Cran)', type='binary')"
+  # R stops any download after 60 s by default: on slow Wi-Fi ggplot2 and stringi failed that way (VM 2026-12-04), and
+  # statcheck, which needs ggplot2, with them. 15 minutes per file, and one more round for what still does not load.
+  $expr = "options(timeout = max(900, getOption('timeout'))); lib <- Sys.getenv('R_LIBS_USER'); dir.create(lib, recursive=TRUE, showWarnings=FALSE); .libPaths(c(lib,.libPaths())); pk <- strsplit('$pkgs',' ')[[1]]; for (round in 1:2) { miss <- pk[!vapply(pk, function(p) suppressWarnings(suppressMessages(requireNamespace(p, quietly=TRUE))), NA)]; if (length(miss)) install.packages(miss, lib=lib, repos='$($script:Cran)', type='binary') }"
   # a package counts as ready only when it loads (its folder can be there while a package it needs is missing)
-  Run-Native 'Rscript' @('-e', "`"$expr`"") 1800 | Out-Null
+  Run-Native 'Rscript' @('-e', "`"$expr`"") 3600 | Out-Null   # an hour: R allows 15 min per download, two rounds
   $missing = (& Rscript -e "pk <- strsplit('$pkgs',' ')[[1]]; miss <- pk[!vapply(pk, function(p) suppressWarnings(suppressMessages(requireNamespace(p, quietly=TRUE))), NA)]; cat(miss)") 2>$null
   foreach ($pk in @("$((& Rscript -e $listLib) 2>$null)" -split '\s+' | Where-Object { $_ })) { if ($before -notcontains $pk) { Record-Install 'r' 'rpkg' $pk } }
   if ($DryRun) { return }
   if ($missing) {
     # why each one does not load, in the log: "missing or not loading" alone left a production report unexplained
     # (2026-11-30: languageserver unpacked fine yet did not load, and nothing said why)
-    $why = (& Rscript -e "for (p in strsplit('$("$missing".Trim())',' ')[[1]]) cat(p, ': ', tryCatch({ loadNamespace(p); 'loads now' }, error = function(e) conditionMessage(e)), '\n', sep = '')") 2>&1 | Out-String
-    Log "R packages that do not load, and why:`n$why"
+    $miss = @("$missing".Trim() -split '\s+' | Where-Object { $_ })
+    $why = @{}
+    foreach ($p in $miss) { $why[$p] = ((& Rscript -e "cat(tryCatch({ loadNamespace('$p'); 'loads now' }, error = function(e) conditionMessage(e)))") 2>&1 | Out-String).Trim() }
+    Log ("R packages that do not load, and why:`n" + (($miss | ForEach-Object { "${_}: $($why[$_])" }) -join "`n"))
+    # languageserver 0.3.22 (CRAN's build for R 4.5 and later) cannot load from a folder whose name has letters
+    # outside English, such as a Chinese Windows account name: it sorts its own file paths in a way R refuses
+    # ("Character encoding must be UTF-8, Latin-1 or bytes"). Installing again cannot help, so it is no setup
+    # failure; the check's 'R in VS Code' row explains it (production report 2026-11-30, d-9805b8).
+    if ($miss -contains 'languageserver' -and (LS-PathBug $why['languageserver'])) {
+      Say '  languageserver is installed but cannot load from a folder with non-English letters (a bug in that package); VS Code''s R code help stays off, everything else works'
+      $miss = @($miss | Where-Object { $_ -ne 'languageserver' })
+      $pkgs = (@($pkgs -split ' ' | Where-Object { $_ -ne 'languageserver' })) -join ' '   # counted below only if it loads
+    }
+    $missing = $miss -join ' '
   }
   if (-not $missing) { Ok 'R packages' "$(($pkgs -split ' ').Count) packages ready" } else { Fail 'R packages' "missing or not loading: $missing" }
 }
+function LS-PathBug($why) { "$why" -match 'Character encoding must be UTF-8, Latin-1 or bytes' }
 function Fix-Pandoc {
   # R must find a working pandoc to make reports. If the first pandoc on PATH is broken for this
   # account (e.g. a shortcut to another user's copy), R is pointed at Quarto's own pandoc instead.

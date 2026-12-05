@@ -42,7 +42,7 @@ mk installer 'case "$2" in *R-*) printf "#!/bin/bash\necho \"R version 4.6.2 (20
 mk hdiutil 'if [ "$1" = attach ]; then mkdir -p "$5/RStudio.app"; fi; exit 0'
 mk ditto 'mkdir -p "${@: -1}"; if [ "$1" = -x ]; then case "$3" in *vscode.zip) b="$4/Visual Studio Code.app/Contents/Resources/app/bin"; mkdir -p "$b"; cp /tmp/code-fake "$b/code";; esac; elif [ -d "$1" ]; then cp -R "$1/." "${@: -1}/"; fi; exit 0'
 mk shasum 'sha256sum "$3"'
-mk spctl 'echo "rejected (stand-in)"; exit 3'   # Gatekeeper's verdict is recorded, not enforced yet (d-4e90ed)
+mk spctl 'echo "$4: accepted (stand-in)"; echo "source=Notarized Developer ID"; exit 0'   # a rejection stops the install: tests/gatekeeper.sh
 mk open 'exit 0'
 mk curl 'case " $* " in *" -w "*) echo 200; exit 0;; esac; url=""; out=""; prev=""; for a in "$@"; do case "$prev" in -o) out="$a";; esac; case "$a" in http*) url="$a";; esac; prev="$a"; done
 case "$url" in
@@ -82,7 +82,7 @@ t "Gatekeeper asked about the R package"     "^spctl --assess --type install -v 
 t "Gatekeeper asked about the Quarto package" "^spctl --assess --type install -v .*quarto-1.8.25-macos.pkg"
 t "Gatekeeper asked about RStudio"           "^spctl --assess --type execute -v .*/mnt/RStudio.app"
 t "Gatekeeper asked about VS Code"           "^spctl --assess --type execute -v .*/x/Visual Studio Code.app"
-o "a rejecting verdict does not stop an install yet (recorded only)" "OK    R  "
+o "an accepted verdict lets the install go ahead" "OK    R  "
 n "Intel: Homebrew never asked for VS Code" "^brew .*visual-studio-code"
 t "Intel: OpenCode add-on added (code inside the app)" "^code --install-extension sst-dev.opencode$"
 REC="$HOME/Library/Application Support/MetaScience/installed.tsv"

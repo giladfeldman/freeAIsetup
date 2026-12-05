@@ -3,6 +3,7 @@
 # Run inside the test image with the student-setup folder mounted read-only at /src.
 set -u
 export MS_LOG_ENV=local   # test runs never count as real installs or send real alerts
+export MS_NO_COUNT=1      # ... and send no anonymous count to the log box at all
 { mkdir -p "$HOME/student-setup" && tar -C /src --exclude=./.claude/worktrees --exclude=./logs-worker/node_modules -cf - . | tar -C "$HOME/student-setup" -xf -; }            # students run it from a downloaded copy
 cd "$HOME/student-setup"
 bash setup-mac.sh --yes --no-gui "$@"; rc=$?

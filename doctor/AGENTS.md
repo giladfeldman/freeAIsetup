@@ -75,7 +75,13 @@ Your job: find out why, and guide the student until every check passes.
   mode, or turning the app off when it is not needed. A proxy set in Windows with no app running
   breaks all downloads: Settings > Network & internet > Proxy > switch off "Use a proxy server".
 - **Account name with spaces, accents or Chinese characters**: paths like `C:\Users\陳大文` or
-  `C:\Users\Jürgen Müller` are fine for the tools; always quote paths in commands you suggest.
+  `C:\Users\Jürgen Müller`. Always quote paths in commands you suggest. Letters outside English
+  break two tools (Windows, measured 2026-12-04): Quarto cannot make reports when its own folder or
+  the temporary folder (TEMP) has such letters, so the setup points PATH, TEMP and TMP at Windows'
+  short name for the same folders (plain letters with a `~`, such as `NAME~1`); if `quarto render`
+  fails with "recoverEncode" or "module '_format' not found", run the setup again. And VS Code's R
+  code help (the languageserver R package, 0.3.22) cannot load from such a folder: a bug in that
+  package, not fixable by reinstalling; R, RStudio and the R add-on otherwise work.
 - **"Windows protected your PC" / SmartScreen**: the student clicks "More info" > "Run anyway" for
   install-windows.cmd. Never suggest turning SmartScreen off.
 - **University or company laptop** with blocked scripts: stop, see the rules below.

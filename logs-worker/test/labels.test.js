@@ -15,6 +15,7 @@ function stepNames() {
   for (const m of win.matchAll(/\b(?:Ok|Warn|Fail)\s+(?:'([^'$]*)'|"([^"$]*)")/g)) s.add(m[1] ?? m[2]);
   for (const m of mac.matchAll(/(?:^|[\s;&|(])(?:ok|warn|fail)\s+(?:"([^"$]*)"|'([^']*)')/gm)) s.add(m[1] ?? m[2]);
   for (const m of py.matchAll(/t\.add\([^,]+,\s*"([^"{]*)"/g)) s.add(m[1]);
+  for (const m of py.matchAll(/return \("(?:OK|WARN|FAIL)", "([^"{]+)"/g)) s.add(m[1]);   // rows built by a helper (languageserver_row)
   // names from variables: the Windows tool tables (Ok/Fail $t.name), Not-Signed's label, the Mac tool loops and
   // npm packages (ok "${item##*:}"), and the check's tools (t.add(..., tool, ...)) and keys (f"Key: {name}")
   for (const m of win.matchAll(/@\{[^}\n]*\bcmd = '[^']*'[^}\n]*\bname = '([^']+)'/g)) s.add(m[1]);

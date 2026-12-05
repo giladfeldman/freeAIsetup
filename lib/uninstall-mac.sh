@@ -120,12 +120,14 @@ fi
 # folders, the pack, then PATH lines
 prio() { case "$1" in rpkg) echo 0 ;; uvdata) echo 1 ;; vsext|launchd|cron) echo 2 ;; brew|cask|apt) echo 3 ;; homebrew) echo 4 ;;
   dir|file|pkgdir|clt) echo 5 ;; pack) echo 6 ;; path) echo 7 ;; *) echo 8 ;; esac; }
+# Inside $( ) every case pattern starts with '(': macOS's own bash 3.2 otherwise reads the pattern's ')' as the end of
+# the $( ) and the uninstall stopped at once ("part: unbound variable"; real Mac, 2026-12-04). tests/bash32_case.py
 TODO="$(printf '%s\n' "$ITEMS" | while IFS="$TAB" read -r part kind target; do
   [ "$KEEP_PACK" = 1 ] && [ "$kind" = pack ] && continue
   # the daily update check of setups before 2026-11-24 goes in every uninstall, even one of a single part (owner
   # directive 2026-11-24: nothing of the setup runs on its own)
-  case "$kind" in launchd|cron) printf '%s\t%s\t%s\t%s\n' "$(prio "$kind")" "$part" "$kind" "$target"; continue ;; esac
-  case " $CHOSEN " in *" $part "*) printf '%s\t%s\t%s\t%s\n' "$(prio "$kind")" "$part" "$kind" "$target" ;; esac; done | sort -s -n -k1,1 | cut -f2-)"
+  case "$kind" in (launchd|cron) printf '%s\t%s\t%s\t%s\n' "$(prio "$kind")" "$part" "$kind" "$target"; continue ;; esac
+  case " $CHOSEN " in (*" $part "*) printf '%s\t%s\t%s\t%s\n' "$(prio "$kind")" "$part" "$kind" "$target" ;; esac; done | sort -s -n -k1,1 | cut -f2-)"
 [ "$REMOVE_COURSE_NOW" = 1 ] && TODO="${TODO:+$TODO
 }course${TAB}dir$TAB$COURSE"
 # the pack's OpenCode add-on in the course folder, compared now with the pack's own copy (the pack may go below; d-eaab8c)
@@ -186,7 +188,7 @@ fi
 HOMEBREW_NOTE=""
 while IFS="$TAB" read -r part kind target; do
   [ -n "$kind" ] || continue
-  case "$kind" in rpkg|path|pathdir|vsext) continue ;; esac
+  case "$kind" in rpkg|path|pathdir|vsext|rcfile) continue ;; esac
   if [ "$DRY_RUN" = 1 ]; then say "  [dry-run] remove $kind $target"; continue; fi
   case "$kind" in
     uvdata) if have uv || [ -n "$FAKE" ]; then run uv cache clean; run uv python uninstall --all; fi
@@ -245,6 +247,16 @@ if [ -n "$(printf '%s' "$gone" | tr -d '\n')" ] && [ "$DRY_RUN" = 0 ]; then
       END { while ((getline line < F) > 0) if (!(line in want)) print line }' > "$f.tmp" && mv "$f.tmp" "$f"
   done
   ok "PATH" "the lines the setup had added for removed folders were taken out of the shell start-up files"
+fi
+# a shell start-up file the setup itself created (it was not there before): removed once it holds nothing more, with
+# the copy made above (real Macs 2026-12-04: an empty ~/.zprofile stayed); a file with any other line stays
+if [ "$DRY_RUN" = 0 ]; then while IFS="$TAB" read -r part kind target; do
+  [ "$kind" = rcfile ] || continue
+  if [ -f "$target" ] && [ -z "$(tr -d ' \t\r\n' < "$target")" ]; then rm -f "$target" "$target.metascience-backup"; echo "removed the empty $target" >> "$LOG_FILE"; fi
+  done_item "$part" "$kind" "$target"   # kept with the student's own lines: theirs now, so no longer in the record
+done <<EOF
+$TODO
+EOF
 fi
 renviron_cleanup() { # $1 = the .Renviron file. lib/fix_pandoc.R adds two lines (its marker, then PATH="<Quarto's pandoc
   # folder>:${PATH}") so R uses Quarto's pandoc; once that folder is gone the lines point nowhere and go (d-3c7627)

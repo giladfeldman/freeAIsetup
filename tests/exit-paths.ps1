@@ -12,6 +12,9 @@ $port = Get-Random -Minimum 20000 -Maximum 40000
 $box = Start-Process -FilePath 'python' -ArgumentList @("`"$(Join-Path $root 'tests\fake_logbox.py')`"", $port, "`"$rec`"") -PassThru -WindowStyle Hidden
 Start-Sleep -Seconds 2
 $env:MS_LOG_URL = "http://127.0.0.1:$port"; $env:MS_LOG_ENV = 'local'
+# the result goes to the local stand-in above, so counting stays on even when the shell set MS_NO_COUNT=1 for test runs
+# (2026-12-05: with it set, 5 checks here FAILed); the cases that need it set it themselves
+Remove-Item Env:\MS_NO_COUNT -ErrorAction SilentlyContinue
 $env:METASCIENCE_DIR = Join-Path $work 'MetaScience'      # never the real course folder
 $env:MS_STATE_DIR = Join-Path $work 'state'               # never the real record of parts and installs
 $env:MS_TEST_NO_JOBS = '1'                                 # never this computer's real scheduled tasks
