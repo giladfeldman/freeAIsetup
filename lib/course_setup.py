@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import urllib.parse
 import webbrowser
 
 # the pack's release version (VERSION next to lib/); a hard-coded date here went stale for every report
@@ -92,6 +93,8 @@ PROVIDER_API = {
     "google": "https://generativelanguage.googleapis.com/v1beta/openai",
     "nvidia": "https://integrate.api.nvidia.com/v1",
 }
+# the only host each provider's key may be sent to; lib/free-ai.json cannot change these (free_ai_problems)
+API_HOSTS = {pid: urllib.parse.urlsplit(url).hostname for pid, url in PROVIDER_API.items()}
 # The add-on in the course folder (.opencode/plugins/free-ai-switch.js) reads this: the free models from the
 # student's own accounts that answered the setup's test, best first.
 FALLBACK_FILE = pathlib.Path.home() / ".config" / "metascience" / "free-ai-fallback.json"
@@ -130,14 +133,21 @@ def free_ai_problems(doc) -> list[str]:
         if pid == "openrouter" and h != [":free"]:
             bad.append("openrouter: only its :free models may be used")
         if pid != "openrouter":
+            # a provider the money guard does not switch off would leave OpenCode's own provider, with every paid
+            # model, live with the student's key on OpenCode 2 (cross-model review, 2026-12-05)
+            if pid not in GUARDED_PROVIDERS:
+                bad.append(f"{pid}: not one of the providers the money guard switches off ({', '.join(GUARDED_PROVIDERS)})")
             fm = pr.get("free_models")
-            if not isinstance(fm, list) or not fm or not all(isinstance(x, str) and re.match(r"^[\w.:/-]{1,80}$", x)
+            if not isinstance(fm, list) or not fm or not all(isinstance(x, str) and re.fullmatch(r"[\w.:/-]{1,80}", x)
                                                              for x in fm):
                 bad.append(f"{pid}: free_models must be a non-empty list of model ids (only these are offered)")
             elif isinstance(h, list) and not any(x in m for x in h for m in fm):
                 bad.append(f"{pid}: no hint matches one of its free_models")
-            if not str(pr.get("api", "")).startswith("https://"):
-                bad.append(f"{pid}: api must be an https address")
+            # the student's key goes to this address: only the provider's own host (https://api.groq.com.evil.example
+            # passed the old startswith check)
+            api = urllib.parse.urlsplit(str(pr.get("api", "")))
+            if api.scheme != "https" or api.hostname != API_HOSTS.get(pid) or api.port or api.username:
+                bad.append(f"{pid}: api must be an https address on {API_HOSTS.get(pid, 'its own host')}")
     return bad
 
 

@@ -617,13 +617,26 @@ def test_the_course_list_passes_its_own_checks_and_names_free_models(cs):
 
 @pytest.mark.parametrize("broken,why", [
     ({"free_models": []}, "free_models"), ({"free_models": None}, "free_models"),
-    ({"api": "http://x"}, "api must be"), ({"hints": ["no-such"]}, "no hint matches")])
+    ({"api": "http://x"}, "api must be"), ({"hints": ["no-such"]}, "no hint matches"),
+    # the key goes to this address: only the provider's own host (cross-model review 2026-12-05)
+    ({"api": "https://api.groq.com.evil.example/openai/v1"}, "api must be"),
+    ({"api": "https://api.groq.com@evil.example/openai/v1"}, "api must be"),
+    ({"api": "https://api.groq.com:8443/openai/v1"}, "api must be"),
+    ({"free_models": ["openai/gpt-oss-20b\n"]}, "free_models")])
 def test_a_list_without_free_models_is_refused(cs, broken, why):
     doc = json.loads((ROOT / "lib" / "free-ai.json").read_text(encoding="utf-8"))
     for pr in doc["providers"]:
         if pr["id"] == "groq":
             pr.update(broken)
     assert any(why in p for p in cs.free_ai_problems(doc))
+
+
+def test_a_provider_the_money_guard_does_not_cover_is_refused(cs):
+    """A new provider in the list would leave OpenCode's own provider of that name, with its paid models, live."""
+    doc = json.loads((ROOT / "lib" / "free-ai.json").read_text(encoding="utf-8"))
+    extra = dict(next(pr for pr in doc["providers"] if pr["id"] == "groq"), id="cerebras")
+    doc["providers"].append(extra)
+    assert any("money guard" in p for p in cs.free_ai_problems(doc))
 
 
 @pytest.mark.parametrize("version", ["opencode v2.4.4", "1.19.6"])
