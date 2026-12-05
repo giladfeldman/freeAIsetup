@@ -139,6 +139,7 @@ Open work for this project, one line per item: severity, urgency, value, size, t
 ## Public repo hygiene
 
 - [x] [LOW · later · val:low · S · sonnet-medium] TODO wording named internal tooling (reworded) (src: TODO.md) ^d-7b87a7 (fixed 2026-11-12: TODO.md d-d2924e and d-d5916d reworded without internal paths/tooling; git grep for main checkout/session notes/.claude/skills finds only this item's own title, 2026-11-12)
+- [ ] [LOW · later · val:low · S · sonnet-medium] Reword TODO.md lines that name the maintainer's release pipeline (public repo) (src: review 2026-12-05 attempt 5 finding 6: TODO.md:42) ^d-9a7e50
 
 ## Release and deploy
 
@@ -287,3 +288,12 @@ Open work for this project, one line per item: severity, urgency, value, size, t
 ## Mac and Linux setup
 
 - [ ] [LOW · later · val:low · S · sonnet-medium] setup-mac.sh add_path creates ~/.bash_profile when missing; a login bash then skips ~/.profile (on Linux/Codespace that file sources ~/.bashrc). Only append to files that exist, or create ~/.bash_profile that sources ~/.profile (src: setup-mac.sh add_path) ^d-9aba29
+
+## Free models
+
+- [ ] [MED · soon · val:high · S · sonnet-medium] Refuse a free-AI list whose withdrawn/EU entries leave no OpenCode free model (short stems like h-free match every model by substring) (src: review 2026-12-05 attempt 5 finding 3: lib/course_setup.py free_ai_problems / free_model_candidates) ^d-11df3c
+- [ ] [LOW · later · val:med · S · sonnet-medium] Pin key_page hosts and refuse '{' in provider names of free-ai.json; type-check the OpenRouter key-exchange reply (src: review 2026-12-05 attempt 5 finding 4: lib/course_setup.py:132-136, :755) ^d-a1ee8d
+
+## Codespace start page
+
+- [ ] [LOW · later · val:med · S · sonnet-medium] Start page and add-on: treat undecodable or null status files as empty (too_old, opencode password: except ValueError too; free-ai-switch.js state null) (src: review 2026-12-05 attempt 5 findings 1,2,5: .devcontainer/startpage/server.py:65,166; course-kit/.opencode/plugins/free-ai-switch.js:124) ^d-77562c
