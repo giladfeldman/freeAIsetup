@@ -17,6 +17,7 @@ g() { git -c user.name=t -c user.email=t@t -c init.defaultBranch=main "$@" >/dev
 
 g init --bare "$T/origin.git"
 g clone "$T/origin.git" "$T/seed"; mkdir -p "$T/seed/.devcontainer"; cp "$ROOT/.devcontainer/start.sh" "$T/seed/.devcontainer/"
+cp "$ROOT/.devcontainer/devcontainer-lock.json" "$T/seed/.devcontainer/"
 echo "readme" > "$T/seed/README.md"; g -C "$T/seed" add -A; g -C "$T/seed" commit -m one; g -C "$T/seed" push origin HEAD:main
 g clone "$T/origin.git" "$T/cs"                                          # the Codespace, made on release day
 old="$(git -C "$T/cs" rev-parse HEAD)"
@@ -45,6 +46,31 @@ g -C "$T/cs" reset --hard "$old"; echo "my change" >> "$T/cs/README.md"
 run
 check "changed here: not updated, the change kept" '[ "$(git -C "$T/cs" rev-parse HEAD)" = "$old" ] && grep -q "my change" "$T/cs/README.md" && grep -q "was not updated" "$T/log"'
 check "changed here: the start continues to the end" 'grep -q "^port 4000" "$T/log"'
+
+# 3b. a new Codespace: GitHub's build drops the last line break of devcontainer-lock.json (real Codespace 2026-12-06,
+#     "was not updated" on every start). The copy is still updated, and the file is GitHub's version again.
+g -C "$T/cs" checkout -- README.md; g -C "$T/cs" reset --hard "$old"
+printf '%s' "$(cat "$T/cs/.devcontainer/devcontainer-lock.json")" > "$T/cs/.devcontainer/devcontainer-lock.json"
+git -C "$T/cs" diff --quiet HEAD -- || lockdirty=1
+check "build-rewritten lock file: the test copy really differs before the start" '[ "${lockdirty:-0}" = 1 ]'
+run
+check "build-rewritten lock file: the copy is still brought up to date" '[ "$(git -C "$T/cs" rev-parse HEAD)" = "$new" ] && grep -q "copy of the setup updated" "$T/log"'
+check "build-rewritten lock file: nothing is left changed" 'git -C "$T/cs" diff --quiet HEAD --'
+g -C "$T/cs" reset --hard "$old"
+
+# 3c. a Codespace made before this fix (its start.sh does not put the file back): the course-pack update that every start
+#     runs puts it back, so that start.sh updates the copy at the next start. Real update/update.sh, no update source.
+P="$T/pack"; mkdir -p "$P/update"; cp "$ROOT/update/update.sh" "$P/update/"; echo 1 > "$P/VERSION"
+upd() { env HOME="$T/home" MS_UPDATE_SOURCES="http://127.0.0.1:9/release/manifest.json|http://127.0.0.1:9/{P}" \
+          MS_UPDATE_NO_SETUP=1 MS_TEST_NO_JOBS=1 CODESPACE_VSCODE_FOLDER="$T/cs" "$@" bash "$P/update/update.sh" --auto >/dev/null 2>&1; }
+printf '%s' "$(cat "$T/cs/.devcontainer/devcontainer-lock.json")" > "$T/cs/.devcontainer/devcontainer-lock.json"
+upd CODESPACES=
+check "pack update on a computer (not a Codespace): the lock file is left as it is" '! git -C "$T/cs" diff --quiet HEAD --'
+upd CODESPACES=true
+check "pack update in a Codespace: the build-rewritten lock file is put back" 'git -C "$T/cs" diff --quiet HEAD --'
+echo "my change" >> "$T/cs/README.md"; upd CODESPACES=true
+check "pack update in a Codespace: a student's own change elsewhere is kept" 'grep -q "my change" "$T/cs/README.md"'
+g -C "$T/cs" checkout -- README.md
 
 # 4. GitHub cannot be reached: the old copy runs as before
 g -C "$T/cs" checkout -- README.md; mv "$T/origin.git" "$T/gone.git"

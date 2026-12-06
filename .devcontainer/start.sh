@@ -15,6 +15,12 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 # at most 20 s, and then the new start.sh runs once. Changes to devcontainer.json (tools, add-ons) still need a new
 # Codespace; the course pack itself is updated by update.sh below.
 REPO="$(cd "$HERE/.." && pwd)"
+# Files GitHub itself rewrites while building a Codespace are put back first: the build drops the last line break
+# of devcontainer-lock.json, which read as "changed here" and stopped every update (real Codespace 2026-12-06).
+# Students never edit these files, so nothing of theirs is lost.
+for f in .devcontainer/devcontainer-lock.json; do
+  git -C "$REPO" checkout -- "$f" 2>/dev/null
+done
 if [ -z "${MS_START_UPDATED:-}" ] && command -v git >/dev/null && git -C "$REPO" rev-parse --git-dir >/dev/null 2>&1 \
    && git -C "$REPO" diff --quiet HEAD -- 2>/dev/null; then
   before="$(git -C "$REPO" rev-parse HEAD)"

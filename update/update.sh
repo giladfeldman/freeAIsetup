@@ -52,6 +52,19 @@ if [ "$AUTO" = 1 ] && [ -z "${CODESPACES:-}" ]; then
   fi
   exit 0
 fi
+# A Codespace made before 2026-12-06 never updated its copy of this repository at start: GitHub's build rewrites
+# .devcontainer/devcontainer-lock.json, and that start.sh read the change as the student's own (real Codespace
+# 2026-12-06). Putting the file back here, in the course-pack update that every start runs, lets that start.sh update the
+# copy at the next start. Students never edit this file.
+if [ "$AUTO" = 1 ] && [ -n "${CODESPACES:-}" ]; then
+  for d in "${CODESPACE_VSCODE_FOLDER:-}" /workspaces/freeAIsetup; do
+    [ -n "$d" ] && [ -f "$d/.devcontainer/devcontainer-lock.json" ] || continue
+    git -C "$d" diff --quiet -- .devcontainer/devcontainer-lock.json 2>/dev/null && break
+    git -C "$d" checkout -- .devcontainer/devcontainer-lock.json 2>/dev/null \
+      && note "put back .devcontainer/devcontainer-lock.json, which the Codespace build rewrote, so the next start updates $d"
+    break
+  done
+fi
 run_setup() { # the student's own run (or a Codespace's start-up), so the setup does its whole job
   [ -n "${MS_UPDATE_NO_SETUP:-}" ] && { note "test mode: setup re-run skipped"; return 0; }
   local rc
