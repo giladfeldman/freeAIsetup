@@ -1,7 +1,7 @@
 """Bring lib/free-ai.json up to date with the free AIs the maintainer approved for the student pack.
 
   python tools/sync_free_ai.py            show what would change (nothing is written)
-  python tools/sync_free_ai.py --write    write lib/free-ai.json; it reaches students with the next signed release (/ship)
+  python tools/sync_free_ai.py --write    write lib/free-ai.json; it reaches students with the next signed release (/release)
 
 The approvals list is public and read-only (no token). Whatever it returns must pass the pack's own checks
 (lib/course_setup.free_ai_problems: never Anthropic, never a provider that needs a card, OpenRouter only :free, ...);
@@ -54,12 +54,12 @@ def main() -> int:
         if old.get(k) != new.get(k):
             print(f"changed: {k}")
     if not write:
-        print("run with --write to update lib/free-ai.json, then release it with /ship")
+        print("run with --write to update lib/free-ai.json, then release it with /release")
         return 2
     doc = {"version": new.get("version"), "updated": new.get("updated"),
            "source": "tools/sync_free_ai.py from the student-pack approvals list (its address stays off this public repo)", **{k: new.get(k) for k in KEEP if k in new}}
     FREE_AI_FILE.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
-    print(f"wrote {FREE_AI_FILE}; release it with /ship")
+    print(f"wrote {FREE_AI_FILE}; release it with /release")
     return 0
 
 

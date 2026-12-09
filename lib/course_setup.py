@@ -51,6 +51,14 @@ DEFAULT_MODEL_PREFERENCE = [
 EU_UNAVAILABLE = ["inkling-2-small-free", "crouton-alpha-free"]
 # listed by OpenCode but refused by its server ("Model is unavailable", 2026-11-29): never tried
 WITHDRAWN = ["tidepool-alpha-free"]
+# Shell commands in the course folder: run without asking (an "ask" prompt froze the keyboard in class, 2026-11-09),
+# but deleting files, admin rights and permission changes are refused. Free models ran shell commands in 12 of 20 edit
+# runs despite instructions (PolyU Hackathon 2 test 2026-12-03, d-e68c47). The same rules as the AI helper's folder
+# (setup-windows.ps1 Start-Doctor, setup-mac.sh start_doctor; tests/course-setup/test_course_permission.py keeps the
+# three equal); tests/opencode-canary.py checks with real OpenCode that such a rule refuses "rm".
+BASH_RULES = {"*": "allow", "rm *": "deny", "*rm -rf*": "deny", "sudo *": "deny", "chmod *": "deny", "chown *": "deny",
+              "dd *": "deny", "mkfs*": "deny", "diskutil *": "deny", "Remove-Item*": "deny", "del *": "deny",
+              "rd *": "deny", "rmdir *": "deny", "format *": "deny", "reg *": "deny", "Set-ExecutionPolicy*": "deny"}
 # how many free models the setup tests at most, and how long each may take: the setup must not hang on a busy day
 FREE_MODEL_TRIES = 4
 FREE_MODEL_TIMEOUT = 90
@@ -111,6 +119,9 @@ PROVIDER_API = {
 }
 # the only host each provider's key may be sent to; lib/free-ai.json cannot change these (free_ai_problems)
 API_HOSTS = {pid: urllib.parse.urlsplit(url).hostname for pid, url in PROVIDER_API.items()}
+# the only host each provider's key page may be on (the student is sent there to make a key): taken from the built-in
+# list above, which lib/free-ai.json cannot change (d-a1ee8d)
+KEY_PAGE_HOSTS = {pid: urllib.parse.urlsplit(url).hostname for pid, _n, url, _h in PROVIDERS}
 # providers whose address holds the student's own account ID (Cloudflare: .../accounts/<32 hex digits>/ai/v1), asked
 # for with the key and saved beside it; without it the provider is left out (its own provider stays switched off)
 ACCOUNT_PROVIDERS = ("cloudflare-workers-ai",)
@@ -127,8 +138,8 @@ def free_ai_problems(doc) -> list[str]:
     if not isinstance(doc, dict):
         return ["not a JSON object"]
     ids = re.compile(r"^[a-z0-9][a-z0-9.-]{0,40}$")
-    # an OpenCode free model id, never an empty or blank one: the withdrawn and EU lists are matched as parts of model
-    # names, and an empty entry matched every model, so no free model was offered (review 2026-12-05)
+    # an OpenCode free model id, never an empty or blank one (an empty entry once matched every model, review
+    # 2026-12-05); the withdrawn and EU lists name whole models (skipped_model, d-11df3c)
     oc_id = re.compile(r"[a-z0-9][\w.:/-]{0,79}-free")
     of = doc.get("opencode_free")
     if not isinstance(of, list) or not of or not all(isinstance(m, str) and oc_id.fullmatch(m) for m in of):
@@ -137,6 +148,10 @@ def free_ai_problems(doc) -> list[str]:
         lst = doc.get(key, [])
         if not isinstance(lst, list) or not all(isinstance(m, str) and oc_id.fullmatch(m) for m in lst):
             bad.append(f"{key} must be a list of OpenCode model ids ending in -free")
+    if not bad:   # the withdrawn and EU lists must leave the course at least one of its own free models (d-11df3c)
+        skip = set(doc.get("opencode_free_eu_unavailable", [])) | set(doc.get("opencode_free_withdrawn", []))
+        if all(m in skip for m in of):
+            bad.append("opencode_free has no model left once the withdrawn and EU-unavailable ones are taken out")
     provs = doc.get("providers")
     if not isinstance(provs, list):
         return bad + ["providers must be a list"]
@@ -149,10 +164,18 @@ def free_ai_problems(doc) -> list[str]:
             bad.append(f"{pid}: Anthropic/Claude is never offered")
         if "card" in str(pr.get("signup", "")).lower():
             bad.append(f"{pid}: a provider that needs a card is never offered")
-        if not str(pr.get("key_page", "")).startswith("https://"):
-            bad.append(f"{pid}: key_page must be an https address")
-        if "name" in pr and not (isinstance(pr["name"], str) and pr["name"].strip()):   # shown in messages: text only
-            bad.append(f"{pid}: name must be a text")
+        try:   # the student opens this page: only the provider's own host (d-a1ee8d)
+            kp = urllib.parse.urlsplit(str(pr.get("key_page", "")))
+            kp_ok = (kp.scheme == "https" and kp.hostname is not None and kp.hostname == KEY_PAGE_HOSTS.get(pid)
+                     and kp.port is None and kp.username is None and kp.password is None)
+        except ValueError:
+            kp_ok = False
+        if not kp_ok:
+            bad.append(f"{pid}: key_page must be an https address on {KEY_PAGE_HOSTS.get(pid, 'its own host')}")
+        # shown in messages and on the start page: plain text, never markup, braces or control characters (d-a1ee8d)
+        if "name" in pr and not (isinstance(pr["name"], str) and pr["name"].strip() and pr["name"].isprintable()
+                                 and not re.search(r"[{}<>]", pr["name"])):
+            bad.append(f"{pid}: name must be plain text")
         h = pr.get("hints")
         hints_ok = isinstance(h, list) and bool(h) and all(isinstance(x, str) and re.fullmatch(r"[\w.:/-]{1,80}", x)
                                                            for x in h)
@@ -344,11 +367,18 @@ def last_line(out: str) -> str:
     return lines[-1][:120] if lines else ""
 
 
+def skipped_model(m: str) -> bool:
+    """An OpenCode free model the setup never uses: EU-unavailable or withdrawn. The lists name whole models
+    ("tidepool-alpha-free"), compared exactly: a part of a name ("h-free") once matched every "...flash-free" model,
+    so no free model was tested at all (d-11df3c)."""
+    return m.removeprefix("opencode/") in EU_UNAVAILABLE + WITHDRAWN
+
+
 def free_model_candidates(listed: list[str]) -> list[str]:
     """OpenCode's free models in the order to test them: the pack's preference, then the rest as listed; never one
     that is EU-unavailable or withdrawn; at most FREE_MODEL_TRIES."""
     free = [m for m in listed if m.startswith("opencode/") and m.endswith("-free")
-            and not any(x in m for x in EU_UNAVAILABLE + WITHDRAWN)]
+            and not skipped_model(m)]
     ordered = [m for m in DEFAULT_MODEL_PREFERENCE if m in free] + [m for m in free if m not in DEFAULT_MODEL_PREFERENCE]
     return ordered[:FREE_MODEL_TRIES]
 
@@ -383,15 +413,23 @@ def is_free_model(m: str) -> bool:
     return False
 
 
-def pick(models: list[str], hints: list[str]) -> str | None:
+def picks(models: list[str], hints: list[str], n: int) -> list[str]:
+    """Up to n free models that match the hints, in the hints' order."""
     # every provider also lists paid models (OpenRouter, Groq, Google, NVIDIA): only ever use the free ones, never fall
     # back to another model
     models = [m for m in models if is_free_model(m)]
+    out = []
     for h in hints:
         for m in models:
-            if h in m:
-                return m
-    return None   # never an arbitrary model from the catalogue: it could be a paid one (consult, Sol, 2026-11-10)
+            if h in m and m not in out:
+                out.append(m)
+    # never an arbitrary model from the catalogue: it could be a paid one (consult, Sol, 2026-11-10)
+    return out[:n]
+
+
+def pick(models: list[str], hints: list[str]) -> str | None:
+    found = picks(models, hints, 1)
+    return found[0] if found else None
 
 
 def catalog_id(pid: str) -> str:
@@ -480,6 +518,22 @@ def money_guard(key_ref: str | None, free: dict[str, dict]) -> dict:
 def v2_disabled_providers() -> list[str]:
     """The providers the course folder switches off with "disabled_providers" on OpenCode 2 (see GUARDED_PROVIDERS)."""
     return list(DISABLED_PROVIDERS) + list(GUARDED_PROVIDERS)
+
+
+def provider_lists(cfg: dict, major: int) -> dict:
+    """Set the providers OpenCode may use in the course folder (OpenCode 1.19 and newer), on the settings write_config
+    is about to write:
+    - "disabled_providers": the ones switched off by name (GitHub Copilot; on OpenCode 2 also GUARDED_PROVIDERS);
+    - "enabled_providers": the ONLY ones OpenCode may use at all: its own free models ("opencode") and the course's
+      providers in these settings (OpenCode 2: our "<id>-free" providers; 1.x: the providers with a course key and their
+      whitelist). Any other provider OpenCode knows (Anthropic, OpenAI, DeepSeek, ...) would otherwise show its paid
+      models from a student's own key in an environment variable, an OpenCode sign-in or their settings (d-5ac597,
+      tests/course-setup/test_v2_allow_list.py). On 1.x it also hides a guarded provider whose key comes only from the
+      environment and so has no whitelist (d-d55c21)."""
+    cfg["disabled_providers"] = v2_disabled_providers() if major >= 2 else list(DISABLED_PROVIDERS)
+    ours = cfg.get("providers") if major >= 2 else cfg.get("provider")
+    cfg["enabled_providers"] = ["opencode"] + sorted(p for p in (ours or {}) if p not in cfg["disabled_providers"])
+    return cfg
 
 
 def free_entry() -> dict:
@@ -687,7 +741,7 @@ def previous_free_model(course: pathlib.Path, listed: list[str]) -> str | None:
         return None
     if not isinstance(m, str) or not m.startswith("opencode/") or not m.endswith("-free"):
         return None
-    if any(x in m for x in EU_UNAVAILABLE + WITHDRAWN) or (listed and m not in listed):
+    if skipped_model(m) or (listed and m not in listed):
         return None
     return m
 
@@ -713,6 +767,7 @@ def write_config(course: pathlib.Path, log=print) -> pathlib.Path:
     cfg.update({
         "instructions": ["AGENTS.md"],
         "share": "disabled",
+        "permission": {"bash": dict(BASH_RULES)},
         # no "autoupdate": OpenCode updates itself (owner decision 2026-11-29); OpenCode 2 reads that setting only from
         # the student's global settings, see set_global_update
         "mcp": {name: {"type": "local", "command": cmd, "enabled": False}
@@ -752,7 +807,7 @@ def write_config(course: pathlib.Path, log=print) -> pathlib.Path:
     # removes both; OpenCode 2.4 accepts it without a warning. Not given to OpenCode before 1.19 (untested there).
     # OpenCode 2 also gets the providers that list paid models (v2_disabled_providers, d-d6c1f0).
     if not oc_refuses_new_keys():
-        cfg["disabled_providers"] = v2_disabled_providers() if oc_major() >= 2 else list(DISABLED_PROVIDERS)
+        provider_lists(cfg, oc_major())
     target = course / "opencode.json"
     if target.exists():
         shutil.copyfile(target, target.with_suffix(".json.bak"))
@@ -825,7 +880,11 @@ def openrouter_exchange(code: str, verifier: str) -> str:
     req = urllib.request.Request(OPENROUTER_EXCHANGE, data=body, method="POST",
                                  headers={"Content-Type": "application/json", "User-Agent": "MetaScience-setup"})
     with urllib.request.urlopen(req, timeout=60) as r:
-        return str(json.load(r).get("key") or "")
+        reply = json.load(r)
+    # the key only when the reply holds one: a text without spaces or control characters, never str() of whatever
+    # came back (a number or a list was saved as the key, d-a1ee8d)
+    key = reply.get("key") if isinstance(reply, dict) else None
+    return key if isinstance(key, str) and key.isprintable() and key and not any(c.isspace() for c in key) else ""
 
 
 def openrouter_connect(wait_s: int = 600) -> str:
@@ -1036,6 +1095,36 @@ def written_models(course: pathlib.Path, cid: str, record=None) -> list[str]:
     return out
 
 
+# OpenCode free models with their own daily count, apart from the count the other free models share per internet
+# address (d-01bb85; opencode.ai/docs/zen, read 2026-12-10: "with its own daily request limit. Its provider does not use
+# your data for model training"). The key test adds one that OpenCode lists and that answers as the LAST backup, after
+# the student's own accounts: on a class network its count is shared too, an own account's is not.
+OWN_LIMIT_FREE = {"opencode/subq-savant-1.4-free": "SubQ Savant 1.4 (OpenCode free model with its own daily limit)"}
+# how many free models of one provider the key test tries before saying the key did not answer (d-ea7e4c)
+KEY_MODEL_TRIES = 3
+
+
+def key_refused(out: str, pid: str, name: str) -> str | None:
+    """Why a saved key cannot answer, when the answer is about the key, the account or the network (so another model of
+    the same provider will not answer either); None when it may be the model (busy, withdrawn)."""
+    low = ANSI.sub("", out).lower()
+    keys_cmd = "install-windows.cmd -Keys" if IS_WIN else "bash setup-mac.sh --keys"
+    others = ", ".join(n for p, n, _u, _h in PROVIDERS if p != pid)
+    if pid == "openrouter" and ("data policy" in low or "no endpoints found" in low):
+        return "OpenRouter blocks free models for this account: open https://openrouter.ai/settings/privacy and allow free models"
+    if REFUSED_403.search(low) or any(w in low for w in REGION_SAYS):
+        # a refused network, not a wrong key (Groq answers 403 to Hong Kong, 401 to a bad key)
+        return (f"{name} is not available in your region or on this network (it refused the connection: "
+                f"403 Forbidden); use another free service instead ({others}): {keys_cmd}")
+    if re.search(r"\b401\b", low) or "invalid" in low or "unauthorized" in low or "user not found" in low:
+        return "the key was not accepted; run the key step again and connect or paste a new key"
+    if any(w in low for w in NET_FAIL_SAYS):
+        # not a busy service: nothing answered. A dead proxy is named (production log 2026-11-30, 127.0.0.1:7890)
+        return f"saved but {name} could not be reached" + (
+            dead_proxy_note() or "; check the internet connection, VPN or proxy, then run the check again")
+    return None
+
+
 def test_keys(course: pathlib.Path, t: "Table", record) -> list[dict]:
     """Test each saved free key with one short question; write the backup list the course add-on switches to."""
     backups = []   # free models from the student's own accounts that answered: the add-on switches to these
@@ -1047,8 +1136,8 @@ def test_keys(course: pathlib.Path, t: "Table", record) -> list[dict]:
                   "and paste both (optional: the built-in free models still work)")
             continue
         listed = written_models(course, catalog_id(pid), record) or list_models(catalog_id(pid), course, record)
-        model = pick(listed, hints)
-        if not model:
+        tries = picks(listed, hints, KEY_MODEL_TRIES)
+        if not tries:
             # an optional key never turns the setup red (class 2026-11-09; student report 2026-11-12)
             keys_cmd = "install-windows.cmd -Keys" if IS_WIN else "bash setup-mac.sh --keys"
             why = (f"OpenCode shows no models for it yet; the built-in free models still work. Later, run: {keys_cmd}"
@@ -1056,39 +1145,43 @@ def test_keys(course: pathlib.Path, t: "Table", record) -> list[dict]:
                    f"OpenCode lists {len(listed)} models for it but none of the free ones the course uses; see the log")
             t.add("WARN", f"Key: {name}", why)
             continue
-        code, out = sh(oc(["run"], ["-m", model, PONG_PROMPT]), cwd=course, timeout=180)
-        record(f"key {pid}", code, out)
+        # the next free model when one does not answer: on OpenCode 2 the "<id>-free" providers list the course
+        # settings as written, so a withdrawn or busy first choice made a good key look broken (d-ea7e4c)
+        for model in tries:
+            code, out = sh(oc(["run"], ["-m", model, PONG_PROMPT]), cwd=course, timeout=180)
+            record(f"key {pid} {model}", code, out)
+            why = None if answered_pong(out) else key_refused(out, pid, name)
+            if answered_pong(out) or why:
+                break   # an answer, or a refusal about the key or the network: another model cannot help
         # optional keys never turn the setup red: a key that does not answer is a warning (class 2026-11-09)
         if answered_pong(out):
             t.add("OK", f"Key: {name}", f"answered ({model})")
             prov, _, mid = model.partition("/")
             backups.append({"providerID": prov, "modelID": mid, "name": f"{name}: {mid}", "free": True})
         else:
-            low = ANSI.sub("", out).lower()
-            keys_cmd = "install-windows.cmd -Keys" if IS_WIN else "bash setup-mac.sh --keys"
-            others = ", ".join(n for p, n, _u, _h in PROVIDERS if p != pid)
-            if pid == "openrouter" and ("data policy" in low or "no endpoints found" in low):
-                why = "OpenRouter blocks free models for this account: open https://openrouter.ai/settings/privacy and allow free models"
-            elif REFUSED_403.search(low) or any(w in low for w in REGION_SAYS):
-                # a refused network, not a wrong key (Groq answers 403 to Hong Kong, 401 to a bad key)
-                why = (f"{name} is not available in your region or on this network (it refused the connection: "
-                       f"403 Forbidden); use another free service instead ({others}): {keys_cmd}")
-            elif re.search(r"\b401\b", low) or "invalid" in low or "unauthorized" in low or "user not found" in low:
-                why = "the key was not accepted; run the key step again and connect or paste a new key"
-            elif any(w in low for w in NET_FAIL_SAYS):
-                # not a busy service: nothing answered. A dead proxy is named (production log 2026-11-30, 127.0.0.1:7890)
-                why = f"saved but {name} could not be reached" + (
-                    dead_proxy_note() or "; check the internet connection, VPN or proxy, then run the check again")
-            else:
-                why = "saved but did not answer (the service may be busy); see the log"
-            t.add("WARN", f"Key: {name}", why)
+            t.add("WARN", f"Key: {name}", why or (f"saved but did not answer (the service may be busy; "
+                                                 f"{len(tries)} free model(s) tried); see the log"))
+
+    own_listed = None
+    for m, label in OWN_LIMIT_FREE.items():
+        if skipped_model(m):
+            continue
+        if own_listed is None:
+            own_listed = list_models("opencode", course, record)
+        if m not in own_listed:
+            continue
+        code, out = sh(oc(["run"], ["-m", m, PONG_PROMPT]), cwd=course, timeout=180)
+        record(f"own-limit {m}", code, out)
+        if answered_pong(out):
+            prov, _, mid = m.partition("/")
+            backups.append({"providerID": prov, "modelID": mid, "name": label, "free": True, "own_limit": True})
 
     try:   # written every check, so a key that stopped working (or was removed) leaves the list
         FALLBACK_FILE.parent.mkdir(parents=True, exist_ok=True)
         FALLBACK_FILE.write_text(json.dumps(backups, indent=1), encoding="utf-8")
     except OSError as e:
         record("write backup list", 1, str(e))
-    if backups:
+    if any(not b.get("own_limit") for b in backups):   # an own account: its count is not shared with the class
         t.add("OK", "Automatic AI switch", f"when the built-in free models are used up: {backups[0]['name']}"
               + (f" (+{len(backups) - 1} more)" if len(backups) > 1 else ""))
     else:

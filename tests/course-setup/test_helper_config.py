@@ -89,9 +89,13 @@ def test_helper_switches_off_paid_providers_and_copilot(system):
         denied = {p["resource"] for p in cfg["policies"] if p["action"] == "provider.use" and p["effect"] == "deny"}
         assert denied == set(cs.GUARDED_PROVIDERS), (v, denied)
         assert cfg["disabled_providers"] == ["github-copilot", *cs.GUARDED_PROVIDERS], v
+        # only OpenCode's own free models: any other provider (Anthropic, OpenAI, ...) from a student's own key stays
+        # out of the helper as of the course folder (d-5ac597)
+        assert cfg["enabled_providers"] == ["opencode"], v
         assert cfg["model"] == "opencode/x-free" and cfg["permission"]["bash"]["rm *"] == "deny"
     cfg = WRITERS[system](old)
-    assert "policies" not in cfg and "disabled_providers" not in cfg and cfg["model"] == "opencode/x-free"
+    assert "policies" not in cfg and "disabled_providers" not in cfg and "enabled_providers" not in cfg
+    assert cfg["model"] == "opencode/x-free"
 
 
 def binaries() -> list[pathlib.Path]:
@@ -155,11 +159,21 @@ def test_real_opencode_hides_copilot_in_the_helper_folder(binary, tmp_path):
                GITHUB_TOKEN="ghp_test_not_a_real_token", COPILOT_GITHUB_TOKEN="ghp_test_not_a_real_token",
                GH_TOKEN="ghp_test_not_a_real_token")
     said = {}
-    for name, c in (("control", {k: val for k, val in cfg.items() if k != "disabled_providers"}), ("helper", cfg)):
+    # the control has neither switch-off: the block list (disabled_providers) nor the allow list (enabled_providers,
+    # d-5ac597), either of which hides Copilot
+    control = {k: val for k, val in cfg.items() if k not in ("disabled_providers", "enabled_providers")}
+    for name, c in (("control", control), ("helper", cfg)):
         d = tmp_path / name
         d.mkdir()
         (d / "opencode.json").write_text(json.dumps(c), encoding="utf-8")
         said[name] = server_providers(binary, d, env)
+    # under load OpenCode 1.19.6 sometimes cannot read its model catalogue and then offers no Copilot at all: the
+    # control gets up to three tries before it counts as "proves nothing" (d-e72c0b: 1 of 1 in a full queue run,
+    # 18 of 18 alone)
+    for _retry in range(2):
+        if m.group(1) != "1" or ("github-copilot" in said["control"] and "ghp_test" in said["control"]):
+            break
+        said["control"] = server_providers(binary, tmp_path / "control", env)
     shown = {k: ("github-copilot" in t, "ghp_test" in t) for k, t in said.items()}
     print(f"\n  OpenCode {v}: (Copilot offered, token shown) without the switch-off {shown['control']}, "
           f"helper folder {shown['helper']}")

@@ -17,6 +17,8 @@ Follow these rules in every session.
    `analysis/` folder, never typed by hand or computed "in your head".
 7. Save every coding result to a CSV file in `data/`, one row per article or claim.
 8. Do not overwrite the student's files without asking. Write new versions instead.
+   Deleting files (rm, del, Remove-Item), admin commands (sudo) and permission changes are
+   blocked in this folder: when a step needs one, tell the student what to delete and let them do it.
 
 ## Transparency
 9. At the end of each task, append a short entry to `log/ai-log.md`: date, what the student
@@ -48,3 +50,7 @@ Follow these rules in every session.
 16. Before each command that creates, publishes or deletes something online, say what it will
     do and wait for the student's yes. Never publish participant data, keys or passwords;
     keep keys in the service's own settings, never in the code.
+17. Before the first commit you publish (after `gh auth login`), set git's e-mail to the student's
+    private GitHub address, or Vercel's free plan refuses the deploy ("GitHub couldn't verify an account
+    for the commit"). The same command works in PowerShell and in bash:
+    `git config --global user.email "$(gh api user --jq '.id')+$(gh api user --jq '.login')@users.noreply.github.com"`

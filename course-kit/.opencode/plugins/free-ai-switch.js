@@ -1,6 +1,8 @@
 // MetaScience course: switch to your own free AI account when OpenCode's free models are used up.
 //
-// OpenCode's built-in free models count usage per internet address (one shared count for all of them, per day).
+// OpenCode's built-in free models count usage per internet address and per UTC day (OpenCode's server code, zen
+// ipRateLimiter: one shared count for the default free models, a count of its own for a model with its own limit;
+// a new address gets twice the daily count in its first week; the count starts again at 00:00 UTC).
 // On a shared address (a GitHub Codespace, a big office network) that count is often used up early, and OpenCode then
 // stops with "Free usage limit reached ... subscribe to OpenCode Go". This add-on notices that refusal and continues
 // the same request with a free model from the student's own free account (OpenRouter, Groq, ...), saying so in the chat.
@@ -46,7 +48,8 @@ function nextUtcMidnight(now) {
   return Math.ceil((now + 1) / 86_400_000) * 86_400_000
 }
 
-// only entries the setup tested, marked free, and not from OpenCode's own (address-counted) free models
+// only entries the setup tested, marked free, and not from OpenCode's own (address-counted) free models, except one
+// with its own daily count (own_limit, d-01bb85: the setup puts it last, after the student's own accounts)
 function fallbacks() {
   const list = readJSON(FALLBACK_FILE, [])
   return (Array.isArray(list) ? list : []).filter(
@@ -55,7 +58,7 @@ function fallbacks() {
       m.free === true &&
       typeof m.providerID === "string" &&
       typeof m.modelID === "string" &&
-      m.providerID !== "opencode" &&
+      (m.providerID !== "opencode" || (m.own_limit === true && m.modelID.endsWith("-free"))) &&
       !/anthropic|claude/i.test(m.providerID + "/" + m.modelID) &&
       // every OpenRouter provider ("openrouter" on OpenCode 1, the setup's "openrouter-free" on OpenCode 2): only ":free"
       (!/^openrouter/i.test(m.providerID) || m.modelID.endsWith(":free")),
@@ -110,7 +113,9 @@ export default {
 
 async function register(ctx) {
   {
+    // another program may have left the file as JSON null, a number or a list: read as "nothing known" (d-77562c)
     let state = readJSON(STATE_FILE, {})
+    if (!state || typeof state !== "object" || Array.isArray(state)) state = {}
     const switching = new Set() // sessions being moved right now
     // session -> the built-in free model it was moved away from (to move it back later). Kept in the add-on's own
     // OpenCode storage: a chat keeps its model across restarts, so the list must survive them too
@@ -171,7 +176,8 @@ async function register(ctx) {
         const until = new Date(state.limitedUntil || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
         const text =
           `[Automatic note from the course setup] ${reason}. ` +
-          `Continuing with ${to.name || to.providerID + "/" + to.modelID} from your own free account ` +
+          `Continuing with ${to.name || to.providerID + "/" + to.modelID}` +
+          (to.own_limit ? ", a free OpenCode model with its own daily limit " : " from your own free account ") +
           `(free, no payment). The built-in free models are tried again after ${until}. ` +
           `Never press "Subscribe": the course needs no payment. Please continue with my last request.`
         // "queue": delivered once the refused turn has ended, and it starts the next turn on the backup
@@ -189,7 +195,18 @@ async function register(ctx) {
     await ctx.session.hook("retry", (event) => {
       const text = errorText(event.error)
       const model = event.model || {}
-      if (event.error && (event.error.type === "provider.free-limit" || FREE_LIMIT.test(text))) {
+      const freeLimit = event.error && (event.error.type === "provider.free-limit" || FREE_LIMIT.test(text))
+      // a backup out of free requests (its own count, d-01bb85, or the student's account): mark it used up until
+      // tomorrow and take the next one; the wait for the built-in models is not started again
+      if (model.providerID && isBackup(model) && (freeLimit || (BACKUP_LIMIT.test(text) && (event.attempt || 0) >= 2))) {
+        event.decision = { retry: false }
+        const now = Date.now()
+        save({ exhausted: { ...(state.exhausted || {}), [key(model.providerID, model.id)]: nextUtcMidnight(now) } })
+        const used = fallbacks().find((m) => m.providerID === model.providerID && m.modelID === model.id) || {}
+        setTimeout(() => moveOn(event.sessionID, `${used.name || model.id} has no free requests left today`, model), 0)
+        return
+      }
+      if (freeLimit) {
         event.decision = { retry: false }
         const now = Date.now()
         save({ limitedUntil: Math.min(nextUtcMidnight(now), now + RECHECK_MS), limitedSince: new Date(now).toISOString() })
@@ -197,20 +214,14 @@ async function register(ctx) {
         setTimeout(() => moveOn(event.sessionID, "OpenCode's built-in free models are used up on this internet connection", model), 0)
         return
       }
-      // the backup itself is out of free requests: mark it used up until tomorrow and take the next one
-      if (model.providerID && isBackup(model) && BACKUP_LIMIT.test(text) && (event.attempt || 0) >= 2) {
-        event.decision = { retry: false }
-        const now = Date.now()
-        save({ exhausted: { ...(state.exhausted || {}), [key(model.providerID, model.id)]: nextUtcMidnight(now) } })
-        const used = fallbacks().find((m) => m.providerID === model.providerID && m.modelID === model.id) || {}
-        setTimeout(() => moveOn(event.sessionID, `${used.name || model.id} has no free requests left today`, model), 0)
-      }
     })
 
-    // a new chat's title: OpenCode asks the small model (a built-in free one) for it; while those are used up the
-    // request would only be refused, so the title is made from the first words of the message instead
+    // a new chat's title: OpenCode would ask the small model (a built-in free one) for it, one request of the shared
+    // free count per chat (a two-message chat made 3 requests, 2 answers and 1 title: OpenCode 2.4.6, 2026-12-10,
+    // d-1bdb4e), and while those are used up the request would only be refused. The title is always made from the first
+    // words of the message instead.
     await ctx.session.hook("title", (event) => {
-      if (!event.model || event.model.providerID !== "opencode" || !limited()) return
+      if (!event.model || event.model.providerID !== "opencode") return
       const user = (event.messages || []).find((m) => m && m.role === "user")
       const content = user ? user.content : ""
       const text = typeof content === "string" ? content
@@ -227,7 +238,8 @@ async function register(ctx) {
       try {
         const m = await currentModel(sessionID)
         if (!m) return
-        if (m.providerID === "opencode" && limited()) {
+        const backup = isBackup(m)
+        if (m.providerID === "opencode" && !backup && limited()) {
           const to = pick()
           if (!to) return
           if (!moved.has(sessionID)) {
@@ -236,10 +248,10 @@ async function register(ctx) {
           }
           await switchTo(sessionID, to.providerID, to.modelID)
           save({ lastEvent: `new message sent to ${to.name || to.modelID} (built-in free models used up)`, using: to })
-        } else if (m.providerID !== "opencode" && exhausted(m.providerID, m.id)) {
+        } else if (backup && exhausted(m.providerID, m.id)) {
           const to = pick()
           if (to) await switchTo(sessionID, to.providerID, to.modelID)
-        } else if (m.providerID !== "opencode" && !limited() && moved.has(sessionID)) {
+        } else if ((m.providerID !== "opencode" || backup) && !limited() && moved.has(sessionID)) {
           const back = moved.get(sessionID)
           moved.delete(sessionID)
           await rememberMoved()

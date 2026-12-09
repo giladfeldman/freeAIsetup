@@ -58,6 +58,12 @@ try {
   # a short English name is left in ordinary words (the rule); a short one with other letters is not
   $env:USERNAME = 'bob'; $env:COMPUTERNAME = 'PC'; $env:USERPROFILE = 'C:\Users\bob'
   Check 'a 3-letter English name is left inside ordinary words' ((Scrub-Text 'bobsled ran') -eq 'bobsled ran') (Scrub-Text 'bobsled ran')
+  # a Cloudflare account ID (the course settings' Workers AI address, so an OpenCode error line) is never sent (d-97f294)
+  $acct = '0123456789abcdef0123456789abcdef'
+  foreach ($fn in 'Scrub-Text', 'Scrub', 'Remove-Names') {
+    $out = & $fn "Error: https://api.cloudflare.com/client/v4/accounts/$acct/ai/v1/chat/completions failed"
+    Check "$fn hides a Cloudflare account ID" (-not $out.Contains($acct) -and $out.Contains('accounts/<account>/ai')) $out
+  }
   $env:USERNAME = $cn3
   Check 'Scrub still cuts a result line to 200 characters' ((Scrub ('x' * 300)).Length -eq 200)
 } finally { $env:USERNAME = $saved.u; $env:COMPUTERNAME = $saved.c; $env:USERPROFILE = $saved.p }

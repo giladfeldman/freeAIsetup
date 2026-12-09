@@ -68,6 +68,7 @@
     # also a login inside an address (a proxy's user:password@), any e-mail address, and another account's folder
     $t = $t -replace '://[^/\s:@]+(:[^/\s@]*)?@', '://<login>@'
     $t = $t -replace '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}', '<e-mail>'
+    $t = $t -replace '(?i)/accounts/[0-9a-f]{32}', '/accounts/<account>'   # a Cloudflare account ID (d-97f294)
     $t = $t -replace '(?i)\b([A-Z]:\\Users\\)(?:[^\\\s''"<>:]+(?: [^\\\s''"<>:]+){0,3}(?=\\)|[^\\\s''"]+)', '$1<name>'
     $t = $t -replace '(?i)\b([A-Z]:\\\\Users\\\\)(?:[^\\\s''"<>:]+(?: [^\\\s''"<>:]+){0,3}(?=\\\\)|[^\\\s''"]+)', '$1<name>'
     $t = $t -replace '/(Users|home)/(?:[^/\s''"<>:]+(?: [^/\s''"<>:]+){0,3}(?=/)|[^/\s''"]+)', '/$1/<name>'

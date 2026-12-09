@@ -171,7 +171,7 @@ To re-run only the check:
 3. Choose **Add project** (older versions: **Open folder**) and select the **MetaScience** folder in your home folder:
    - **Windows:** `C:\Users\<your name>\MetaScience`
    - **Mac:** your home folder → `MetaScience`
-4. The model shown at the bottom should be a free one: it has a **Free** label (older versions: its name ends in **`-free`**). If not, click the model name and choose **GLM 5.3 Flash Free**.
+4. The model shown at the bottom should be a free one: it has a **Free** label (older versions: its name ends in **`-free`**). If not, click the model name and choose **DeepSeek V4.1 Flash** (with the **Free** label).
    - ✋ **OpenCode asks before it changes a file or runs a command.** To let it work without asking each time, open **Settings → Preferences** and switch on auto-accept. Only do this inside the MetaScience folder.
 5. Try your first task. Type:
 
@@ -181,22 +181,31 @@ To re-run only the check:
 
    > Write an R script in analysis/ that reads check/out/extract.csv and prints it as a table. Run it and show me the output.
 
-**When the free models are busy.** The built-in free models have a daily limit per internet address. When you
-see *"Free usage limit reached"* (or the AI stops answering), switch the model (click the model name at the bottom), in
-this order, and try again:
+**When the free models are busy.** The built-in free models have a daily limit per internet address: everyone on the
+same Wi-Fi shares one count, and it starts again at midnight UTC (01:00 in Central Europe, 08:00 in Hong Kong). When
+you see *"Free usage limit reached"* (or the AI stops answering), switch the model (click the model name at the
+bottom), in this order, and try again:
 
-1. **GLM 5.3 Flash Free** (the default)
-2. **DeepSeek V4.1 Flash Free**
-3. any other model with the **Free** label (in a class test on 2026-11-08, when the first two were used up, an
-   NVIDIA Nemotron free model still answered)
-4. an **OpenRouter** model ending in `:free`, after connecting the free OpenRouter account (Part 3)
+1. **DeepSeek V4.1 Flash** (the usual default; every model in this list has the **Free** label)
+2. **MiMo V2.6 Flash**
+3. **SubQ Savant 1.4** (with the **Free** label): it has a daily count of its own, so it often still answers when
+   the first two are used up. The setup adds it to the automatic switch below.
+4. any other model with the **Free** label: some have a daily count of their own (in a class test on 2026-11-08, when
+   the first two were used up, an NVIDIA Nemotron free model still answered). Note: OpenCode says some of its free
+   models may use what you type to improve the model (SubQ Savant, DeepSeek and Hy4 do not). Do not paste personal
+   or confidential data into a chat with a free model. A few free models (for example Tinsel Alpha) are offered only
+   in some regions.
+5. an **OpenRouter** model ending in `:free`, after connecting the free OpenRouter account (Part 3); its count is
+   per account, not per internet address
 
-The limit resets after a while (usually the next day). A phone hotspot gives you a different internet address.
+A phone hotspot gives you a different internet address. In a class, connect a free account (Part 3) before the
+session: then the switch below happens by itself.
 
 **Automatic switch.** After you have connected a free account (Part 3, OpenRouter is the quickest), OpenCode notices
 when the built-in free use is used up and switches the chat by itself to a free model on your own account (OpenRouter
 `:free`, Groq, Google, NVIDIA, Requesty, Z.ai or Cloudflare Workers AI, whichever you connected; the first one in this
-order that still has free use left). It shows a short note in the chat when it does. If you
+order that still has free use left; SubQ Savant 1.4 comes last, and it is used even when you connected no account,
+if the check found it answering). It shows a short note in the chat when it does. If you
 see a **Subscribe** button, do **not** press it: everything in this course is free. In a Codespace, the **Start
 page** (the first link on the **Start here** page the Codespace opens with; or the PORTS tab, globe next to "Start
 page") has a **Connect OpenRouter** button and a **Restart OpenCode** button for this.
@@ -325,6 +334,15 @@ it is outside the EU.
 
 **Ask the AI**, for example: *"Put this tool online as a website on Vercel, with a Neon database in Frankfurt. Explain
 each step before you do it."* Never publish personal data of participants.
+
+**Your git e-mail.** Vercel's free plan refuses to publish a change whose e-mail is not on your GitHub account
+(it says *"GitHub couldn't verify an account for the commit"*). The AI sets it for you; to do it yourself, after
+`gh auth login` run this once (the same line works in PowerShell and in the Mac Terminal). It uses your private
+GitHub address (a number, a plus and your GitHub name, at users.noreply.github.com), so your real e-mail stays private:
+
+```
+git config --global user.email "$(gh api user --jq '.id')+$(gh api user --jq '.login')@users.noreply.github.com"
+```
 
 # Part 7 — Optional: use your ChatGPT or Claude plan
 

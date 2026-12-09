@@ -1598,9 +1598,13 @@ function Free-Model {
   if ($m) { return $m }
   if ($rc -eq 1) { Log 'no free model answered the test; OpenCode chooses its own'; return $null }   # tested: none answered
   # no uv, or a helper without that command: the first free OpenCode model, except those that do not answer in the
-  # EU (lib\free-ai.json) and glm-5.3-flash-free (removed by OpenCode)
+  # EU and those OpenCode withdrew (both lists in lib\free-ai.json; glm-5.3-flash-free also when the file is missing),
+  # each by its whole name (d-11df3c)
   $skip = @('glm-5.3-flash-free')
-  try { $skip += @((Get-Content -LiteralPath (Join-Path $ScriptDir 'lib\free-ai.json') -Raw -Encoding UTF8 | ConvertFrom-Json).opencode_free_eu_unavailable) } catch {}
+  try {
+    $doc = Get-Content -LiteralPath (Join-Path $ScriptDir 'lib\free-ai.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    $skip += @($doc.opencode_free_eu_unavailable) + @($doc.opencode_free_withdrawn)
+  } catch {}
   $models = @((& opencode models --standalone) 2>$null | ForEach-Object { "$_".Trim() })
   return ($models | Where-Object { $_ -like 'opencode/*-free' -and $skip -notcontains $_.Substring(9) } | Select-Object -First 1)
 }
@@ -1642,10 +1646,11 @@ function Start-Doctor {
   # here as in the course folder (money guard): a key, environment variable or sign-in the student saved could otherwise
   # let the helper pick a paid model. GitHub Copilot too: it would use (and show) a Codespace's GITHUB_TOKEN (d-464503).
   # The helper uses only OpenCode's free models; "disabled_providers" hides the paid ones from its model list as well
-  # (d-d6c1f0). OpenCode before 1.19 refuses both settings.
+  # (d-d6c1f0), and "enabled_providers" allows OpenCode's own free models only, so no other provider (Anthropic,
+  # OpenAI, ...) from a student's own key shows either (d-5ac597). OpenCode before 1.19 refuses these settings.
   $ocv = OpenCode-ExeVersion 'opencode'
   $guarded = @('openrouter', 'groq', 'google', 'nvidia', 'requesty', 'zai', 'zai-coding-plan', 'zhipuai', 'zhipuai-coding-plan', 'cloudflare-workers-ai', 'cloudflare-ai-gateway')
-  $guard = if ($ocv -and ([version]$ocv -lt [version]'1.19.0')) { '' } else { ', "policies": [ ' + (($guarded | ForEach-Object { "{ `"action`": `"provider.use`", `"resource`": `"$_`", `"effect`": `"deny`" }" }) -join ', ') + ' ], "disabled_providers": [ ' + ((@('github-copilot') + $guarded | ForEach-Object { "`"$_`"" }) -join ', ') + ' ]' }
+  $guard = if ($ocv -and ([version]$ocv -lt [version]'1.19.0')) { '' } else { ', "policies": [ ' + (($guarded | ForEach-Object { "{ `"action`": `"provider.use`", `"resource`": `"$_`", `"effect`": `"deny`" }" }) -join ', ') + ' ], "disabled_providers": [ ' + ((@('github-copilot') + $guarded | ForEach-Object { "`"$_`"" }) -join ', ') + ' ], "enabled_providers": [ "opencode" ]' }
   $cfg = '{ "$schema": "https://opencode.ai/config.json", "share": "disabled", ' +
          '"permission": { "edit": "allow", "webfetch": "allow", "external_directory": "allow", "bash": { "*": "allow", "rm *": "deny", "*rm -rf*": "deny", "sudo *": "deny", "chmod *": "deny", "chown *": "deny", "dd *": "deny", "mkfs*": "deny", "diskutil *": "deny", "Remove-Item*": "deny", "del *": "deny", "rd *": "deny", "rmdir *": "deny", "format *": "deny", "reg *": "deny", "Set-ExecutionPolicy*": "deny" } }' + $guard + $(if ($model) { ", `"model`": `"$model`"" } else { '' }) + ' }'
   [IO.File]::WriteAllText((Join-Path $help 'opencode.json'), $cfg, (New-Object Text.UTF8Encoding($false)))
@@ -1760,6 +1765,7 @@ function Scrub-Text($t) {   # names out of anything sent: the whole report (Send
   # folder (Sol review 2026-11-24; the same in install.ps1, setup-mac.sh scrub and install.sh)
   $t = $t -replace '://[^/\s:@]+(:[^/\s@]*)?@', '://<login>@'
   $t = $t -replace '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}', '<e-mail>'
+  $t = $t -replace '(?i)/accounts/[0-9a-f]{32}', '/accounts/<account>'   # a Cloudflare account ID (d-97f294)
   $t = $t -replace '(?i)\b([A-Z]:\\Users\\)(?:[^\\\s''"<>:]+(?: [^\\\s''"<>:]+){0,3}(?=\\)|[^\\\s''"]+)', '$1<name>'
   $t = $t -replace '(?i)\b([A-Z]:\\\\Users\\\\)(?:[^\\\s''"<>:]+(?: [^\\\s''"<>:]+){0,3}(?=\\\\)|[^\\\s''"]+)', '$1<name>'
   $t = $t -replace '/(Users|home)/(?:[^/\s''"<>:]+(?: [^/\s''"<>:]+){0,3}(?=/)|[^/\s''"]+)', '/$1/<name>'

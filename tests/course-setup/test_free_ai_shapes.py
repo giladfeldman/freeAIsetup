@@ -215,6 +215,41 @@ def test_an_accepted_list_always_leaves_a_free_model(cs, tmp_path, monkeypatch):
     assert cs.free_model_candidates(cs.DEFAULT_MODEL_PREFERENCE)
 
 
+# --- the withdrawn and EU lists name whole models (d-11df3c): a short entry such as "h-free" matched every model
+# ending in "flash-free" as a part of its name, so the setup tested no free model at all
+@pytest.mark.parametrize("field", ["opencode_free_withdrawn", "opencode_free_eu_unavailable"])
+@pytest.mark.parametrize("stem", ["h-free", "flash-free", "v4.1-flash-free"])
+def test_a_short_withdrawn_or_eu_entry_blocks_only_that_exact_model(cs, tmp_path, monkeypatch, field, stem):
+    doc = good_doc()
+    doc[field] = list(doc.get(field) or []) + [stem]
+    assert not cs.free_ai_problems(doc)
+    check(cs, tmp_path, monkeypatch, doc)
+    listed = list(cs.DEFAULT_MODEL_PREFERENCE) + ["opencode/" + stem]
+    got = cs.free_model_candidates(listed)
+    assert "opencode/" + stem not in got
+    assert got[:len(cs.DEFAULT_MODEL_PREFERENCE)] == cs.DEFAULT_MODEL_PREFERENCE[:cs.FREE_MODEL_TRIES]
+    course = tmp_path / "course"
+    course.mkdir()
+    for m, keep in ((cs.DEFAULT_MODEL_PREFERENCE[0], True), ("opencode/" + stem, False)):
+        (course / "opencode.json").write_text(json.dumps({"model": m}), encoding="utf-8")
+        assert (cs.previous_free_model(course, listed) == m) is keep, m
+
+
+@pytest.mark.parametrize("field", ["opencode_free_withdrawn", "opencode_free_eu_unavailable", "both"])
+def test_a_list_whose_withdrawn_or_eu_entries_cover_every_free_model_is_refused(cs, field):
+    doc = good_doc()
+    every = list(doc["opencode_free"])
+    if field == "both":
+        doc["opencode_free_withdrawn"] = list(doc["opencode_free_withdrawn"]) + every[:1]
+        doc["opencode_free_eu_unavailable"] = list(doc["opencode_free_eu_unavailable"]) + every[1:]
+    else:
+        doc[field] = list(doc.get(field) or []) + every
+    assert cs.free_ai_problems(doc), "a list that leaves no OpenCode free model was accepted"
+    doc = good_doc()
+    doc["opencode_free_withdrawn"] = list(doc["opencode_free_withdrawn"]) + every[:-1]   # one left: still fine
+    assert not cs.free_ai_problems(doc)
+
+
 # --- OpenRouter's downloaded model list (the first source of the free OpenRouter models)
 GOOD_OR = {"id": "a/b:free", "pricing": {"prompt": "0", "completion": "0"}, "supported_parameters": ["tools"],
            "architecture": {"input_modalities": ["text"]}, "context_length": 1000,
@@ -320,3 +355,40 @@ def test_a_damaged_start_page_status_file_never_raises(sp, where, shape):
 def test_a_backup_name_is_escaped_for_the_page(sp):
     s = status_of(sp, {}, [{"name": "<img src=x onerror=alert(1)>"}])
     assert s["backups"] == ["&lt;img src=x onerror=alert(1)&gt;"]
+
+
+# --- d-a1ee8d: the student is sent to a provider's key page only on that provider's own host; a provider name (shown
+# in messages and on the start page) is plain text; OpenRouter's key-exchange reply is used only when it is a key
+@pytest.mark.parametrize("url", ["https://console.groq.com.evil.example/keys", "https://evil.example/keys",
+                                 "https://user@console.groq.com/keys", "https://console.groq.com:8443/keys",
+                                 "http://console.groq.com/keys", "https://[broken/keys"])
+def test_a_key_page_off_the_providers_own_host_is_refused(cs, url):
+    doc = good_doc()
+    next(p for p in doc["providers"] if p["id"] == "groq")["key_page"] = url
+    assert cs.free_ai_problems(doc), url
+
+
+def test_the_shipped_key_pages_are_accepted(cs):
+    assert not cs.free_ai_problems(good_doc())
+
+
+@pytest.mark.parametrize("name", ["Groq {x}", "Groq }", "<b>Groq</b>", "Groq\x1b[31m", "Groq\nnext"])
+def test_a_provider_name_that_is_not_plain_text_is_refused(cs, name):
+    doc = good_doc()
+    next(p for p in doc["providers"] if p["id"] == "groq")["name"] = name
+    assert cs.free_ai_problems(doc), repr(name)
+
+
+EXCHANGE_REPLIES = {"key": ({"key": "sk-or-v1-abc"}, "sk-or-v1-abc"), "no key": ({}, ""), "null key": ({"key": None}, ""),
+                    "number key": ({"key": 5}, ""), "list key": ({"key": ["a"]}, ""), "object key": ({"key": {"a": 1}}, ""),
+                    "key with a line break": ({"key": "sk-or\nx"}, ""), "key with spaces": ({"key": "sk or"}, ""),
+                    "list reply": (["sk-or"], ""), "text reply": ("sk-or", ""), "null reply": (None, "")}
+
+
+@pytest.mark.parametrize("reply", list(EXCHANGE_REPLIES))
+def test_openrouter_exchange_returns_a_key_only_when_the_reply_holds_one(cs, monkeypatch, reply):
+    import io
+    import urllib.request
+    body, want = EXCHANGE_REPLIES[reply]
+    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=None: io.BytesIO(json.dumps(body).encode()))
+    assert cs.openrouter_exchange("code", "verifier") == want

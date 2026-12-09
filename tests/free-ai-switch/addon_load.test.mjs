@@ -80,6 +80,76 @@ for (const [what, over] of [["session.hook", { session: { hook: undefined } }],
   await sleep(400)
   check(read().addon && read().addon.ok === true, "5 started in time: no later never-started record")
 }
+// 6. a state file another program left as JSON null, a number or a list (review 2026-12-05, d-77562c): read as
+//    "nothing known", never a crash of the add-on's hooks
+for (const [name, text] of [["null", "null"], ["number", "5"], ["list", "[1]"], ["text", '"x"']]) {
+  const { plugin, read } = await load("state-" + name)
+  fs.writeFileSync(process.env.MS_FREE_AI_STATE, text)
+  // a chat on a built-in free model: the hooks read the state's limitedUntil
+  const ctx = fullCtx({ session: { get: async () => ({ model: { providerID: "opencode", id: "x-free" } }) } })
+  let threw = ""
+  try {
+    await plugin.setup(ctx)
+    await ctx.hooks.prompt({ sessionID: "s1" })
+    await ctx.hooks.title({ model: { providerID: "opencode", id: "x-free" }, messages: [] })
+  } catch (e) { threw = String(e) }
+  const last = String(read().lastEvent || "")
+  check(!threw && !/failed/.test(last) && read().addon && read().addon.ok === true,
+    `6 a state file holding ${name}: no crash (${threw || last || "ok"})`)
+}
+// 7. a new chat's title on a built-in free model is made from the first words, also while the free models are NOT used
+//    up: OpenCode's own title request costs one request of the shared free count per chat (measured 2026-12-10 with
+//    OpenCode 2.4.6: a two-message chat made 3 requests, 2 answers and 1 title; d-1bdb4e). A backup account's model
+//    keeps OpenCode's own title.
+{
+  const { plugin } = await load("title")
+  const ctx = fullCtx()
+  await plugin.setup(ctx)
+  const ev = { model: { providerID: "opencode", id: "deepseek-v4.1-flash-free" },
+    messages: [{ role: "user", content: "Please   code the article in data folder now and save it" }] }
+  await ctx.hooks.title(ev)
+  check(ev.result === "Please code the article in data", `7 not used up: the title is the first words (${ev.result})`)
+  const parts = { model: { providerID: "opencode", id: "x-free" }, messages: [{ role: "user", content: [{ type: "text", text: "Hello there" }] }] }
+  await ctx.hooks.title(parts)
+  check(parts.result === "Hello there", `7 a message in parts: its words (${parts.result})`)
+  const empty = { model: { providerID: "opencode", id: "x-free" }, messages: [] }
+  await ctx.hooks.title(empty)
+  check(empty.result === "New chat", `7 no words: "New chat" (${empty.result})`)
+  const own = { model: { providerID: "groq-free", id: "openai/gpt-oss-120b" }, messages: [{ role: "user", content: "Hi" }] }
+  await ctx.hooks.title(own)
+  check(own.result === undefined, "7 a backup account's model: OpenCode makes the title")
+}
+// 8. an OpenCode free model with its own daily count (SubQ Savant, d-01bb85) as the last backup: a chat on a used-up
+//    built-in model moves to it; when it refuses for its own count it is marked used up and the chat moves on, and the
+//    wait for the built-in models is not started again. An "opencode" entry without own_limit is never a backup.
+{
+  const { plugin, read } = await load("own-limit")
+  const subq = { providerID: "opencode", modelID: "subq-savant-1.4-free", name: "SubQ Savant", free: true, own_limit: true }
+  const fake = { providerID: "opencode", modelID: "big-pickle", name: "not own", free: true }
+  fs.writeFileSync(process.env.MS_FREE_AI_FALLBACK, JSON.stringify([fake, subq]))   // the add-on reads it at each use
+  const until = Date.now() + 3_600_000
+  fs.writeFileSync(process.env.MS_FREE_AI_STATE, JSON.stringify({ limitedUntil: until }))
+  let current = { providerID: "opencode", id: "deepseek-v4.1-flash-free" }
+  const switched = [], prompts = []
+  const ctx = fullCtx({ session: { get: async () => ({ model: current }),
+    switchModel: async ({ model }) => { switched.push(model.providerID + "/" + model.id); current = model },
+    prompt: async ({ text }) => { prompts.push(text) } } })
+  await plugin.setup(ctx)
+  await ctx.hooks.prompt({ sessionID: "s8" })
+  check(switched.join() === "opencode/subq-savant-1.4-free", `8 used-up built-in model: moved to the own-count model (${switched})`)
+  await ctx.hooks.prompt({ sessionID: "s8" })
+  check(switched.length === 1, `8 a chat already on the own-count model stays there (${switched})`)
+  const ev = { sessionID: "s8", attempt: 0, model: { providerID: "opencode", id: "subq-savant-1.4-free" },
+    error: { type: "provider.free-limit", message: "Free usage limit reached." } }
+  await ctx.hooks.retry(ev)
+  await sleep(50)
+  const st = read()
+  check(ev.decision && ev.decision.retry === false, "8 its refusal is not retried")
+  check((st.exhausted || {})["opencode/subq-savant-1.4-free"] > Date.now(), "8 its refusal marks it used up until tomorrow")
+  check(st.limitedUntil === until, `8 the wait for the built-in models is not started again (${st.limitedUntil} vs ${until})`)
+  check(/no free backup account is connected or all are used up/.test(String(st.lastEvent)), `8 nothing left: said so (${st.lastEvent})`)
+  fs.rmSync(process.env.MS_FREE_AI_FALLBACK)
+}
 fs.rmSync(T, { recursive: true, force: true })
 console.log(`RESULT pass=${pass} fail=${fail}`)
 process.exit(fail ? 1 : 0)

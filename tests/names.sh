@@ -71,7 +71,9 @@ check "a 3-letter English name is left in ordinary words" '[ "$res" = "bobsled r
 (
   id() { echo annabel; }; hostname() { echo pc; }; HOME=/Users/annabel
   . "$W/scrub.sh"; . "$W/upload.sh"
-  sed() { local in; in="$(cat)"; case "$in" in *$'\xff'*) printf '%s' "${in%%$'\xff'*}"; echo "sed: RE error: illegal byte sequence" >&2; return 1 ;; esac
+  # its "illegal byte sequence" goes to a file, not the screen (it looked like a real error, d-f379d7); the check
+  # below proves from that file that the stop really happened
+  sed() { local in; in="$(cat)"; case "$in" in *$'\xff'*) printf '%s' "${in%%$'\xff'*}"; echo "sed: RE error: illegal byte sequence" >> "$W/sed-stopped.txt"; return 1 ;; esac
           printf '%s' "$in" | command sed "$@"; }
   have() { command -v "$1" >/dev/null 2>&1; }; log_platform() { echo mac; }; say() { :; }; report_file() { echo x; }
   log_box_post() { cat > "$W/posted.txt"; echo ID1; }
@@ -79,6 +81,7 @@ check "a 3-letter English name is left in ordinary words" '[ "$res" = "bobsled r
   LOG_FILE="$W/bytes2.log"; printf 'first line\n\xff\xfe broken bytes /Users/annabel/x me@example.org\nlast line\n' > "$LOG_FILE"
   upload_log; cp "$W/posted.txt" "$W/posted-bsd.txt"
 )
+check "the stand-in sed really stopped (the second pass ran)" '[ -s "$W/sed-stopped.txt" ]'
 check "a sed that stops at broken bytes: the log still arrives whole, names and e-mail out" 'grep -q "last line" "$W/posted-bsd.txt" && ! grep -q "/Users/annabel" "$W/posted-bsd.txt" && ! grep -q "me@example.org" "$W/posted-bsd.txt"'
 # the same for the one-line installer's report (install.sh scrub_i)
 sed -n '/scrub_i() {/,/printf .%s. "\$o"; }/p' "$ROOT/install.sh" | sed 's/^ *//' > "$W/scrub_i.sh"
@@ -86,6 +89,14 @@ res="$( . "$W/scrub_i.sh" 2>/dev/null
   sed() { local in; in="$(cat)"; case "$in" in (*$'\xff'*) printf '%s' "${in%%$'\xff'*}"; return 1 ;; esac; printf '%s' "$in" | command sed "$@"; }
   scrub_i "$(printf 'first\n\xff bytes me@example.org /home/zoe/x\nlast line')" 2>/dev/null )"
 check "install.sh: a sed that stops at broken bytes: the report still arrives whole, e-mail and folder out" 'case "$res" in *"last line"*) ! printf "%s" "$res" | grep -q "me@example.org\|/home/zoe" ;; *) false ;; esac'
+# a Cloudflare account ID (in the course settings' Workers AI address, so in an OpenCode error line) is never sent
+# (d-97f294): the setup's scrub (result lines and the report upload) and the installer's scrub_i
+acct=0123456789abcdef0123456789abcdef
+line="Error: https://api.cloudflare.com/client/v4/accounts/$acct/ai/v1/chat/completions failed"
+res="$( id() { echo annabel; }; hostname() { echo pc; }; HOME=/Users/annabel; . "$W/scrub.sh"; scrub "$line" )"
+check "scrub hides a Cloudflare account ID" 'case "$res" in *"$acct"*) false ;; *"accounts/<account>/ai"*) true ;; *) false ;; esac'
+res="$( . "$W/scrub_i.sh" 2>/dev/null; scrub_i "$line" )"
+check "install.sh scrub_i hides a Cloudflare account ID" 'case "$res" in *"$acct"*) false ;; *"accounts/<account>/ai"*) true ;; *) false ;; esac'
 check "json_s reads bytes, not text (LC_ALL=C, as scrub)" 'grep -q "^json_s() { printf .%s. \"\$1\" | LC_ALL=C sed" "$ROOT/setup-mac.sh" && grep -q "| LC_ALL=C tr -d .\\\\000-\\\\037.; }" "$ROOT/setup-mac.sh"'
 check "an empty log says it is empty" 'grep -q "the setup log is empty or missing" "$W/posted-empty.txt"'
 check "a log with broken bytes arrives whole and without the name" 'grep -q "last line" "$W/posted-bytes.txt" && ! grep -q "/Users/annabel" "$W/posted-bytes.txt"'

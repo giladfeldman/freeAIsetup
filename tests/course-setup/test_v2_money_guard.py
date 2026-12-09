@@ -157,7 +157,7 @@ def folder(h: pathlib.Path, name: str, cfg: dict) -> pathlib.Path:
 def guarded_cfg(key_ref: str | None, url: str) -> dict:
     """The course's money guard (cs.money_guard), with both OpenRouter addresses moved to the fake one."""
     cfg = cs.money_guard(key_ref, FREE)
-    cfg["disabled_providers"] = cs.v2_disabled_providers()   # as lib/course_setup.write_config gives OpenCode 2
+    cfg["disabled_providers"] = cs.v2_disabled_providers()   # write_config's block list for OpenCode 2 (its allow list: test_v2_allow_list.py)
     cfg.setdefault("provider", {}).setdefault("openrouter", {}).setdefault("options", {})["baseURL"] = f"{url}/or/v1"
     if "providers" in cfg:
         cfg["providers"][cs.OPENROUTER_FREE_ID]["settings"]["baseURL"] = f"{url}/orfree/v1"
@@ -275,7 +275,7 @@ def test_opencode_1_reads_the_same_settings(setup):
     _h, url, _requests, ref, _control, _paid, _again = setup
     h1 = pathlib.Path(tempfile.mkdtemp(prefix="ms-v1guard-"))   # its own home: OpenCode 2 had used the other one
     cfg = guarded_cfg(ref, url)
-    cfg["disabled_providers"] = list(cs.DISABLED_PROVIDERS)   # what write_config gives OpenCode 1.x
+    cfg["disabled_providers"] = list(cs.DISABLED_PROVIDERS)   # write_config's block list for 1.x (allow list: test_v2_allow_list.py)
     guarded = folder(h1, "guarded", cfg)
     try:
         ors: list[str] = []
@@ -328,7 +328,7 @@ def test_paid_models_of_other_providers_never_sent_or_listed(fake, source, pid):
     v1["options"]["baseURL"] = f"{url}/{pid}/v1"
     v2["settings"]["baseURL"] = f"{url}/{pid}free/v1"
     cfg = {"policies": cs.deny_policies(), "providers": {f"{pid}-free": v2},
-           "disabled_providers": cs.v2_disabled_providers()}   # as lib/course_setup.write_config gives OpenCode 2
+           "disabled_providers": cs.v2_disabled_providers()}   # write_config's block list for OpenCode 2 (its allow list: test_v2_allow_list.py)
     if source == "settings":
         cfg["provider"] = {pid: v1}
     guarded = folder(hs, "guarded", cfg)

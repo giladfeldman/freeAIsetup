@@ -207,6 +207,24 @@ else:
 sp.TOO_OLD.unlink()
 (TMP / "state.json").write_text("{}")
 
+# Undecodable bytes in either marker (a half-written or damaged file) read as "no marker", never a crash (d-77562c)
+sp.TOO_OLD.write_bytes(bytes([0xFF, 0xFE]) + b"1.19" + bytes([0x80]))
+try:
+    check(sp.too_old() is None, "status: an undecodable too-old marker reads as none")
+except Exception as e:
+    check(False, f"status: an undecodable too-old marker crashed: {e!r}")
+sp.TOO_OLD.unlink()
+keep = sp.OPENCODE_PASSWORD.read_bytes() if sp.OPENCODE_PASSWORD.exists() else None
+sp.OPENCODE_PASSWORD.write_bytes(bytes([0xFF, 0x80, 0x81]))
+try:
+    check(sp.opencode_password() is None, "an undecodable OpenCode password file reads as none")
+except Exception as e:
+    check(False, f"an undecodable OpenCode password file crashed: {e!r}")
+if keep is None:
+    sp.OPENCODE_PASSWORD.unlink()
+else:
+    sp.OPENCODE_PASSWORD.write_bytes(keep)
+
 # OpenRouter sign-in: redirect carries the Codespace's own return address and a PKCE challenge.
 # Real OpenRouter (2026-11-13) drops any ?query of the return address and appends only ?code=, so the sign-in id
 # must travel in the path (and in a cookie as a second way back); every callback below is shaped that way.

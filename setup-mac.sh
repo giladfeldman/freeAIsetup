@@ -1189,8 +1189,11 @@ free_model() { # the free model for the helper: the course helper's pick (lib/co
   [ -n "$m" ] && { echo "$m"; return 0; }
   [ "$rc" = 1 ] && { echo "no free model answered the test; OpenCode chooses its own" >> "$LOG_FILE"; return 0; }   # tested: none answered
   # no uv, or a helper without that command: the first free OpenCode model, except those that do not answer in the
-  # EU (lib/free-ai.json) and glm-5.3-flash-free (removed by OpenCode)
-  skip="$(sed -n 's/.*"opencode_free_eu_unavailable": *\[\([^]]*\)\].*/\1/p' "$SCRIPT_DIR/lib/free-ai.json" 2>/dev/null | tr -d '" ' | tr ',' '|')"
+  # EU and those OpenCode withdrew (both lists in lib/free-ai.json; glm-5.3-flash-free also when the file is missing),
+  # each by its whole name: a dot in a name is a dot, not any character (d-11df3c)
+  skip="$(sed -n -e 's/.*"opencode_free_eu_unavailable": *\[\([^]]*\)\].*/\1/p' \
+    -e 's/.*"opencode_free_withdrawn": *\[\([^]]*\)\].*/\1/p' "$SCRIPT_DIR/lib/free-ai.json" 2>/dev/null |
+    tr -d '" \r' | tr -s ',\n' '||' | sed -e 's/^|//' -e 's/|$//' -e 's/[.]/[.]/g')"
   opencode models --standalone 2>/dev/null | tr -d '\r' | grep -E '^opencode/.*-free$' | grep -vE "^opencode/(glm-5\.3-flash-free${skip:+|$skip})$" | head -1
 }
 start_doctor() { # when something failed, OpenCode itself (free model) reads the log and guides the student
@@ -1221,13 +1224,14 @@ EOF
   # here as in the course folder (money guard): a key, environment variable or sign-in the student saved could otherwise
   # let the helper pick a paid model. GitHub Copilot too: it would use (and show) a Codespace's GITHUB_TOKEN (d-464503).
   # The helper uses only OpenCode's free models; "disabled_providers" hides the paid ones from its model list as well
-  # (d-d6c1f0). OpenCode before 1.19 refuses both settings.
+  # (d-d6c1f0), and "enabled_providers" allows OpenCode's own free models only, so no other provider (Anthropic,
+  # OpenAI, ...) from a student's own key shows either (d-5ac597). OpenCode before 1.19 refuses these settings.
   local ocv p guard=', "policies": [' off='"github-copilot"'
   for p in openrouter groq google nvidia requesty zai zai-coding-plan zhipuai zhipuai-coding-plan cloudflare-workers-ai cloudflare-ai-gateway; do
     guard="$guard { \"action\": \"provider.use\", \"resource\": \"$p\", \"effect\": \"deny\" },"
     off="$off, \"$p\""
   done
-  guard="${guard%,} ], \"disabled_providers\": [ $off ]"
+  guard="${guard%,} ], \"disabled_providers\": [ $off ], \"enabled_providers\": [ \"opencode\" ]"
   ocv="$(oc_version "$(opencode --version 2>/dev/null | head -1)")"
   case "$ocv" in 0.*|1.[0-9].*|1.1[0-8].*) guard="" ;; esac
   printf '{ "$schema": "https://opencode.ai/config.json", "share": "disabled", "permission": { "edit": "allow", "webfetch": "allow", "external_directory": "allow", "bash": { "*": "allow", "rm *": "deny", "*rm -rf*": "deny", "sudo *": "deny", "chmod *": "deny", "chown *": "deny", "dd *": "deny", "mkfs*": "deny", "diskutil *": "deny", "Remove-Item*": "deny", "del *": "deny", "rd *": "deny", "rmdir *": "deny", "format *": "deny", "reg *": "deny", "Set-ExecutionPolicy*": "deny" } }%s%s }\n' \
@@ -1341,7 +1345,7 @@ scrub() { # names out of anything sent: the report upload (upload_log) and each 
   else printf '%s' "$t" | LC_ALL=C tr -c '\11\12\15\40-\176' '?' | scrub_sed; fi
 }
 scrub_sed() {
-  LC_ALL=C sed -E -e 's#://[^/[:space:]:@]+(:[^/[:space:]@]*)?@#://<login>@#g' -e 's#[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}#<e-mail>#g' -e 's#/(Users|home)/[^/[:space:]"'"'"'<>:]+( [^/[:space:]"'"'"'<>:]+){0,3}/#/\1/<name>/#g' -e 's#/(Users|home)/[^/[:space:]"'"'"']+#/\1/<name>#g'
+  LC_ALL=C sed -E -e 's#://[^/[:space:]:@]+(:[^/[:space:]@]*)?@#://<login>@#g' -e 's#[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}#<e-mail>#g' -e 's#/accounts/[0-9a-fA-F]{32}#/accounts/<account>#g' -e 's#/(Users|home)/[^/[:space:]"'"'"'<>:]+( [^/[:space:]"'"'"'<>:]+){0,3}/#/\1/<name>/#g' -e 's#/(Users|home)/[^/[:space:]"'"'"']+#/\1/<name>#g'
 }
 send_result() { # $1 = stage (done | precheck | install | crash | stopped)
   # Owner request 2026-11-23/24: one anonymous message at the end of every full setup run, success or not, for the

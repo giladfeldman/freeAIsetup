@@ -63,7 +63,7 @@ def b64(s: str) -> str:
 def opencode_password() -> str | None:
     try:
         return OPENCODE_PASSWORD.read_text(encoding="utf-8").strip() or None
-    except OSError:
+    except (OSError, ValueError):
         return None
 
 
@@ -134,7 +134,7 @@ def setup_minutes() -> int | None:
     """Minutes since the first setup started, or None when it is not running."""
     try:
         minutes = int((time.time() - SETUP_MARK.stat().st_mtime) // 60)
-    except OSError:
+    except (OSError, ValueError):
         return None
     return minutes if minutes < 120 else None   # a setup takes 15-25 minutes; an older marker is left over
 
@@ -164,7 +164,7 @@ def too_old() -> str | None:
     """The OpenCode version start.sh found too old to get the free models, or None."""
     try:
         return html.escape(TOO_OLD.read_text(encoding="utf-8").strip()[:40]) or "1.x"
-    except OSError:
+    except (OSError, ValueError):
         return None
 
 
