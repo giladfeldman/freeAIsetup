@@ -50,15 +50,19 @@ Your job: find out why, and guide the student until every check passes.
   `opencode mcp list --standalone`. Without it OpenCode 2 starts a background service that keeps running.
 - `opencode models <provider>` only prints help in OpenCode 2: list all with `opencode models --standalone` and look
   for lines starting `opencode/` (the free models end in `-free`), or `openrouter-free/`, `groq-free/`, `google-free/`,
-  `nvidia-free/` (the free models of a key the student connected).
+  `nvidia-free/`, `requesty-free/`, `zai-free/`, `cloudflare-workers-ai-free/` (the free models of a key the student
+  connected).
 - OpenCode updates itself: `"update": "auto"` in the student's global settings `~/.config/opencode/opencode.json`
   (also on Windows). Keep the student's other settings in that file when you edit it.
 - `python lib/course_setup.py free-model` (in the setup scripts folder, run with `uv run --no-project python`) prints
   the first free model that answers now; the setup writes it into `MetaScience/opencode.json` as `model`.
 - OpenRouter: the course folder switches off OpenCode's own `openrouter` provider and offers only OpenRouter's free
   models, as `openrouter-free/<model>:free`. Never change this to show other OpenRouter models: they cost money.
-  Groq, Google and NVIDIA the same way: their own providers are switched off and `groq-free/`, `google-free/`,
-  `nvidia-free/` list only the models on the course's free list (`lib/free-ai.json`). Never switch them back on.
+  Groq, Google, NVIDIA, Requesty, Z.ai and Cloudflare Workers AI the same way: their own providers (and those that
+  read the same keys: zhipuai, the Z.ai coding plans, Cloudflare AI Gateway) are switched off, and the `<id>-free/`
+  providers list only the models on the course's free list (`lib/free-ai.json`). Never switch them back on.
+  Cloudflare also needs the student's Account ID, saved beside the key (`~/.config/metascience/keys/
+  cloudflare-workers-ai.account`); without it Cloudflare is left out and the key check says so.
   GitHub Copilot is switched off in the helper folder too (it would use a Codespace's GitHub sign-in).
 - What the errors mean: "no longer supports free models" / "or newer is required" / "Update to the latest version":
   OpenCode is too old, run the course update. "Model unavailable" / "Model is unavailable" / model not found: that

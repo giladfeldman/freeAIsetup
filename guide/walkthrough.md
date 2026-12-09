@@ -22,7 +22,7 @@ billing account on your own account there**. A free account without one cannot b
 runs out, you get an error message or a wait until the next day or month, never a bill.
 
 - **Never enter a credit card, bank details or PayPal** anywhere for this course: not in OpenCode, OpenRouter,
-  Groq, Google AI Studio, NVIDIA or GitHub. Nobody from the course will ever ask you to.
+  Groq, Google AI Studio, NVIDIA, Requesty, Z.ai, Cloudflare or GitHub. Nobody from the course will ever ask you to.
 - **Never click** "Upgrade", "Subscribe", "Buy credits", "Add credits", "Auto-recharge", "Go", "Extra usage",
   "Set up billing" or "Enable pay-as-you-go".
 - **If you already pay for one of these services** (a card on your GitHub account, credits on OpenRouter, a Google
@@ -195,7 +195,8 @@ The limit resets after a while (usually the next day). A phone hotspot gives you
 
 **Automatic switch.** After you have connected a free account (Part 3, OpenRouter is the quickest), OpenCode notices
 when the built-in free use is used up and switches the chat by itself to a free model on your own account (OpenRouter
-`:free`, Groq, Google or NVIDIA, whichever you connected). It shows a short note in the chat when it does. If you
+`:free`, Groq, Google, NVIDIA, Requesty, Z.ai or Cloudflare Workers AI, whichever you connected; the first one in this
+order that still has free use left). It shows a short note in the chat when it does. If you
 see a **Subscribe** button, do **not** press it: everything in this course is free. In a Codespace, the **Start
 page** (the first link on the **Start here** page the Codespace opens with; or the PORTS tab, globe next to "Start
 page") has a **Connect OpenRouter** button and a **Restart OpenCode** button for this.
@@ -222,9 +223,15 @@ The built-in free models are enough for the course. If they are busy, you can ad
 | Groq | 1,000 requests per day; 8,000 tokens per minute | No | Very fast; send excerpts, not whole papers |
 | Google AI Studio (Gemini) | Free tier; limits shown in AI Studio | No | You must be 18+. Never link a billing account. On the free tier your prompts may be used by Google, so never paste personal or confidential data. |
 | NVIDIA (build.nvidia.com) | Free "for prototyping" (NVIDIA Developer Program); limits shown on the site | No | Some accounts are asked for a phone number. There is no card field: paid use needs a separate company license. |
+| Requesty | 200 requests per day on its free models (Dec 2026) | No | The course uses its free NVIDIA Nemotron 3 Ultra. A free account answers only a few requests at once, so it sometimes waits a moment. Never "top up". |
+| Z.ai | GLM-4.7-Flash is free; no daily limit published (Dec 2026) | No | Sometimes busy for a moment; OpenCode tries again by itself. |
+| Cloudflare Workers AI | 10,000 "neurons" (Cloudflare's unit of use) per day (Dec 2026) | No | Paste two things: the API token and your **Account ID** (both on the Workers AI page, "Use REST API"). Never upgrade to "Workers Paid". |
 
-OpenCode shows only the free models of each service you connect (for Groq, Google and NVIDIA, the ones on the
-course's list); the paid ones are hidden, so you cannot pick one by mistake.
+OpenCode shows only the free models of each service you connect (for every service but OpenRouter, the ones on the
+course's list); the paid ones are hidden, so you cannot pick one by mistake. Each service counts its free use per
+account, so a busy classroom network does not use it up for you.
+
+**Hong Kong:** Groq refuses Hong Kong (tested Dec 2026); OpenRouter, Requesty, Z.ai and Cloudflare answer there.
 
 To add keys:
 

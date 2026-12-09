@@ -10,7 +10,8 @@ fake server is the leak:
   is refused by OpenCode itself ("Model unavailable"), each of RUNS times, and no request reaches the fake server;
   our provider lists exactly the free models, and a free one reaches the fake server with the key;
   OpenCode 1.x (when its binary is there): the same settings still show only the whitelisted free models.
-The same for Groq, Google and NVIDIA (d-1716fb): their own providers are switched off too, a paid model named with -m
+The same for every other provider the course offers (Groq, Google, NVIDIA; Requesty, Z.ai, Cloudflare Workers AI since
+2026-12-07; d-1716fb): their own providers are switched off too, a paid model named with -m
 is refused for each key source and never reaches the fake service, and a free model reaches the fake service through
 our "<id>-free" provider.
 Listings (d-d6c1f0, partly fixed): OpenCode 2.4.4 now and then still lists the paid models in the guarded folder (a race
@@ -128,7 +129,9 @@ def fake():
 
 
 def env_for(h: pathlib.Path, folder: pathlib.Path, extra: dict | None = None) -> dict:
-    env = {k: v for k, v in os.environ.items() if not k.endswith("_API_KEY") and "PROXY" not in k.upper()}
+    # no key of this computer's own reaches OpenCode (a real CLOUDFLARE_API_TOKEN or account ID included)
+    env = {k: v for k, v in os.environ.items() if not k.endswith(("_API_KEY", "_API_TOKEN")) and "PROXY" not in k.upper()
+           and not k.upper().startswith(("CLOUDFLARE_", "ZHIPU", "ZAI_"))}
     env.update(HOME=str(h), USERPROFILE=str(h), XDG_CONFIG_HOME=str(h / ".config"), XDG_DATA_HOME=str(h / ".local/share"),
                XDG_CACHE_HOME=str(h / ".cache"), XDG_STATE_HOME=str(h / ".local/state"), PWD=str(folder),
                OPENCODE_DISABLE_AUTOUPDATE="1", **(extra or {}))
@@ -287,8 +290,18 @@ def test_opencode_1_reads_the_same_settings(setup):
     assert {m.split("/", 1)[1] for m in ors} <= set(FREE)
 
 
-# ------------------------------------------------------------------ Groq, Google and NVIDIA (d-1716fb, d-d6c1f0)
-ENV_KEY = {"groq": "GROQ_API_KEY", "google": "GEMINI_API_KEY", "nvidia": "NVIDIA_API_KEY"}
+# ------------------------------------------------------------------ every other provider (d-1716fb, d-d6c1f0)
+# Groq, Google and NVIDIA; Requesty, Z.ai and Cloudflare Workers AI since 2026-12-07 (each key variable from OpenCode's
+# catalogue, models.dev "env")
+ENV_KEY = {"groq": "GROQ_API_KEY", "google": "GEMINI_API_KEY", "nvidia": "NVIDIA_API_KEY",
+           "requesty": "REQUESTY_API_KEY", "zai": "ZHIPU_API_KEY", "cloudflare-workers-ai": "CLOUDFLARE_API_KEY"}
+# what OpenCode's own provider needs besides the key (its address holds the account: models.dev "api")
+ENV_ALWAYS = {"cloudflare-workers-ai": {"CLOUDFLARE_ACCOUNT_ID": "0123456789abcdef0123456789abcdef"}}
+
+
+def test_every_offered_provider_is_proven_here():
+    """A provider added to the course list without a case below would go out with its money guard untested."""
+    assert set(ENV_KEY) == set(cs.FREE_MODELS), sorted(set(cs.FREE_MODELS) ^ set(ENV_KEY))
 
 
 @pytest.mark.parametrize("source", ["settings", "env", "signin"])
@@ -304,14 +317,14 @@ def test_paid_models_of_other_providers_never_sent_or_listed(fake, source, pid):
     hs.mkdir(parents=True, exist_ok=True)
     key.write_text(f"{pid}-test-not-a-real-key", encoding="utf-8")
     ref = "{file:" + key.as_posix() + "}"
-    extra = {ENV_KEY[pid]: f"{pid}-test-not-a-real-key"} if source == "env" else {}
+    extra = {**ENV_ALWAYS.get(pid, {}), **({ENV_KEY[pid]: f"{pid}-test-not-a-real-key"} if source == "env" else {})}
     if source == "signin":
         a = hs / ".local" / "share" / "opencode"
         a.mkdir(parents=True, exist_ok=True)
         (a / "auth.json").write_text(json.dumps({pid: {"type": "api", "key": f"{pid}-test-signin"}}))
     opts = {"apiKey": ref} if source == "settings" else {}
     control = folder(hs, "control", {"provider": {pid: {"options": {**opts, "baseURL": f"{url}/{pid}/v1"}}}})
-    v1, v2 = cs.free_provider(pid, ref)
+    v1, v2 = cs.free_provider(pid, ref, api=f"{url}/{pid}free/v1")
     v1["options"]["baseURL"] = f"{url}/{pid}/v1"
     v2["settings"]["baseURL"] = f"{url}/{pid}free/v1"
     cfg = {"policies": cs.deny_policies(), "providers": {f"{pid}-free": v2},

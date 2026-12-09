@@ -42,6 +42,9 @@ $hosts = [ordered]@{
   'https://api.groq.com/openai/v1/models'               = 'Groq (optional free AI account)'
   'https://generativelanguage.googleapis.com/v1beta/models' = 'Google Gemini (optional free AI account)'
   'https://integrate.api.nvidia.com/v1/models'          = 'NVIDIA (optional free AI account)'
+  'https://router.requesty.ai/v1/models'                = 'Requesty (optional free AI account)'
+  'https://api.z.ai/api/paas/v4/models'                 = 'Z.ai (optional free AI account)'
+  'https://api.cloudflare.com/client/v4/accounts/0/ai/v1/models' = 'Cloudflare Workers AI (optional free AI account)'
 }
 foreach ($u in $hosts.Keys) {
   $code = 0; $note = ''

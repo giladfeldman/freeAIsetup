@@ -66,7 +66,8 @@ def use_loaded_lists(cs):
         assert isinstance(pid, str) and isinstance(url, str) and all(isinstance(h, str) for h in hints)
         cs.catalog_id(pid)
     for pid in cs.FREE_MODELS:
-        if pid in cs.PROVIDER_API:
+        # as write_config: a provider whose address needs an account ID that is not saved is left out
+        if pid in cs.PROVIDER_API and cs.provider_api(pid):
             cs.free_provider(pid, "{file:k}")
         for m in cs.FREE_MODELS[pid]:
             cs.is_free_model(f"{pid}/{m}")

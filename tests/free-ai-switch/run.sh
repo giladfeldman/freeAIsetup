@@ -17,6 +17,10 @@
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"; ROOT="$(cd "$HERE/../.." && pwd)"
 OC="${1:-opencode}"
+# a path is made absolute: the server starts from the course folder, where a relative path names nothing, and every case
+# then read as "too slow" (INCONCLUSIVE) instead of a wrong path (2026-12-08)
+case "$OC" in */*) [ -f "$OC" ] && OC="$(cd "$(dirname "$OC")" && pwd)/$(basename "$OC")" ;; esac
+command -v "$OC" > /dev/null 2>&1 || [ -x "$OC" ] || { echo "FAIL no OpenCode at $OC"; exit 1; }
 PY="$(command -v python3 || command -v python)"
 PLUGIN="${MS_TEST_PLUGIN:-$ROOT/course-kit/.opencode/plugins/free-ai-switch.js}"
 FREE_MODEL="deepseek-v4.1-flash-free" # must exist in OpenCode 2's own list of models (opencode/...)

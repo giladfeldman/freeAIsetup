@@ -12,11 +12,15 @@ Plus, without OpenCode:
   6. the newest version is not more than MAX_BEHIND minor releases ahead of the minimum (time to re-pin).
 
 Usage:  python tests/opencode-canary.py [--only-latest] [--skip-latest]
+One version takes ~25-40 min on a busy computer, both together more than the queue's 60-minute limit: QA runs it
+as two queue jobs, `--skip-latest` (the minimum) and `--only-latest` (the newest), each with --cpu 3 (the money
+guard runs three checks at a time when pytest-xdist is installed).
 Writes downloads to tmp/canary/ (gitignored). Prints PASS/FAIL lines; exit code = number of FAILs.
 Every OpenCode call uses --standalone, so no background service is left running.
 """
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import pathlib
@@ -42,7 +46,17 @@ SAFETY_CFG = {          # the same rules the setup gives the helper; v1 format, 
 fails = 0
 inconclusive = 0
 FREE_LIMIT = "free usage limit reached"   # OpenCode's free models refusing this computer's address for today
-GUARD_CHECKS = 15   # tests in course-setup/test_v2_money_guard.py that run without OpenCode 1.x
+GUARD_WORKERS = 3   # money-guard checks run three at a time when pytest-xdist is there (26 checks one by one took
+                    # over the 1500 s limit on 2026-12-08, after Requesty, Z.ai and Cloudflare were added)
+
+
+def guard_checks(guard: pathlib.Path) -> int:
+    """How many money-guard checks must pass on OpenCode 2: every collected test but the OpenCode 1.x one (0 if pytest
+    could not collect them, which then fails the check rather than passing it on nothing)."""
+    p = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:xdist", str(guard)],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
+    ids = [x for x in p.stdout.splitlines() if "::" in x]
+    return len([x for x in ids if "opencode_1" not in x])
 
 
 def say(ok: bool | None, what: str, detail: str = "", unsure: bool = False) -> None:
@@ -202,7 +216,11 @@ def check_version(version: str) -> None:
         os.environ.update(MS_TEST_OPENCODE=str(exe), MS_TEST_GUARD_RUNS=os.environ.get("MS_TEST_GUARD_RUNS", "2"),
                           MS_TEST_GUARD_LISTED_LOG=str(listed_log))
         try:
-            c, o = run(pathlib.Path(sys.executable), ["-m", "pytest", "-q", "-rsf", str(guard)], ROOT, 1500)
+            # every check in the file except the OpenCode 1.x one must pass: counted from the file, so a check added
+            # later is counted too (a fixed number went stale when the providers grew, 2026-12-08)
+            want = guard_checks(guard)
+            par = ["-n", str(GUARD_WORKERS)] if importlib.util.find_spec("xdist") else []
+            c, o = run(pathlib.Path(sys.executable), ["-m", "pytest", "-q", "-rsf", *par, str(guard)], ROOT, 1500)
         finally:
             os.environ.pop("MS_TEST_OPENCODE", None)
             os.environ.pop("MS_TEST_GUARD_LISTED_LOG", None)
@@ -219,8 +237,8 @@ def check_version(version: str) -> None:
         # a skip is not a pass (a green result from nothing): every v2 check must really run and pass (only the
         # OpenCode 1.x check may skip here)
         m = re.search(r"(\d+) passed", last)
-        say(c == 0 and m is not None and int(m.group(1)) >= GUARD_CHECKS,
-            f"{version}: paid OpenRouter, Groq, Google and NVIDIA models refused when used", last)
+        say(c == 0 and want > 0 and m is not None and int(m.group(1)) >= want,
+            f"{version}: paid models of every guarded provider refused when used", last)
         for line in o.splitlines():   # which checks failed, with pytest's one-line reason
             if line.startswith("FAILED "):
                 print("      " + line[:400], flush=True)

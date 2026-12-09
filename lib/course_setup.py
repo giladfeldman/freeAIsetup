@@ -69,7 +69,11 @@ DISABLED_PROVIDERS = ["github-copilot"]
 # environment found that the deny alone never let a paid model be used, but let OpenCode LIST them in 3 of about 150
 # listings in a shared home (0 of about 200 otherwise), and "disabled_providers" alone listed them in 3 of 6; the two
 # together listed none (d-d6c1f0). OpenCode 1.x does not get it: there it would also hide the whitelisted free models.
-GUARDED_PROVIDERS = ["openrouter", "groq", "google", "nvidia"]
+# Every OpenCode provider that reads the same key variable as one we offer is in the list too (OpenCode's catalogue,
+# models.dev "env", 2026-12-07): ZHIPU_API_KEY also feeds zhipuai and the coding plans, CLOUDFLARE_ACCOUNT_ID also the
+# Cloudflare AI Gateway, which sells paid models (test_every_provider_sharing_a_key_with_an_offered_one_is_switched_off).
+GUARDED_PROVIDERS = ["openrouter", "groq", "google", "nvidia", "requesty", "zai", "zai-coding-plan", "zhipuai",
+                     "zhipuai-coding-plan", "cloudflare-workers-ai", "cloudflare-ai-gateway"]
 
 # Optional providers: id, display name, key page, model-name hints for the key test (first match wins)
 PROVIDERS = [
@@ -77,6 +81,10 @@ PROVIDERS = [
     ("groq", "Groq", "https://console.groq.com/keys", ["gpt-oss-120b", "gpt-oss", "llama"]),
     ("google", "Google AI Studio (Gemini)", "https://aistudio.google.com/apikey", ["flash-lite", "flash"]),
     ("nvidia", "NVIDIA (build.nvidia.com)", "https://build.nvidia.com/settings/api-keys", ["glm-5.3-flash", "nemotron", "kimi"]),
+    ("requesty", "Requesty", "https://app.requesty.ai/api-keys", ["nemotron-3-ultra"]),
+    ("zai", "Z.ai", "https://z.ai/manage-apikey/apikey-list", ["glm-4.7-flash"]),
+    ("cloudflare-workers-ai", "Cloudflare Workers AI", "https://dash.cloudflare.com/?to=/:account/ai/workers-ai",
+     ["glm-4.7-flash"]),
 ]
 # The free models of each provider other than OpenRouter (whose free models are read from its price list) and the
 # address of its OpenAI-style service. Only these are offered; lib/free-ai.json replaces them (load_free_ai).
@@ -87,14 +95,26 @@ FREE_MODELS = {
     "nvidia": ["moonshotai/kimi-k3.1-pro", "z-ai/glm-5.3-flash", "nvidia/nemotron-3-ultra-550b-a55b",
                "minimaxai/minimax-m3.1-flash", "nvidia/nemotron-3.5-super-vl-120b-a12b", "stepfun-ai/step-5-preview",
                "poolside/laguna-xs-2.1"],
+    # piloted 2026-12-07 (OpenCode 2.4.5 fixed a real bug with each; tests/course-setup/test_v2_config.py PILOTED)
+    "requesty": ["nvidia/nemotron-3-ultra-550b-a55b"],
+    "zai": ["glm-4.7-flash"],
+    "cloudflare-workers-ai": ["@cf/zai-org/glm-4.7-flash"],
 }
 PROVIDER_API = {
     "groq": "https://api.groq.com/openai/v1",
     "google": "https://generativelanguage.googleapis.com/v1beta/openai",
     "nvidia": "https://integrate.api.nvidia.com/v1",
+    "requesty": "https://router.requesty.ai/v1",
+    "zai": "https://api.z.ai/api/paas/v4",
+    # each student's own account ID goes where {account} stands (ACCOUNT_PROVIDERS, provider_api)
+    "cloudflare-workers-ai": "https://api.cloudflare.com/client/v4/accounts/{account}/ai/v1",
 }
 # the only host each provider's key may be sent to; lib/free-ai.json cannot change these (free_ai_problems)
 API_HOSTS = {pid: urllib.parse.urlsplit(url).hostname for pid, url in PROVIDER_API.items()}
+# providers whose address holds the student's own account ID (Cloudflare: .../accounts/<32 hex digits>/ai/v1), asked
+# for with the key and saved beside it; without it the provider is left out (its own provider stays switched off)
+ACCOUNT_PROVIDERS = ("cloudflare-workers-ai",)
+ACCOUNT_ID = re.compile(r"[0-9a-f]{32}")
 # The add-on in the course folder (.opencode/plugins/free-ai-switch.js) reads this: the free models from the
 # student's own accounts that answered the setup's test, best first.
 FALLBACK_FILE = pathlib.Path.home() / ".config" / "metascience" / "free-ai-fallback.json"
@@ -146,7 +166,8 @@ def free_ai_problems(doc) -> list[str]:
             if pid not in GUARDED_PROVIDERS:
                 bad.append(f"{pid}: not one of the providers the money guard switches off ({', '.join(GUARDED_PROVIDERS)})")
             fm = pr.get("free_models")
-            if not isinstance(fm, list) or not fm or not all(isinstance(x, str) and re.fullmatch(r"[\w.:/-]{1,80}", x)
+            # "@" for Cloudflare's names (@cf/zai-org/glm-4.7-flash)
+            if not isinstance(fm, list) or not fm or not all(isinstance(x, str) and re.fullmatch(r"@?[\w.:/-]{1,80}", x)
                                                              for x in fm):
                 bad.append(f"{pid}: free_models must be a non-empty list of model ids (only these are offered)")
             elif hints_ok and not any(x in m for x in h for m in fm):
@@ -161,6 +182,9 @@ def free_ai_problems(doc) -> list[str]:
                 ok = False
             if not ok:
                 bad.append(f"{pid}: api must be an https address on {API_HOSTS.get(pid, 'its own host')}")
+            # the student's account ID goes only where the address needs it: never a fixed account of someone else's
+            elif ("{account}" in str(pr.get("api"))) != (pid in ACCOUNT_PROVIDERS):
+                bad.append(f"{pid}: api must hold {{account}} exactly when the provider needs the student's account ID")
     return bad
 
 
@@ -470,19 +494,59 @@ def deny_policies() -> list[dict]:
     return [{"action": "provider.use", "resource": pid, "effect": "deny"} for pid in GUARDED_PROVIDERS]
 
 
-def free_provider(pid: str, key_ref: str) -> tuple[dict, dict]:
-    """The course settings for a Groq, Google or NVIDIA key, showing only that provider's free models:
+def free_provider(pid: str, key_ref: str, api: str | None = None) -> tuple[dict, dict]:
+    """The course settings for a key of a provider other than OpenRouter, showing only that provider's free models:
     - for OpenCode 1.x: its own provider with the key and a "whitelist" of the free models;
     - for OpenCode 2 (which ignores the whitelist and whose own provider is switched off, deny_policies): a provider of
       ours, "<id>-free", that lists only the free models.
-    Proven with OpenCode 2: tests/course-setup/test_v2_money_guard.py (a paid model named with -m is refused)."""
+    api: the service's address (default provider_api; a provider whose address needs the student's account ID raises
+    ValueError without one). Proven with OpenCode 2: tests/course-setup/test_v2_money_guard.py (a paid model named with
+    -m is refused)."""
     free = FREE_MODELS[pid]
+    api = api or provider_api(pid)
+    if not api:
+        raise ValueError(f"{pid}: no account ID saved")
     v1 = {"options": {"apiKey": key_ref}, "whitelist": list(free)}
+    if pid in ACCOUNT_PROVIDERS:   # OpenCode's own provider would read the account from CLOUDFLARE_ACCOUNT_ID instead
+        v1["options"]["baseURL"] = api
     name = dict((p, n) for p, n, _u, _h in PROVIDERS).get(pid, pid)
     v2 = {"package": "@opencode/ai/providers/openai-compatible", "name": f"{name} (free models only)",
-          "settings": {"baseURL": PROVIDER_API[pid], "apiKey": key_ref},
+          "settings": {"baseURL": api, "apiKey": key_ref},
           "models": {m: free_entry() for m in free}}
     return v1, v2
+
+
+def account_path(pid: str) -> pathlib.Path:
+    return KEY_DIR / f"{pid}.account"
+
+
+def account_of(pid: str) -> str | None:
+    """The account ID saved for a provider whose address needs one (ACCOUNT_PROVIDERS), or None."""
+    try:
+        a = account_path(pid).read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    return a if ACCOUNT_ID.fullmatch(a) else None
+
+
+def save_account(pid: str, raw: str) -> bool:
+    """Save a pasted account ID (spaces and capitals are forgiven). Anything but 32 hex digits is refused: it goes into
+    the address the key is sent to. True when saved."""
+    a = clean_key(raw or "").lower()
+    if not ACCOUNT_ID.fullmatch(a):
+        return False
+    save_key(pid, a, account_path(pid))
+    return True
+
+
+def provider_api(pid: str) -> str | None:
+    """The address of a provider's service, with the student's account ID filled in where it needs one (None when that
+    account ID is not saved)."""
+    url = PROVIDER_API.get(pid)
+    if url and "{account}" in url:
+        a = account_of(pid)
+        return url.replace("{account}", a) if a else None
+    return url
 
 
 def global_opencode_config() -> pathlib.Path:
@@ -667,6 +731,10 @@ def write_config(course: pathlib.Path, log=print) -> pathlib.Path:
                 providers[pid] = guard.pop("provider")["openrouter"]
                 guard["providers"] = {**own, **guard.get("providers", {})}
             elif pid in FREE_MODELS and pid in PROVIDER_API:
+                if not provider_api(pid):
+                    log(f"note: {_name} is left out: its key is saved but not your account's Account ID. Run the key "
+                        f"step again ({keys_command()}) and paste both")
+                    continue
                 # only the provider's free models, as for OpenRouter (d-1716fb)
                 providers[pid], guard.setdefault("providers", {})[f"{pid}-free"] = free_provider(pid, ref)
     if not guard.get("providers"):
@@ -707,17 +775,22 @@ def write_config(course: pathlib.Path, log=print) -> pathlib.Path:
 
 
 # ----------------------------------------------------------------------------- keys
-def save_key(pid: str, key: str) -> None:
+def save_key(pid: str, key: str, target: pathlib.Path | None = None) -> None:
+    target = target or key_path(pid)
     KEY_DIR.mkdir(parents=True, exist_ok=True)
     if IS_WIN:
-        key_path(pid).write_text(key, encoding="utf-8")
+        target.write_text(key, encoding="utf-8")
         return
     # created private from the first byte (write_text then chmod left a moment with the default permissions)
     os.chmod(KEY_DIR, 0o700)
-    fd = os.open(key_path(pid), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(key)
-    os.chmod(key_path(pid), 0o600)
+    os.chmod(target, 0o600)
+
+
+def keys_command() -> str:
+    return "install-windows.cmd -Keys" if IS_WIN else "bash setup-mac.sh --keys"
 
 
 def clean_key(raw: str) -> str:
@@ -831,7 +904,8 @@ def key_wizard(course: pathlib.Path) -> None:
         if key:
             save_key("openrouter", key)
             print("  saved the OpenRouter key")
-    more = ask("\nAdd keys for other free services too (Groq, Google, NVIDIA)? Most students skip this. [y/N]")
+    names = ", ".join(n.split(" (")[0] for p, n, _u, _h in PROVIDERS if p != "openrouter")
+    more = ask(f"\nAdd keys for other free services too ({names})? Most students skip this. [y/N]")
     if more.strip().lower() in ("y", "yes"):
         print("For each one a web page opens: 1. sign up with your UNIVERSITY email,  2. create a key,")
         print("3. copy it,  4. paste it here (it stays hidden). Press Enter without pasting to skip a service.\n")
@@ -848,6 +922,16 @@ def key_wizard(course: pathlib.Path) -> None:
             if key:
                 save_key(pid, key)
                 print(f"    saved {name} key")
+            if pid in ACCOUNT_PROVIDERS and (key or (have and not account_of(pid))):
+                # the address holds the account: Cloudflare shows the Account ID beside "Create a Workers AI API Token"
+                for _ in range(3):
+                    raw = ask(f"    Paste your {name} Account ID (32 letters and digits, on the same page), "
+                              "or press Enter to skip:")
+                    if not raw.strip() or save_account(pid, raw):
+                        break
+                    print("    That is not an Account ID (it has 32 letters a-f and digits 0-9). Try again.")
+                print(f"    saved {name} Account ID" if account_of(pid) else
+                      f"    no Account ID: {name} stays off until you add it ({keys_command()})")
     write_config(course)
 
 
@@ -936,13 +1020,33 @@ def code_addon_rows(listing: str, parts: tuple[str, ...]) -> tuple[list[str], li
     return missing, old
 
 
+def written_models(course: pathlib.Path, cid: str, record=None) -> list[str]:
+    """The models of one of our own providers ("<id>-free", OpenCode 2) as the setup wrote them into the course
+    settings. OpenCode 2.4.5 lists those providers in only some listings (2026-12-07: 2 of 6; the key check's 8
+    listings all missed Requesty), so the key check takes them from here and then asks the model itself."""
+    if not cid.endswith("-free"):
+        return []
+    try:
+        models = json.loads((course / "opencode.json").read_text(encoding="utf-8"))["providers"][cid]["models"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    out = [f"{cid}/{m}" for m in models] if isinstance(models, dict) else []
+    if record and out:
+        record(f"models {cid} (from the course settings)", 0, "\n".join(out))
+    return out
+
+
 def test_keys(course: pathlib.Path, t: "Table", record) -> list[dict]:
     """Test each saved free key with one short question; write the backup list the course add-on switches to."""
     backups = []   # free models from the student's own accounts that answered: the add-on switches to these
     for pid, name, _url, hints in PROVIDERS:
         if not key_path(pid).is_file():
             continue
-        listed = list_models(catalog_id(pid), course, record)
+        if pid in PROVIDER_API and not provider_api(pid):
+            t.add("WARN", f"Key: {name}", f"the key is saved but not the Account ID it needs; run {keys_command()} "
+                  "and paste both (optional: the built-in free models still work)")
+            continue
+        listed = written_models(course, catalog_id(pid), record) or list_models(catalog_id(pid), course, record)
         model = pick(listed, hints)
         if not model:
             # an optional key never turns the setup red (class 2026-11-09; student report 2026-11-12)
@@ -1281,7 +1385,9 @@ def check(course: pathlib.Path, skip_ai: bool, log_file: pathlib.Path, parts: tu
         # a free key the student saved is the way round "Free usage limit reached" (one per provider, after the free models)
         for pid, _name, _url, hints in PROVIDERS:
             if key_path(pid).is_file():
-                m = pick(list_models(catalog_id(pid), course), hints)
+                # our own "<id>-free" providers from the course settings first: OpenCode 2.4.5 leaves them out of
+                # most listings (written_models)
+                m = pick(written_models(course, catalog_id(pid)) or list_models(catalog_id(pid), course), hints)
                 if m:
                     tries.append(m)
         done, out, limited, ran, upgrade = None, "", False, 0, None

@@ -149,7 +149,11 @@ def test_real_opencode_hides_copilot_in_the_helper_folder(binary, tmp_path):
     env.update(HOME=str(tmp_path), USERPROFILE=str(tmp_path), XDG_CONFIG_HOME=str(tmp_path / ".config"),
                XDG_DATA_HOME=str(tmp_path / ".local/share"), XDG_CACHE_HOME=str(tmp_path / ".cache"),
                XDG_STATE_HOME=str(tmp_path / ".local/state"), OPENCODE_DISABLE_AUTOUPDATE="1",
-               GITHUB_TOKEN="ghp_test_not_a_real_token")
+               # every name Copilot may read: models.dev now names COPILOT_GITHUB_TOKEN, not GITHUB_TOKEN (seen
+               # 2026-12-08); with GITHUB_TOKEN alone the 1.x control showed no Copilot whenever OpenCode loaded the
+               # live catalogue, and the test proved nothing
+               GITHUB_TOKEN="ghp_test_not_a_real_token", COPILOT_GITHUB_TOKEN="ghp_test_not_a_real_token",
+               GH_TOKEN="ghp_test_not_a_real_token")
     said = {}
     for name, c in (("control", {k: val for k, val in cfg.items() if k != "disabled_providers"}), ("helper", cfg)):
         d = tmp_path / name

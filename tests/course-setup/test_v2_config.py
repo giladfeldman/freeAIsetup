@@ -15,6 +15,7 @@ import io
 import json
 import os
 import pathlib
+import shutil
 import sys
 
 import pytest
@@ -520,14 +521,16 @@ SAID_401 = "> build · openai/gpt-oss-120b\nError: Invalid API Key"
 SAID_DEAD_PROXY = ("! retrying (attempt 11): ECONNREFUSED: Unable to connect. Is the computer able to access the url?\n"
                    "Error: ECONNREFUSED: Unable to connect. Is the computer able to access the url?")
 KEY_MODELS = {"openrouter": "openrouter-free/google/gemma-4-31b-it:free", "groq": "groq-free/openai/gpt-oss-120b",
-              "google": "google-free/gemini-3.5-flash-lite", "nvidia": "nvidia-free/z-ai/glm-5.3-flash"}
+              "google": "google-free/gemini-3.5-flash-lite", "nvidia": "nvidia-free/z-ai/glm-5.3-flash",
+              "requesty": "requesty-free/nvidia/nemotron-3-ultra-550b-a55b", "zai": "zai-free/glm-4.7-flash",
+              "cloudflare-workers-ai": "cloudflare-workers-ai-free/@cf/zai-org/glm-4.7-flash"}
 PROXY_VARS = ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy")
 
 
 def _key_row(cs, monkeypatch, tmp_path, pid, said):
     fake = FakeOpenCode(listed=list(KEY_MODELS.values()), answers={KEY_MODELS[pid]: (1, said)})
     monkeypatch.setattr(cs, "sh", fake)
-    cs.save_key(pid, "test-not-a-real-key")
+    save_test_key(cs, pid)
     t = cs.Table()
     with contextlib.redirect_stdout(io.StringIO()):
         cs.test_keys(tmp_path, t, lambda *a: None)
@@ -604,7 +607,7 @@ def test_ai_step_access_denied_is_a_refusal(cs):
 
 
 # ------------------------------------------------------------------ only the free models of Groq, Google and NVIDIA (d-1716fb)
-OTHERS = ("groq", "google", "nvidia")
+OTHERS = ("groq", "google", "nvidia", "requesty", "zai", "cloudflare-workers-ai")
 
 
 def test_the_course_list_passes_its_own_checks_and_names_free_models(cs):
@@ -670,7 +673,7 @@ def test_every_saved_key_shows_only_free_models(cs, monkeypatch, tmp_path, versi
     cs._OC_MAJOR = None
     monkeypatch.setattr(cs, "sh", FakeOpenCode(version=version, answers={"opencode/deepseek-v4.1-flash-free": PONG}))
     for pid in ("openrouter",) + OTHERS:
-        cs.save_key(pid, f"{pid}-test-not-a-real-key")
+        save_test_key(cs, pid)
     cfg = json.loads(cs.write_config(tmp_path / "course", log=lambda m: None).read_text(encoding="utf-8"))
     cs._OC_MAJOR = None
     assert "not-a-real-key" not in json.dumps(cfg)
@@ -683,7 +686,8 @@ def test_every_saved_key_shows_only_free_models(cs, monkeypatch, tmp_path, versi
         assert cfg["provider"][pid]["whitelist"] == cs.FREE_MODELS[pid]                 # OpenCode 1.x's guard
         own = cfg["providers"][f"{pid}-free"]                                            # OpenCode 2's own provider
         assert list(own["models"]) == cs.FREE_MODELS[pid]
-        assert own["settings"]["baseURL"] == cs.PROVIDER_API[pid] and own["settings"]["apiKey"].startswith("{file:")
+        assert own["settings"]["baseURL"] == cs.PROVIDER_API[pid].replace("{account}", ACCOUNT)
+        assert own["settings"]["apiKey"].startswith("{file:")
         assert all(m["capabilities"]["tools"] for m in own["models"].values())
     assert list(cfg["providers"]["openrouter-free"]["models"]) == list(OR_FREE)
 
@@ -691,7 +695,7 @@ def test_every_saved_key_shows_only_free_models(cs, monkeypatch, tmp_path, versi
 def test_without_keys_all_four_are_switched_off(cs, monkeypatch, tmp_path):
     monkeypatch.setattr(cs, "sh", FakeOpenCode(answers={"opencode/deepseek-v4.1-flash-free": PONG}))
     cfg = json.loads(cs.write_config(tmp_path / "course", log=lambda m: None).read_text(encoding="utf-8"))
-    assert {p["resource"] for p in cfg["policies"] if p["effect"] == "deny"} >= {"openrouter", "groq", "google", "nvidia"}
+    assert {p["resource"] for p in cfg["policies"] if p["effect"] == "deny"} >= {"openrouter", *OTHERS}
     assert "providers" not in cfg and "provider" not in cfg
 
 
@@ -699,7 +703,7 @@ def test_opencode_before_1_19_gets_only_the_whitelists(cs, monkeypatch, tmp_path
     cs._OC_MAJOR = None
     monkeypatch.setattr(cs, "sh", FakeOpenCode(version="1.18.11", answers={"opencode/deepseek-v4.1-flash-free": PONG}))
     for pid in OTHERS:
-        cs.save_key(pid, "test-not-a-real-key")
+        save_test_key(cs, pid)
     cfg = json.loads(cs.write_config(tmp_path / "course", log=lambda m: None).read_text(encoding="utf-8"))
     cs._OC_MAJOR = None
     assert "policies" not in cfg and "providers" not in cfg
@@ -723,3 +727,208 @@ def test_key_check_lists_our_free_provider_on_opencode_2(cs, monkeypatch, versio
     monkeypatch.setattr(cs, "sh", FakeOpenCode(version=version))
     assert cs.catalog_id("groq") == want
     cs._OC_MAJOR = None
+
+
+# ------------------------------------------------------------------ providers piloted 2026-12-07: Requesty, Z.ai, Workers AI
+# Each model below fixed a real bug with OpenCode 2.4.5 (a buggy stats.py, its test run afterwards by the pilot, the test
+# file unchanged; tmp/provider-pilot, 2026-12-07): requesty nvidia/nemotron-3-ultra-550b-a55b 172 s, zai glm-4.7-flash
+# 202 s, cloudflare-workers-ai @cf/zai-org/glm-4.7-flash 83 s. Failed and NOT offered: requesty google/gemma-4-31b-it
+# (rate-limited 11 times), cloudflare-workers-ai @cf/openai/gpt-oss-120b (refuses OpenCode's message format).
+PILOTED = {"requesty": ["nvidia/nemotron-3-ultra-550b-a55b"], "zai": ["glm-4.7-flash"],
+           "cloudflare-workers-ai": ["@cf/zai-org/glm-4.7-flash"]}
+# OpenCode's own providers that read the same key (OpenCode's catalogue, models.dev "env", 2026-12-07): a student who
+# sets ZHIPU_API_KEY also gets zhipuai's paid models, so each must be switched off with the one we offer
+SAME_KEY = {"requesty": ["requesty"], "zai": ["zai", "zai-coding-plan", "zhipuai", "zhipuai-coding-plan"],
+            "cloudflare-workers-ai": ["cloudflare-workers-ai", "cloudflare-ai-gateway"]}
+ACCOUNT = "0123456789abcdef0123456789abcdef"   # the shape of a Cloudflare account ID (32 hex digits); not a real one
+
+
+def save_test_key(cs, pid):
+    cs.save_key(pid, f"{pid}-test-not-a-real-key")
+    if pid in getattr(cs, "ACCOUNT_PROVIDERS", ()):
+        assert cs.save_account(pid, ACCOUNT)
+
+
+def test_the_piloted_providers_are_offered_with_only_their_tested_models(cs):
+    ids = [p for p, _n, _u, _h in cs.PROVIDERS]
+    for pid, models in PILOTED.items():
+        assert pid in ids and cs.FREE_MODELS.get(pid) == models, pid
+    for pid, _n, url, hints in cs.PROVIDERS:   # every key page is https and every hint finds a free model
+        assert url.startswith("https://") and (pid == "openrouter" or cs.pick([f"{pid}/{m}" for m in cs.FREE_MODELS[pid]], hints))
+
+
+def test_the_built_in_lists_offer_what_the_course_list_offers(cs, tmp_path):
+    """The lists used when lib/free-ai.json is damaged or missing name the same providers, models and addresses."""
+    copy = tmp_path / "builtin" / "course_setup.py"   # no free-ai.json beside it: the built-in lists stay
+    copy.parent.mkdir()
+    shutil.copyfile(CS_PATH, copy)
+    spec = importlib.util.spec_from_file_location("course_setup_builtin", copy)
+    built = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(built)
+    doc = json.loads((ROOT / "lib" / "free-ai.json").read_text(encoding="utf-8"))
+    others = [p for p in doc["providers"] if p["id"] != "openrouter"]
+    assert [p for p, _n, _u, _h in built.PROVIDERS] == [p["id"] for p in doc["providers"]]
+    assert built.FREE_MODELS == {p["id"]: p["free_models"] for p in others}
+    assert built.PROVIDER_API == {p["id"]: p["api"] for p in others}
+
+
+@pytest.mark.parametrize("pid", list(SAME_KEY))
+def test_every_provider_reading_the_same_key_is_switched_off(cs, pid):
+    for other in SAME_KEY[pid]:
+        assert {"action": "provider.use", "resource": other, "effect": "deny"} in cs.deny_policies(), other
+        assert other in cs.v2_disabled_providers(), other
+
+
+def _catalogue():
+    """OpenCode's provider catalogue (its cached copy of models.dev, else models.dev itself); None when unreadable."""
+    import urllib.request
+    for src in (pathlib.Path.home() / ".cache" / "opencode" / "models.json", "https://models.dev/api.json"):
+        try:
+            if isinstance(src, pathlib.Path):
+                return json.loads(src.read_text(encoding="utf-8"))
+            with urllib.request.urlopen(urllib.request.Request(src, headers={"User-Agent": "freeAIsetup-test"}),
+                                        timeout=30) as r:
+                return json.load(r)
+        except Exception:
+            continue
+    return None
+
+
+def test_every_provider_sharing_a_key_with_an_offered_one_is_switched_off(cs):
+    """The class (2026-12-07): OpenCode offers paid models from ANY of its providers whose key variable the student set.
+    For every provider the course offers, each OpenCode provider reading one of the same variables must be switched off."""
+    cat = _catalogue()
+    if not cat:
+        pytest.skip("OpenCode's catalogue could not be read (no cache, offline): the same-key check did not run")
+    by_env: dict[str, set] = {}
+    for p, v in cat.items():
+        for e in v.get("env", []) if isinstance(v, dict) else []:
+            by_env.setdefault(e, set()).add(p)
+    offered = [p for p, _n, _u, _h in cs.PROVIDERS]
+    missing = {p: sorted(q for e in cat.get(p, {}).get("env", []) for q in by_env[e] if q not in cs.GUARDED_PROVIDERS)
+               for p in offered}
+    assert all(p in cat for p in offered), [p for p in offered if p not in cat]
+    assert not any(missing.values()), missing
+
+
+def test_workers_ai_without_its_account_id_is_left_out_and_said(cs, monkeypatch, tmp_path):
+    monkeypatch.setattr(cs, "sh", FakeOpenCode(answers={"opencode/deepseek-v4.1-flash-free": PONG}))
+    cs.save_key("cloudflare-workers-ai", "cf-test-not-a-real-key")
+    notes = []
+    cfg = json.loads(cs.write_config(tmp_path / "course", log=notes.append).read_text(encoding="utf-8"))
+    assert "cloudflare-workers-ai-free" not in cfg.get("providers", {})
+    assert any("Account ID" in n for n in notes), notes
+    assert "cloudflare-workers-ai" in cfg["disabled_providers"]
+
+
+@pytest.mark.parametrize("version", ["opencode v2.4.5", "1.19.6"])
+def test_workers_ai_address_carries_the_students_account_id(cs, monkeypatch, tmp_path, version):
+    cs._OC_MAJOR = None
+    monkeypatch.setattr(cs, "sh", FakeOpenCode(version=version, answers={"opencode/deepseek-v4.1-flash-free": PONG}))
+    save_test_key(cs, "cloudflare-workers-ai")
+    cfg = json.loads(cs.write_config(tmp_path / "course", log=lambda m: None).read_text(encoding="utf-8"))
+    cs._OC_MAJOR = None
+    url = f"https://api.cloudflare.com/client/v4/accounts/{ACCOUNT}/ai/v1"
+    v1 = cfg["provider"]["cloudflare-workers-ai"]
+    assert v1["whitelist"] == PILOTED["cloudflare-workers-ai"] and v1["options"]["baseURL"] == url
+    own = cfg["providers"]["cloudflare-workers-ai-free"]
+    assert own["settings"]["baseURL"] == url and list(own["models"]) == PILOTED["cloudflare-workers-ai"]
+    assert "{account}" not in json.dumps(cfg)
+
+
+@pytest.mark.parametrize("bad", ["", "abc", "../../evil", ACCOUNT + "/x", ACCOUNT[:-1] + "g", ACCOUNT + "0",
+                                 "https://evil.example/" + ACCOUNT])
+def test_a_malformed_account_id_is_refused(cs, bad):
+    assert cs.save_account("cloudflare-workers-ai", bad) is False
+    assert cs.account_of("cloudflare-workers-ai") is None
+
+
+def test_an_account_id_pasted_with_spaces_or_capitals_is_kept(cs):
+    assert cs.save_account("cloudflare-workers-ai", "  " + ACCOUNT.upper() + "\n")
+    assert cs.account_of("cloudflare-workers-ai") == ACCOUNT
+
+
+def test_key_check_names_a_missing_account_id(cs, monkeypatch, tmp_path):
+    monkeypatch.setattr(cs, "sh", FakeOpenCode(listed=[]))
+    cs.save_key("cloudflare-workers-ai", "cf-test-not-a-real-key")
+    t = cs.Table()
+    with contextlib.redirect_stdout(io.StringIO()):
+        cs.test_keys(tmp_path, t, lambda *a: None)
+    rows = [r for r in t.rows if r[1].startswith("Key:")]
+    assert len(rows) == 1 and rows[0][0] == "WARN" and "Account ID" in rows[0][2], rows
+
+
+def test_key_wizard_offers_every_provider_and_asks_workers_ai_for_its_account(cs, monkeypatch, tmp_path):
+    asked, opened = [], []
+    answers = iter(["n", "y"])   # OpenRouter: no; other services: yes
+
+    def ask(prompt):
+        asked.append(prompt)
+        if "Account ID" in prompt:
+            return ACCOUNT
+        return next(answers, "")
+    monkeypatch.setattr(cs, "ask", ask)
+    monkeypatch.setattr(cs.getpass, "getpass", lambda prompt="": "cf-test-key" if "Cloudflare" in prompt else "")
+    monkeypatch.setattr(cs.webbrowser, "open", lambda url: opened.append(url))
+    monkeypatch.setattr(cs, "write_config", lambda course, log=print: None)
+    with contextlib.redirect_stdout(io.StringIO()):
+        cs.key_wizard(tmp_path / "course")
+    more = next(a for a in asked if "other free services" in a)
+    assert all(n.split(" (")[0] in more for p, n, _u, _h in cs.PROVIDERS if p != "openrouter"), more
+    assert sorted(opened) == sorted(u for p, _n, u, _h in cs.PROVIDERS if p != "openrouter")
+    assert cs.account_of("cloudflare-workers-ai") == ACCOUNT
+    assert cs.key_path("cloudflare-workers-ai").read_text(encoding="utf-8") == "cf-test-key"
+
+
+@pytest.mark.parametrize("pid", ["openrouter", *OTHERS])
+def test_key_check_does_not_depend_on_opencodes_model_listing(cs, monkeypatch, tmp_path, pid):
+    """OpenCode 2.4.5 lists the course folder's own providers in only some listings (2026-12-07, e2e: requesty-free in 2
+    of 6, and the key check's 8 listings all missed it). The models of our "<id>-free" providers are the ones the setup
+    wrote into the course settings, so the key check takes them from there and asks the model itself."""
+    cs._OC_MAJOR = None
+    course = tmp_path / "course"
+    monkeypatch.setattr(cs, "sh", FakeOpenCode(version="opencode v2.4.5", listed=["opencode/deepseek-v4.1-flash-free"],
+                                               answers={"opencode/deepseek-v4.1-flash-free": PONG, KEY_MODELS[pid]: PONG}))
+    save_test_key(cs, pid)
+    cs.write_config(course, log=lambda m: None)
+    t = cs.Table()
+    with contextlib.redirect_stdout(io.StringIO()):
+        cs.test_keys(course, t, lambda *a: None)
+    cs._OC_MAJOR = None
+    rows = [r for r in t.rows if r[1].startswith("Key:")]
+    assert len(rows) == 1 and rows[0][0] == "OK" and KEY_MODELS[pid] in rows[0][2], rows
+
+
+# OpenCode 2.4.5 leaves our own "<id>-free" providers out of most model listings (2026-12-07: 2 of 6). The key check and
+# the final check take their models from the course settings first (written_models); review 2026-12-09 found the final
+# check still asked only the listing.
+def _course_with_requesty(cs, tmp_path):
+    course = tmp_path / "course"
+    (course / "check").mkdir(parents=True)
+    (course / "opencode.json").write_text(json.dumps(
+        {"providers": {"requesty-free": {"models": {m: {} for m in PILOTED["requesty"]}}}}), encoding="utf-8")
+    cs.save_key("requesty", "rq-test-not-a-real-key")
+    return course
+
+
+def test_written_models_reads_only_our_own_free_providers(cs, tmp_path):
+    course = _course_with_requesty(cs, tmp_path)
+    assert cs.written_models(course, "requesty-free") == ["requesty-free/" + PILOTED["requesty"][0]]
+    assert cs.written_models(course, "requesty") == []            # OpenCode's own provider: never from the file
+    assert cs.written_models(course, "zai-free") == []            # not written
+    assert cs.written_models(tmp_path / "nowhere", "requesty-free") == []
+
+
+def test_final_check_tries_a_saved_key_whose_provider_the_listing_left_out(cs, monkeypatch, tmp_path):
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    cs._OC_MAJOR = None
+    limit = (1, "Error: Free usage limit reached. Connect a provider")
+    fake = FakeOpenCode(answers={m: limit for m in LISTED if m.startswith("opencode/")})   # listing has no requesty-free
+    monkeypatch.setattr(cs, "sh", fake)
+    course = _course_with_requesty(cs, tmp_path)
+    with contextlib.redirect_stdout(io.StringIO()):
+        cs.check(course, False, tmp_path / "log.txt", ())
+    cs._OC_MAJOR = None
+    # the final check's own task only (the key check's PONG question asks the same model)
+    tried = [c[c.index("-m") + 1] for c in fake.runs() if "-m" in c and "check-task.md" in c[-1]]
+    assert "requesty-free/" + PILOTED["requesty"][0] in tried, tried
