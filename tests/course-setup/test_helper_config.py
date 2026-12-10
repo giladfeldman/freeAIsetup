@@ -61,8 +61,10 @@ def helper_cfg_windows(version: str) -> dict:
 
 
 def helper_cfg_mac(version: str) -> dict:
-    bash = shutil.which("bash")
-    if not bash:
+    # Git for Windows' bash, never Windows' own System32 bash.exe (the WSL launcher), which PATH may find first
+    git_bash = pathlib.Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Git" / "bin" / "bash.exe"
+    bash = str(git_bash) if os.name == "nt" and git_bash.is_file() else shutil.which("bash")
+    if not bash or (os.name == "nt" and pathlib.Path(bash).parent.name.lower() == "system32"):
         pytest.skip("no bash")
     s = (ROOT / "setup-mac.sh").read_text(encoding="utf-8")
     oc_version = re.search(r"^oc_version\(\) \{.*?^\}", s, re.M | re.S).group(0)

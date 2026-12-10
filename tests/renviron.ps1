@@ -34,7 +34,11 @@ try {
     Check 'Windows: only the setup lines there: the file is left empty, not one blank line' ((Get-Item -LiteralPath $file).Length -eq 0) "$((Get-Item -LiteralPath $file).Length) bytes"
   }
   # ---- Mac uninstaller (its function, run by bash)
-  $bash = (Get-Command bash -ErrorAction SilentlyContinue).Source
+  # Git for Windows' bash by its install folder first: a PowerShell profile may leave it off PATH, and Windows' own
+  # System32\bash.exe is the WSL launcher, not a bash this test can use
+  $bash = @("$env:ProgramFiles\Git\bin\bash.exe", "${env:ProgramFiles(x86)}\Git\bin\bash.exe", "$env:LOCALAPPDATA\Programs\Git\bin\bash.exe") |
+    Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+  if (-not $bash) { $bash = Get-Command bash -All -ErrorAction SilentlyContinue | Where-Object { $_.Source -notlike "$env:SystemRoot\*" } | Select-Object -First 1 -ExpandProperty Source }
   if (-not $bash) { Check 'bash found for the Mac part' $false 'no bash on PATH' } else {
     $sh = @'
 set -u
