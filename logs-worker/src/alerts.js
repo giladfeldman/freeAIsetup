@@ -102,7 +102,7 @@ export function normalizeResult(raw, platform) {
 // themselves, so a new step name without a part fails the tests (Sol review 2026-11-24: the website tools' Windows
 // names, "R in VS Code", the AI keys and the automatic AI switch were counted as "core").
 const COMPONENT_OF = [
-  [/^(R step|R packages|R on PATH|Pandoc for R|Rscript|R)$/i, "r"], [/^RStudio/i, "rstudio"],
+  [/^(R step|R packages|R package folder|R on PATH|Pandoc for R|Rscript|R)$/i, "r"], [/^RStudio/i, "rstudio"],
   // the report step renders with Quarto (and R): a failure there is the Quarto part's
   [/^(Quarto|quarto|Report step)$/i, "quarto"], [/^(Python (step|environment|course packages))$/i, "python"],
   [/^(Node\.js|node)$/i, "node"], [/^(VS Code.*|code|R in VS Code)$/i, "vscode"],
