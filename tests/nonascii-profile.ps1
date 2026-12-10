@@ -57,14 +57,17 @@ try {
   $tmpd = ((& Rscript -e "cat(tempdir())") 2>$null | Out-String).Trim()
   Check "R's temp folder is under the profile" ($tmpd -like "*$name*") $tmpd
   $pk = @(); if (Want 'r') { $pk += 'languageserver' }; if (Want 'quarto') { $pk += 'rmarkdown', 'knitr' }
-  if ($pk) { & Rscript -e "install.packages(c('$($pk -join "','")'), lib = Sys.getenv('R_LIBS_USER'), repos = 'https://cloud.r-project.org', type = 'binary', quiet = TRUE)" 2>&1 | Out-Null }
+  # R's own messages are kept: a failed install (2 of 3 full runs on 2026-12-10, none since) showed no reason
+  $io = ''
+  if ($pk) { $io = ((& Rscript -e "install.packages(c('$($pk -join "','")'), lib = Sys.getenv('R_LIBS_USER'), repos = 'https://cloud.r-project.org', type = 'binary', quiet = TRUE)") 2>&1 | Out-String).Trim() }
+  $why = if ($io) { " | install said: $($io.Substring([Math]::Max(0, $io.Length - 600)))" } else { '' }
   if (Want 'r') {
     $rv = ((& Rscript -e "cat(as.character(getRversion() >= '4.5'), as.character(packageVersion('languageserver')))") 2>$null | Out-String).Trim()
-    Check 'languageserver installed' ($rv -match '\d') $rv
+    Check 'languageserver installed' ($rv -match '\d') "$rv$why"
   }
   if (Want 'quarto') {
     $loads = ((& Rscript -e "cat(requireNamespace('rmarkdown', quietly = TRUE))") 2>$null | Out-String).Trim()
-    Check 'rmarkdown loads from the profile library' ($loads -eq 'TRUE') $loads
+    Check 'rmarkdown loads from the profile library' ($loads -eq 'TRUE') "$loads$why"
   }
 
   # ---- the setup's R package step (setup-windows.ps1 Install-RPackages, lifted): a package bug that installing
@@ -191,7 +194,12 @@ doc = {'`$schema': 'https://opencode.ai/config.json', 'provider': {'openrouter':
     $wo = (& uv run --no-project --python 3.12 --quiet python $wf 2>&1) | Out-String
     Check 'the setup writes OpenCode settings under the profile' ($LASTEXITCODE -eq 0) $wo.Trim()
     Push-Location -LiteralPath $proj
-    try { $o = (& $oc debug config) 2>&1 | Out-String; $code = $LASTEXITCODE } finally { Pop-Location }
+    # OpenCode 2: --standalone, else the call joins a background service on a fixed port that another run may have
+    # started with its own settings (2026-12-10: a test's leftover service held the port and this check failed);
+    # OpenCode 1.x refuses the flag
+    $ocMajor = if ("$((& $oc --version) 2>$null)" -match '(\d+)\.\d+') { [int]$Matches[1] } else { 0 }
+    $sa = @(if ($ocMajor -ge 2) { '--standalone' })
+    try { $o = (& $oc debug config @sa) 2>&1 | Out-String; $code = $LASTEXITCODE } finally { Pop-Location }
     Check 'OpenCode reads a settings file with a key file under the profile' ($code -eq 0 -and $o -notmatch 'bad file reference') "exit $code $($o.Substring(0, [Math]::Min(1500, $o.Length)))"
   } else { Check 'OpenCode found' $false 'no opencode on PATH' }
   }

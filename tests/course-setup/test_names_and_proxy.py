@@ -18,6 +18,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import re
 import shutil
 import socket
 import subprocess
@@ -98,9 +99,16 @@ def test_real_opencode_reads_the_key_through_a_chinese_folder(cs, monkeypatch, t
     course = tmp_path / "course"
     cs.write_config(course, log=lambda m: None)
     env = dict(os.environ, XDG_CONFIG_HOME=str(tmp_path / "xdg-real"), OPENCODE_DISABLE_AUTOUPDATE="1")
-    r = subprocess.run([shutil.which("opencode"), "models", "openrouter"], cwd=course, env=env, capture_output=True,
+    oc = shutil.which("opencode")
+    ver = subprocess.run([oc, "--version"], capture_output=True, text=True, timeout=60).stdout
+    major = int(m.group(1)) if (m := re.search(r"(\d+)\.\d+", ver)) else 0
+    # OpenCode 2: "models <provider>" only prints the help (which has no error in it: an empty pass), and without
+    # --standalone the call joins a background service that another run may have started with its own settings
+    args = ["models", "--standalone"] if major >= 2 else ["models", "openrouter"]
+    r = subprocess.run([oc, *args], cwd=course, env=env, capture_output=True,
                        text=True, encoding="utf-8", errors="replace", timeout=180)
     out = r.stdout + r.stderr
+    assert r.returncode == 0 and "USAGE" not in out, f"OpenCode {ver.strip()} did not list models: {out[-500:]}"
     assert "bad file reference" not in out and "does not exist" not in out, out[-500:]
 
 
