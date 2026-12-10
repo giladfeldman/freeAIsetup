@@ -55,6 +55,9 @@ try {
   $text = Get-Content -LiteralPath (Join-Path $root 'setup-windows.ps1') -Raw
   Check 'Install-RDirect: one-account install switches (no admin), into this account''s Programs folder' ($text -match "'/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER'" -and $text -match "Programs\\R\\")
   Check 'Install-Tools: the R it installs is recorded for the uninstall (inno)' ($text -match "Record-Install 'r' 'inno' \`$rdir")
+} catch {
+  # a stop part-way skips every check after it: a failure, never a pass (d-1c5377, tests/ps_try_catch.py)
+  Check 'the test ran to its end' $false "stopped at: $_ ($($_.InvocationInfo.PositionMessage))"
 } finally {
   $env:Path = $savePath; $env:ProgramFiles = $savePf; ${env:ProgramFiles(x86)} = $savePf86; $env:LOCALAPPDATA = $saveLa
   Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue

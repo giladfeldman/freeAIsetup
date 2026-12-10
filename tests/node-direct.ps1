@@ -93,6 +93,9 @@ function Download(`$u, `$d) { Add-Content -LiteralPath '$work\urls.txt' -Value `
   # the Mac twin of message 7
   $mac = Get-Content -LiteralPath (Join-Path $root 'setup-mac.sh') -Raw
   Check 'Mac: "Node.js is missing" no longer names the upgrade rule' ($mac -notmatch 'Node\.js is missing"\); it needs Node\.js \$min or newer \(this setup never upgrades')
+} catch {
+  # a stop part-way skips every check after it: a failure, never a pass (d-1c5377, tests/ps_try_catch.py)
+  Check 'the test ran to its end' $false "stopped at: $_ ($($_.InvocationInfo.PositionMessage))"
 } finally {
   $env:LOCALAPPDATA = $saveLa; $env:TEMP = $saveTemp
   Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue

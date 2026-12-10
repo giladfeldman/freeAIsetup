@@ -49,12 +49,20 @@ printf 'R_LIBS_USER=~/myR\n\n%s\nPATH="%s:${PATH}"\n' "$mk" "$WD/m/gone" > "$f";
 grep -qxF "$mk" "$f" || grep -q '^PATH=' "$f" || echo REMOVED-WHEN-GONE
 grep -qx 'R_LIBS_USER=~/myR' "$f" && echo OWN-KEPT
 '@
-    $out = ($sh | & $bash -s -- ($Root -replace '\\', '/') ($w -replace '\\', '/')) -join ' '
+    # a file, not a pipe: PowerShell pipes text to a program with $OutputEncoding, which can put a byte-order mark in
+    # front, and bash then saw "\357\273\277set: command not found" and skipped "set -u" (d-b422b6)
+    $shf = Join-Path $w 'renviron-mac.sh'
+    [IO.File]::WriteAllText($shf, ($sh -replace "`r`n", "`n"), (New-Object Text.UTF8Encoding $false))
+    $out = (& $bash ($shf -replace '\\', '/') ($Root -replace '\\', '/') ($w -replace '\\', '/') 2>&1) -join ' '
+    Check 'bash ran the snippet as written (no "command not found")' ($out -notmatch 'command not found') $out
     Check 'Mac uninstaller has renviron_cleanup' ($out -notmatch 'NOFUNC') $out
     Check 'Mac: pandoc folder still there, lines stay' ($out -match 'KEPT-WHILE-THERE') $out
     Check 'Mac: folder gone, lines removed' ($out -match 'REMOVED-WHEN-GONE') $out
     Check "Mac: the student's own line stays" ($out -match 'OWN-KEPT') $out
   }
+} catch {
+  # a stop part-way skips every check after it: a failure, never a pass (d-1c5377, tests/ps_try_catch.py)
+  Check 'the test ran to its end' $false "stopped at: $_ ($($_.InvocationInfo.PositionMessage))"
 } finally { Remove-Item -Recurse -Force -LiteralPath $w -ErrorAction SilentlyContinue }
 "renviron: $pass passed, $fail failed"
 if ($fail) { exit 1 }

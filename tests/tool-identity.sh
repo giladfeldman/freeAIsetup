@@ -56,5 +56,25 @@ check "a notice line before the version: still the real tool" '[ "$out" = yes ]'
 # the log names what answered, for a later report
 check "the log names the other program and what it said" 'grep -q "not gh itself: .gh --version. said .usage: gh" "$W/log.txt" 2>/dev/null'
 
+# uv and Quarto are judged by their answer too, and the size estimate never counts another program with a tool's
+# name as that tool (d-d6c02f; answers read from uv 0.9 and Quarto 1.8)
+sed -n '/^part_gb() {/,/^}/p' "$ROOT/setup-mac.sh" > "$W/part_gb.sh"
+fake() { # $1 = folder, $2 = command, $3 = what it answers to --version
+  mkdir -p "$1"; printf '#!/bin/sh\ncat <<"X"\n%s\nX\n' "$3" > "$1/$2"; chmod +x "$1/$2"; }
+for t in uv quarto; do
+  case "$t" in uv) ans='uv 0.9.5 (d5f39331a 2025-10-21)' ;; quarto) ans='1.8.25' ;; esac
+  fake "$W/id-real-$t" "$t" "$ans"; fake "$W/id-other-$t" "$t" "usage: $t [-h] host port"
+  r="$( PATH="$W/id-real-$t:/usr/bin:/bin"; LOG_FILE="$W/log.txt"; . "$W/lifted.sh" 2>/dev/null; is_tool "$t" && echo yes )"
+  o="$( PATH="$W/id-other-$t:/usr/bin:/bin"; LOG_FILE="$W/log.txt"; . "$W/lifted.sh" 2>/dev/null; is_tool "$t" && echo yes )"
+  check "$t, the real one: is_tool says yes" '[ "$r" = yes ]'
+  check "$t, another program with that name: is_tool says no" '[ "$o" != yes ]'
+done
+check "setup-mac.sh takes uv and Quarto as already installed only by their answer" \
+  '[ "$(grep -c "is_tool uv; then ok \"uv\" \"already installed\"" "$ROOT/setup-mac.sh")" -ge 2 ] && [ "$(grep -c "is_tool quarto; then ok \"Quarto\" \"already installed\"" "$ROOT/setup-mac.sh")" -ge 3 ] && ! grep -q "have uv; then ok \"uv\" \"already installed\"\|have quarto; then ok \"Quarto\" \"already installed\"" "$ROOT/setup-mac.sh"'
+for t in quarto node codex claude; do
+  fake "$W/gb-other-$t" "$t" "usage: $t [-h] host port"
+  g="$( PATH="$W/gb-other-$t:/usr/bin:/bin"; LOG_FILE="$W/log.txt"; COURSE_DIR="$W/none"; . "$W/lifted.sh" 2>/dev/null; . "$W/part_gb.sh"; part_gb "$t" )"
+  check "size estimate: another program called $t does not count as $t (needs space)" '[ -n "$g" ] && [ "$g" != 0 ]'
+done
 echo "tool-identity.sh: $pass passed, $fail failed"
 [ "$fail" = 0 ]

@@ -21,6 +21,10 @@ HOME = pathlib.Path.home().name
 PATTERNS = [(re.compile(r"\bLectures/\d\d-"), "a course lecture folder")] + [
     (re.compile(r"(?<![\w.-])" + re.escape(d) + r"[\\/]"), "a folder this checkout sits in") for d in OUTER] + [
     (re.compile(r"Users[\\/]" + re.escape(HOME) + r"(?![\w.-])", re.I), "this computer's home folder"),
+    # Git's bash turns a typed "/release" into "C:/Program Files/Git/release" (d-9a7e50); its own programs are fine
+    (re.compile(r"Program Files/Git/(?!bin/|usr/|cmd/|mingw)[a-z]"), "a command name turned into a local path"),
+    (re.compile(r"\bcoord\.py\b|deploy-drift-check|hosting-hygiene-check|\.claude/skills"),
+     "the maintainer's private release tooling"),
 ]
 SELF = pathlib.Path(__file__).resolve()
 
@@ -49,7 +53,8 @@ def main():
                              capture_output=True, text=True, check=True).stdout
         paths = [ROOT / f for f in out.splitlines()]
     # control: each pattern must fire on a planted example, so a broken pattern cannot pass silently
-    planted = ["see Lectures/05-Week/x.md"] + [f"in {d}/x" for d in OUTER] + ["C:\\Users\\" + HOME + "\\x"]
+    planted = ["see Lectures/05-Week/x.md"] + [f"in {d}/x" for d in OUTER] + ["C:\\Users\\" + HOME + "\\x"] + [
+        "(src: C:/Program Files/Git/release 2026)", "run coord.py attest"]
     dead = [what for (rx, what), s in zip(PATTERNS, planted) if not rx.search(s)]
     hits = scan(paths)
     for h in hits:

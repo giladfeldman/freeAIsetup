@@ -65,24 +65,31 @@ case "${1:-}" in
     # files a recorded Homebrew cask owns: brew lists only its own Caskroom copy (real Mac, 2026-12-04: R.app, quarto,
     # RStudio.app and VS Code read as unrecorded), so also the cask's app names in /Applications and the top folders of
     # every installer receipt its uninstall step names (a pkg cask's /Applications/R.app, /Applications/quarto)
-    : > "$OUT/cask-files.txt"
+    : > "$OUT/cask-files.txt"; : > "$OUT/cask-removal-only.txt"
+    # Only what a cask INSTALLS counts as its own (app, binary, pkg, ... artifacts, and the receipts its uninstall step
+    # names). A path its uninstall or zap step only names for removal (r-app: /usr/bin/R, /Library/Frameworks/R.Framework)
+    # is not proof the cask made it, so a leftover there must not be hidden; those paths are listed instead (d-ed476e).
     if brew_on; then awk -F'\t' '$2=="cask" {print $3}' "$T" | while read -r c; do
       brew list --cask "$c" 2>/dev/null
       brew info --cask --json=v2 "$c" 2>/dev/null | /usr/bin/python3 -c '
 import json, sys
-def walk(x, key=""):
+REMOVAL = {"uninstall", "zap", "uninstall_preflight", "uninstall_postflight"}
+def walk(x, key="", top=""):
     if isinstance(x, dict):
-        for k, v in x.items(): walk(v, k)
+        for k, v in x.items(): walk(v, k, top or k)
     elif isinstance(x, list):
-        for v in x: walk(v, key)
+        for v in x: walk(v, key, top)
     elif isinstance(x, str):
-        if key == "app" or x.endswith(".app"): print("APP\t" + x.split("/")[-1])
-        elif key == "pkgutil": print("PKGUTIL\t" + x)
+        if key == "pkgutil": print("PKGUTIL\t" + x)   # the receipt of what the cask installed
+        elif top in REMOVAL:
+            if x.startswith("/") or x.endswith(".app"): print("REMOVAL\t" + x)
+        elif key == "app" or x.endswith(".app"): print("APP\t" + x.split("/")[-1])
         elif x.startswith("/"): print("PATH\t" + x)
 for c in json.load(sys.stdin).get("casks", []): walk(c.get("artifacts", []))' | while IFS="$(printf '\t')" read -r k v; do
         case "$k" in
           (APP) echo "/Applications/$v"; echo "$HOME/Applications/$v" ;;
           (PATH) echo "$v" ;;
+          (REMOVAL) echo "$c: $v" >> "$OUT/cask-removal-only.txt" ;;
           # a cask names receipts with * wildcards (org.R-project*), not regular expressions (real Mac, 2026-12-04)
           (PKGUTIL) re="$(glob_re "$v")"; pkgutil --pkgs 2>/dev/null | grep -E "^($re)\$" | while read -r id; do
               loc="$(pkgutil --pkg-info "$id" 2>/dev/null | sed -n 's/^location: *//p')"; loc="/${loc#/}"; loc="${loc%/}"
@@ -91,6 +98,8 @@ for c in json.load(sys.stdin).get("casks", []): walk(c.get("artifacts", []))' | 
         esac; done
     done > "$OUT/cask-files.txt"; fi
     echo "--- files and folders the recorded casks own: $(wc -l < "$OUT/cask-files.txt") lines"
+    echo "--- paths the recorded casks name only for removal (not counted as theirs): $(wc -l < "$OUT/cask-removal-only.txt")"
+    sed 's/^/    /' "$OUT/cask-removal-only.txt"
     r_recorded() { grep -qE "	(pkgdir	/Library/Frameworks/R.framework|cask	r)$" "$T"; }
     # the packages R's own installer put in (its receipt; 'translations' has no Priority line, real Mac 2026-12-04)
     pkgutil --pkgs 2>/dev/null | grep -E '^org\.R-project\.(.*\.)?R\.fw\.pkg$' | while read -r id; do

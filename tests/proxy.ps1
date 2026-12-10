@@ -41,6 +41,9 @@ try {
   Check 'answering Windows setting: no warning' ($o -notmatch 'WARN' -and $o -match 'OK Proxy .*set in Windows') $o
   $o = Run $null $null $null
   Check 'no proxy at all: nothing said' ($o -eq '') $o
+} catch {
+  # a stop part-way skips every check after it: a failure, never a pass (d-1c5377, tests/ps_try_catch.py)
+  Check 'the test ran to its end' $false "stopped at: $_ ($($_.InvocationInfo.PositionMessage))"
 } finally {
   $l.Stop(); $env:HTTPS_PROXY = $saved.hs; $env:HTTP_PROXY = $saved.h; $env:NO_PROXY = $saved.n
 }

@@ -104,6 +104,9 @@ $lib
     if ($d -eq 'Install-NodeDirect') { continue }
     Check "$d records a folder a failed install left" ($fns[$d] -match 'Record-Leftover ') ''
   }
+} catch {
+  # a stop part-way skips every check after it: a failure, never a pass (d-1c5377, tests/ps_try_catch.py)
+  Check 'the test ran to its end' $false "stopped at: $_ ($($_.InvocationInfo.PositionMessage))"
 } finally { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
 "RESULT pass=$pass fail=$fail"
 exit $fail

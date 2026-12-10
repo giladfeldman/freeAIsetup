@@ -58,10 +58,12 @@ test("the same failure is one entry with its count; it is mailed again only when
   await onFailedReport(e, rep("2026-11-13/windows/failed/CCCCCC"), at("2026-11-13T11:00:00Z"));
   await daily(e, "2026-11-13T18:00:00Z", send);                       // seen again, but the day's mail is out
   assert.equal(sent.length, 1);
-  await daily(e, "2026-11-14T06:00:00Z", send);                       // next day: mailed again with the count
+  await daily(e, "2026-11-14T06:00:00Z", send);                       // standard v3: unchanged, so once, then weekly: not mailed
+  assert.equal(sent.length, 1);
+  await daily(e, "2026-11-20T06:00:00Z", send);                       // a week after its mail, seen again: mailed again with the count
   assert.equal(sent.length, 2);
   assert.match(sent[1].text, /3x since/);
-  await daily(e, "2026-11-16T06:00:00Z", send);                       // not seen again: not mailed again
+  await daily(e, "2026-11-28T06:00:00Z", send);                       // not seen again: not mailed again
   assert.equal(sent.length, 2);
 });
 
@@ -333,15 +335,15 @@ test("due-ness follows the report count, not two clocks: a report recorded aroun
   await onFailedReport(e, rep("k1"), at("2026-11-12T10:00:00Z"));
   await daily(e, "2026-11-13T06:00:00Z", send);
   // recorded 30 s after the nominal 06:00 but before the (delayed) job runs: that job mails it, tomorrow must not repeat it
-  await onFailedReport(e, rep("k2"), at("2026-11-17T06:00:30Z"));
-  await daily(e, "2026-11-17T06:00:00Z", send);
-  assert.equal(sent.length, 2);
-  await daily(e, "2026-11-18T06:00:00Z", send);
-  assert.equal(sent.length, 2, "the same report was mailed twice");
-  // the other direction: recorded at 05:59:59 but processed after the 06:00 job: the next daily run mails it
-  await daily(e, "2026-11-19T06:00:00Z", send);
-  await onFailedReport(e, rep("k3"), at("2026-11-19T05:59:59Z"));
+  await onFailedReport(e, rep("k2"), at("2026-11-20T06:00:30Z"));
   await daily(e, "2026-11-20T06:00:00Z", send);
+  assert.equal(sent.length, 2);
+  await daily(e, "2026-11-21T06:00:00Z", send);
+  assert.equal(sent.length, 2, "the same report was mailed twice");
+  // the other direction: recorded at 05:59:59 but processed after the 06:00 job: the next weekly run mails it
+  await daily(e, "2026-11-27T06:00:00Z", send);
+  await onFailedReport(e, rep("k3"), at("2026-11-27T05:59:59Z"));
+  await daily(e, "2026-12-04T06:00:00Z", send);
   assert.equal(sent.length, 3, "a report recorded just before the cron time was never mailed");
 });
 

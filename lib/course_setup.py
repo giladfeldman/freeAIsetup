@@ -1284,7 +1284,7 @@ def dead_proxy_note() -> str:
         return ""
     name, url = dead
     fix = ("Start menu > type \"environment variables\" > Edit environment variables for your account > "
-           f"{name} > Delete" if IS_WIN else f"remove the line that sets {name} from ~/.zshrc or ~/.bash_profile")
+           f"{name} > Delete" if IS_WIN else f"remove the line that sets {name} from ~/.zshrc, ~/.zprofile, ~/.bash_profile or ~/.profile")
     return (f"; OpenCode follows the setting {name}={url}, but nothing answers there: start your VPN or proxy "
             f"app, or remove the setting ({fix}), then open a new window and try again")
 
@@ -1336,7 +1336,7 @@ def ai_hint(out: str, limited: bool) -> str:
         if dead:
             name, url = dead
             fix = ("Start menu > type \"environment variables\" > Edit environment variables for your account > "
-                   f"{name} > Delete" if IS_WIN else f"remove the line that sets {name} from ~/.zshrc or ~/.bash_profile")
+                   f"{name} > Delete" if IS_WIN else f"remove the line that sets {name} from ~/.zshrc, ~/.zprofile, ~/.bash_profile or ~/.profile")
             return (f"OpenCode follows the setting {name}={url}, but nothing answers there; start your VPN or proxy "
                     f"app, or remove the setting ({fix}), then open a new window and try the check again")
         return ("OpenCode could not reach its AI service; check the internet connection, VPN or proxy, "

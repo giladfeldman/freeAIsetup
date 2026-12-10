@@ -350,6 +350,9 @@ try {
   $pl = @(Get-Content -LiteralPath (Join-Path $pd 'installed.tsv'))
   Check 'Add-UserPath: a folder made in this run gets a pathdir record' ($pl -contains "core`tpathdir`t$new") ($pl -join ' | ')
   Check 'Add-UserPath: a folder that was here before gets none (both get a path record)' ($pl -notcontains "core`tpathdir`t$old" -and $pl -contains "core`tpath`t$old" -and $pl -contains "core`tpath`t$new") ($pl -join ' | ')
+} catch {
+  # a stop part-way skips every check after it: a failure, never a pass (d-1c5377, tests/ps_try_catch.py)
+  Check 'the test ran to its end' $false "stopped at: $_ ($($_.InvocationInfo.PositionMessage))"
 } finally {
   foreach ($v in 'MS_STATE_DIR', 'MS_TEST_FAKE_UNINSTALL') { Remove-Item "Env:\$v" -ErrorAction SilentlyContinue }
   Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue

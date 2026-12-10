@@ -1,25 +1,66 @@
 /**
- * Admin-email renderer (shared reference copy, STANDARD_VERSION below). Pure functions,
- * no dependencies. index.js wires KV storage and Amazon SES around it.
- *
- * Synced from the shared reference renderer 2026-11-30 (STANDARD_VERSION 2). Local changes, all marked "local":
- *  - DigestInput.tables and .promptLines (the install-result tables of the fortnight digest, src/alerts.js);
- *  - headChars(): cut at 300 characters by code points; a plain .slice(0, 300) can leave half an emoji, and
- *    encodeURIComponent then throws (the alert email fails);
- *  - dayMonth(): "d Mon" with fixed English month names; toLocaleDateString("en-GB") prints "Sept" on newer ICU;
- *  - utcDay(): the digest session prompt names whole UTC days, not raw timestamps;
- *  - groupIssuesBySummary marks a merged entry's explanation with the merge and the total count;
- *  - renderIssueDigest's plain-text part carries the importance line, as the HTML does (standard §3: same content).
+ * Admin-email renderer: an exact copy of the shared reference renderer, STANDARD_VERSION 3 (synced 2026-12-10).
+ * Pure functions, no dependencies. src/alerts.js wires KV storage and Amazon SES around it.
+ * No local changes: everything this worker once patched (DigestInput.tables/.promptLines, headChars, dayMonth, utcDay,
+ * the merged-entry explanation, the importance line in the plain-text digest) is now in the shared file. Do not edit
+ * here; change the shared file and copy it again.
  */
 import { createHash } from "node:crypto";
 
-export const STANDARD_VERSION = 2;
+export const STANDARD_VERSION = 3;
 export const SESSION_URL_CAP = 1900;
 
 export type Priority = "P1" | "P2" | "P3" | "P4";
 export const PRIORITY_LABEL: Record<Priority, string> = {
   P1: "CRITICAL", P2: "HIGH", P3: "MEDIUM", P4: "LOW",
 };
+/**
+ * STANDARD §5 (v3, owner 2026-12-07: "once, then weekly"): an unchanged open issue is mailed once, then again only
+ * after a week or when it got worse. 2 h slack so a daily cron a few seconds early still counts the 7th day.
+ */
+export const REPEAT_WINDOW_MS = 168 * 3600_000 - 2 * 3600_000;
+const RANK: Record<Priority, number> = { P1: 1, P2: 2, P3: 3, P4: 4 };
+export interface DueRow {
+  priority: Priority;
+  first_seen: number;
+  last_seen: number;
+  count: number;
+  /** occurrences recorded since the last mail */
+  count_since_alert: number;
+  last_alerted_at: number | null;
+  /** priority the issue had when it was last mailed; without it a raised priority cannot be seen */
+  alerted_priority?: Priority | null;
+}
+const DAY_MS = 24 * 3600_000;
+/** Occurrences since the mail before an issue can count as worse by rate (one or two more of a steady issue never do). */
+export const WORSE_MIN_SINCE = 3;
+/**
+ * Worse since its last mail: its priority was raised, or it now happens at least twice as often as before the mail
+ * (rates per day, each span floored at one day). A steady issue is NOT worse, whatever its count: a daily one is
+ * mailed on days 1 and 8 (owner's "once, then weekly"; FreeAIGateway d-ab276e). A count-doubling rule was tried first
+ * and mailed a steady daily issue on days 1, 2, 4 and 8 (caught by stream G, 2026-12-07).
+ */
+export function isWorse(r: DueRow, now: number): boolean {
+  if (r.alerted_priority && RANK[r.priority] < RANK[r.alerted_priority]) return true;
+  if (r.last_alerted_at === null || r.count_since_alert < WORSE_MIN_SINCE) return false;
+  // A rate needs a history: with fewer than WORSE_MIN_SINCE occurrences before the mail (the usual case, since an
+  // issue is mailed when first seen) the rate before is unknown, and a floored guess made every steady issue of 2+
+  // a day "worse" on day 2 or 3 (review 2026-12-08). Then only a priority raise counts until the weekly mail.
+  // A row whose since-count exceeds its total (a host that reset one but not the other) is not judged either.
+  const before = r.count - r.count_since_alert;
+  if (before < WORSE_MIN_SINCE) return false;
+  const rateSince = r.count_since_alert / Math.max(now - r.last_alerted_at, DAY_MS);
+  const rateBefore = before / Math.max(r.last_alerted_at - r.first_seen, DAY_MS);
+  return rateSince >= 2 * rateBefore;
+}
+/** Due in today's mail: P1-P3, and never mailed, or seen again since its last mail and either a week old or worse. */
+export function isDue(r: DueRow, now: number): boolean {
+  if (r.priority === "P4") return false;
+  if (r.last_alerted_at === null) return true;
+  if (!(r.last_seen > r.last_alerted_at)) return false;
+  return now - r.last_alerted_at >= REPEAT_WINDOW_MS || isWorse(r, now);
+}
+
 const COLOR: Record<Priority | "OK", string> = {
   P1: "#a32020", P2: "#c2410c", P3: "#a86400", P4: "#5a6570", OK: "#1f7a4d",
 };
@@ -72,23 +113,10 @@ export interface DigestInput {
   numbers: { label: string; value: string | number }[];  // from the DB only
   alertingHealth: { label: string; value: string }[];
   adminUrl?: string;
-  tables?: { title: string; rows: [string, string][] }[];  // local: extra sections after the headline numbers
-  promptLines?: string[];                                  // local: extra lines for the whole-digest session prompt
-}
-
-/** local: first n characters by code point, so a cut never leaves half an emoji (encodeURIComponent throws on that). */
-export function headChars(s: string, n: number): string { return Array.from(s).slice(0, n).join(""); }
-/** local: the UTC calendar day of a timestamp ("2026-11-30"), for prompts that name whole days; other text passes through. */
-export function utcDay(iso: string): string {
-  const t = Date.parse(iso);
-  return Number.isFinite(t) ? new Date(t).toISOString().slice(0, 10) : iso;
-}
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-/** local: "5 Sep" in Vienna time, the same on every ICU version. */
-export function dayMonth(iso: string): string {
-  const p = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "numeric", timeZone: "Europe/Vienna" }).formatToParts(new Date(iso));
-  const get = (t: string) => Number(p.find((x) => x.type === t)?.value);
-  return `${get("day")} ${MONTHS[get("month") - 1]}`;
+  /** Optional extra sections after the headline numbers (e.g. usage tables); omitted = unchanged output. */
+  tables?: { title: string; rows: [string, string][] }[];
+  /** Optional extra lines for the whole-digest session prompt (e.g. how to pull the evidence); omitted = unchanged. */
+  promptLines?: string[];
 }
 
 /** STANDARD section 7b: one group of findings in a monthly review. */
@@ -159,6 +187,7 @@ export function classify(level: string, opts: { userFacing?: boolean;
 }
 
 /** Throttle decision (STANDARD §5). lastAlertedAt null = never alerted. */
+/** v2 24 h throttle, kept for hosts not yet on v3; new code uses isDue. */
 export function shouldAlert(p: Priority, lastAlertedAt: Date | null,
                             alertsToday: number, now = new Date()): boolean {
   if (p === "P4") return false;
@@ -186,6 +215,23 @@ export function emailPolicy(environment: string,
   }
   return { send: false, prefix: "" };
 }
+
+// Fixed English month names: toLocaleDateString's "short" month follows the runtime's ICU data
+// (Node 26 prints "Sept"), so the TS and Python twins would disagree. Never use it in a subject.
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** "15 Sep": the day and month in Europe/Vienna (the owner's time zone), fixed English month name. */
+export function dayMonth(iso: string): string {
+  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Vienna", day: "numeric", month: "numeric" }).formatToParts(new Date(iso));
+  const get = (t: string) => Number(parts.find((p) => p.type === t)?.value);
+  return `${get("day")} ${MONTHS[get("month") - 1]}`;
+}
+/** First n characters by code point, so a cut never leaves a lone surrogate (encodeURIComponent throws on one). */
+/** The UTC calendar day of a timestamp ("2026-11-30"), for prompts that name whole days; non-dates pass through. */
+export function utcDay(iso: string): string {
+  const t = Date.parse(iso);
+  return Number.isFinite(t) ? new Date(t).toISOString().slice(0, 10) : iso;
+}
+export function headChars(s: string, n: number): string { return Array.from(s).slice(0, n).join(""); }
 
 export function sessionPrompt(i: AdminIssue): string {
   i = scrubIssue(i);
@@ -294,7 +340,7 @@ export function renderIssueAlert(i: AdminIssue, opts: { prefix?: string; folder?
     section("Priority and importance", `<div class="ink" style="color:${COLOR[i.priority]};font-weight:700;">${i.priority} ${label}</div><div class="ink" style="color:${INK};font-size:13.5px;margin-top:4px;">${esc(importanceLine(i.importance))}</div>`) +
     section("Suggested first step", `<div class="ink" style="color:${INK};">${esc(i.suggestedStep ?? "Open the session below; it will reproduce the error locally first.")}</div>${btns}`) +
     section("Error details", rows(details) + stack);
-  const footer = `${esc(i.app)} · ${esc(i.environment)} · admin email standard v${STANDARD_VERSION}<br>${i.priority} alert. This issue is muted for 24 h; further occurrences are counted and appear in the next alert or the fortnight digest.${(opts.folder ?? process.env.ADMIN_EMAIL_SESSION_FOLDER) ? "" : "<br>ADMIN_EMAIL_SESSION_FOLDER is not set, so the session button opens without a project folder."}`;
+  const footer = `${esc(i.app)} · ${esc(i.environment)} · admin email standard v${STANDARD_VERSION}<br>${i.priority} alert. An unchanged issue is mailed again after 7 days, or sooner if it gets worse; further occurrences are counted and appear in the next mail or the fortnight digest.${(opts.folder ?? process.env.ADMIN_EMAIL_SESSION_FOLDER) ? "" : "<br>ADMIN_EMAIL_SESSION_FOLDER is not set, so the session button opens without a project folder."}`;
   const html = page(subjectFor(i, prefix), COLOR[i.priority], `${i.priority} ${label} · ${i.app}`, i.summary, sections, footer, banner);
   const text = [
     banner, subjectFor(i, prefix), "", "WHAT HAPPENED", i.explanation, "",
@@ -305,6 +351,20 @@ export function renderIssueAlert(i: AdminIssue, opts: { prefix?: string; folder?
     `Start a Claude Code session: ${url}`, i.adminLogUrl ? `Admin log: ${i.adminLogUrl}` : "",
   ].filter((l) => l !== undefined).join("\n");
   return { subject: subjectFor(i, prefix), html, text };
+}
+
+/**
+ * Error text on each fortnight-digest card (added in Meta Science Arena 2026-12-02, d-bbd409; moved into the shared renderer 2026-12-05, d-106da6).
+ * The shared renderer's card shows summary, counts and fingerprint only, so a digest issue whose
+ * summary is a generic line ("could not save human response") reached the owner with no error at
+ * all. Standard §3 asks every admin mail to state all it knows about the error; until the shared
+ * renderer carries this (debt logged), this line does: error class, message + redacted detail
+ * (first 400 chars), where it happened and the release.
+ */
+export function digestErrorLine(i: AdminIssue): string {
+  const err = (i.message ?? "").replace(/\s+/g, " ").trim();
+  const head = err.length > 400 ? `${err.slice(0, 399)}…` : err;
+  return `Error: ${i.errorClass ? `${i.errorClass}: ` : ""}${head || "not recorded"} · where: ${i.environment}${i.release ? ` @ ${i.release}` : ""}`;
 }
 
 export function renderDigest(d: DigestInput, opts: { prefix?: string; folder?: string } = {}):
@@ -320,7 +380,7 @@ export function renderDigest(d: DigestInput, opts: { prefix?: string; folder?: s
   const verdict = !open.length ? "all quiet" : (p1 || p2) ? "action required" : "needs attention";
   const fmt = dayMonth;
   const subject = `${prefix}[${d.app}] Fortnight digest ${fmt(d.periodStart)}–${fmt(d.periodEnd)}: ${open.length} open issue${open.length === 1 ? "" : "s"} (${p1} P1, ${p2} P2) · ${verdict}`;
-  const cards = open.map((i) => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width:100%;margin:0 0 10px 0;border:1px solid ${LINE};"><tr><td width="5" bgcolor="${COLOR[i.priority]}" style="background:${COLOR[i.priority]};width:5px;padding:0;font-size:1px;">&nbsp;</td><td class="card" bgcolor="${CARD}" style="background:${CARD};padding:10px 14px;"><span style="color:${COLOR[i.priority]};font-weight:700;font-size:12px;">${i.priority} ${PRIORITY_LABEL[i.priority]}</span><div class="ink" style="color:${INK};font-size:14.5px;">${esc(i.summary)}</div><div class="muted" style="color:${SUB};font-size:12.5px;">${esc(i.event)} · ${i.count}× · first ${esc(i.firstSeen)} · last ${esc(i.lastSeen)} · ${esc(i.fingerprint)}</div>${button(sessionUrl(sessionPrompt(i), folder), "Start a session on this issue", true)}${clear}</td></tr></table>`).join("");
+  const cards = open.map((i) => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width:100%;margin:0 0 10px 0;border:1px solid ${LINE};"><tr><td width="5" bgcolor="${COLOR[i.priority]}" style="background:${COLOR[i.priority]};width:5px;padding:0;font-size:1px;">&nbsp;</td><td class="card" bgcolor="${CARD}" style="background:${CARD};padding:10px 14px;"><span style="color:${COLOR[i.priority]};font-weight:700;font-size:12px;">${i.priority} ${PRIORITY_LABEL[i.priority]}</span><div class="ink" style="color:${INK};font-size:14.5px;">${esc(i.summary)}</div><div class="muted" style="color:${SUB};font-size:12.5px;">${esc(i.event)} · ${i.count}× · first ${esc(i.firstSeen)} · last ${esc(i.lastSeen)} · ${esc(i.fingerprint)}</div><div class="muted" style="color:${SUB};font-size:12.5px;font-family:Consolas,Menlo,monospace;word-break:break-word;">${esc(digestErrorLine(i))}</div>${button(sessionUrl(sessionPrompt(i), folder), "Start a session on this issue", true)}${clear}</td></tr></table>`).join("");
   const wholePrompt = `Fortnight admin digest for ${d.app}, ${utcDay(d.periodStart)} to ${utcDay(d.periodEnd)}: ${open.length} open issues (${p1} P1, ${p2} P2).\n` +
     (d.promptLines?.length ? d.promptLines.join("\n") + "\n" : "") +
     open.slice(0, 15).map((i) => `- ${i.priority} ${i.summary} [${i.fingerprint}] ${i.count}x`).join("\n") +
@@ -340,7 +400,7 @@ export function renderDigest(d: DigestInput, opts: { prefix?: string; folder?: s
     prefix ? `${prefix.trim()} — not a production digest.` : "");
   const text = [subject, "", "HEADLINE NUMBERS", ...d.numbers.map((n) => `${n.label}: ${n.value}`), "",
     ...(d.tables ?? []).flatMap((t) => [t.title.toUpperCase(), ...(t.rows.length ? t.rows.map(([k, v]) => `${k}: ${v}`) : ["none"]), ""]),
-    `STILL OPEN (${open.length})`, ...open.map((i) => `${i.priority} ${PRIORITY_LABEL[i.priority]} ${i.summary} [${i.fingerprint}] ${i.count}x`),
+    `STILL OPEN (${open.length})`, ...open.flatMap((i) => [`${i.priority} ${PRIORITY_LABEL[i.priority]} ${i.summary} [${i.fingerprint}] ${i.count}x`, `  ${digestErrorLine(i)}`]),
     "", `RESOLVED (${d.resolved.length})`, ...d.resolved.map((r) => `${r.summary} [${r.fingerprint}]`),
     "", "LOW-PRIORITY NOISE", ...d.noise.slice(0, 15).map((n) => `${n.event}: ${n.count}x`),
     "", "ALERTING HEALTH", ...d.alertingHealth.map((h) => `${h.label}: ${h.value}`),
@@ -348,11 +408,13 @@ export function renderDigest(d: DigestInput, opts: { prefix?: string; folder?: s
   return { subject, html, text };
 }
 
-/** Session prompt for one monthly-review group. Evidence lines come before the
- *  examples so sessionUrl's trimming (from the end) drops pointers first. */
+/** Session prompt for one monthly-review group. Evidence lines come first so sessionUrl's
+ *  trimming (from the end) drops the pointer lines before the evidence. */
 export function reviewGroupPrompt(r: ReviewGroup, month: string, environment: string): string {
-  const i = r.issue;
-  const origin = environment === "production" ? "Monthly review finding" : `${environment.toUpperCase()} monthly review finding (NOT production)`;
+  // Scrub here too (as the Python twin does): this function is exported and may be called on its own.
+  const i = scrubIssue(r.issue);
+  r = { ...r, facts: r.facts.map(([k, v]) => [k, redactEmails(String(v))] as [string, string]) };
+  const origin = environment === "production" ? "Monthly review finding" : `${environment === "local" ? "LOCAL TEST" : environment.toUpperCase()} monthly review finding (NOT production)`;
   return [
     `${origin} from ${i.app} (${i.priority} ${PRIORITY_LABEL[i.priority]}), month ${month}.`,
     `Summary: ${i.summary}`,
@@ -371,16 +433,20 @@ export function renderMonthlyReview(d: MonthlyReviewInput, opts: { prefix?: stri
   const prefix = opts.prefix ?? "";
   const folder = opts.folder ?? process.env.ADMIN_EMAIL_SESSION_FOLDER;
   const order: Priority[] = ["P1", "P2", "P3", "P4"];
+  // Section 7b: a month with no findings sends nothing, so an empty review is a caller bug, never a quiet email.
+  if (!d.groups?.length) throw new Error("renderMonthlyReview: zero groups (section 7b sends nothing for a month with no findings)");
+  const mm = /^(\d{4})-(\d{2})$/.exec(d.month);
+  if (!mm || +mm[2] < 1 || +mm[2] > 12) throw new Error(`renderMonthlyReview: month must be YYYY-MM, got ${JSON.stringify(d.month)}`);
   const groups = d.groups.map((g) => ({ ...g, issue: scrubIssue(g.issue), facts: g.facts.map(([k, v]) => [k, redactEmails(v)] as [string, string]) })).sort((a, b) => order.indexOf(a.issue.priority) - order.indexOf(b.issue.priority));
   const p1 = groups.filter((g) => g.issue.priority === "P1").length;
   const p2 = groups.filter((g) => g.issue.priority === "P2").length;
   const verdict = (p1 || p2) ? "action required" : "needs attention";
-  const monthLabel = `${MONTHS[Number(d.month.slice(5, 7)) - 1]} ${d.month.slice(0, 4)}`;
+  const monthLabel = `${MONTHS[+mm[2] - 1]} ${mm[1]}`;
   const subject = `${prefix}[${d.app}] Monthly review ${monthLabel}: ${groups.length} issue group${groups.length === 1 ? "" : "s"} (${p1} P1, ${p2} P2) · ${verdict}`;
   const urls = groups.map((g) => sessionUrl(reviewGroupPrompt(g, d.month, d.environment), folder));
   const cards = groups.map((g, idx) => {
     const i = g.issue;
-    return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width:100%;margin:0 0 10px 0;border:1px solid ${LINE};"><tr><td width="5" bgcolor="${COLOR[i.priority]}" style="background:${COLOR[i.priority]};width:5px;padding:0;font-size:1px;">&nbsp;</td><td class="card" bgcolor="${CARD}" style="background:${CARD};padding:10px 14px;"><span style="color:${COLOR[i.priority]};font-weight:700;font-size:12px;">${i.priority} ${PRIORITY_LABEL[i.priority]}</span><div class="ink" style="color:${INK};font-size:14.5px;">${esc(i.summary)}</div><div class="ink" style="color:${INK};font-size:13px;margin:4px 0;">${esc(i.explanation)}</div>` +
+    return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width:100%;margin:0 0 10px 0;border:1px solid ${LINE};"><tr><td width="5" bgcolor="${COLOR[i.priority]}" style="background:${COLOR[i.priority]};width:5px;padding:0;font-size:1px;">&nbsp;</td><td class="card" bgcolor="${CARD}" style="background:${CARD};padding:10px 14px;"><span style="color:${COLOR[i.priority]};font-weight:700;font-size:12px;">${i.priority} ${PRIORITY_LABEL[i.priority]}</span><div class="ink" style="color:${INK};font-size:14.5px;">${esc(i.summary)}</div><div class="ink" style="color:${INK};font-size:13px;margin:4px 0;">${esc(i.explanation ?? "")}</div>` +
       rows([["Rows", `${i.count} · first ${i.firstSeen} · last ${i.lastSeen}`], ...g.facts, ["Fingerprint", i.fingerprint], ["Suggested first step", i.suggestedStep ?? ""]]) +
       `${button(urls[idx], "Start a Claude Code session on this group", true)}${clear}</td></tr></table>`;
   }).join("");
@@ -407,7 +473,7 @@ export function renderMonthlyReview(d: MonthlyReviewInput, opts: { prefix?: stri
     `ISSUE GROUPS (${groups.length})`,
     ...groups.flatMap((g, idx) => [
       `${g.issue.priority} ${PRIORITY_LABEL[g.issue.priority]} ${g.issue.summary} [${g.issue.fingerprint}] ${g.issue.count}x`,
-      `  ${g.issue.explanation}`,
+      `  ${g.issue.explanation ?? ""}`,
       ...g.facts.map(([k, v]) => `  ${k}: ${v}`),
       `  Suggested first step: ${g.issue.suggestedStep ?? "not recorded"}`,
       `  Start a session on this group: ${urls[idx]}`, ""]),
@@ -426,7 +492,7 @@ export function renderMonthlyReview(d: MonthlyReviewInput, opts: { prefix?: stri
 export function groupIssuesBySummary(issues: AdminIssue[]): AdminIssue[] {
   const order: Priority[] = ["P1", "P2", "P3", "P4"];
   const by = new Map<string, AdminIssue>();
-  const records = new Map<string, number>();   // local: how many records were merged into one entry
+  const records = new Map<string, number>();   // how many records were merged into each entry
   for (const i of issues) {
     const prev = by.get(i.summary);
     records.set(i.summary, (records.get(i.summary) ?? 0) + 1);
@@ -441,11 +507,10 @@ export function groupIssuesBySummary(issues: AdminIssue[]): AdminIssue[] {
       message: [prev.message, i.message].filter(Boolean).join(" | ").slice(0, 600),
     });
   }
-  // local: the kept explanation is one record's own ("this is report K, arrived N times"); a merged entry says so, with
-  // the total, so that the explanation's count is not read as the entry's
+  // The kept explanation is one record's own (it may carry that record's count); a merged entry says so, with the total.
   for (const [summary, n] of records) {
     const g = by.get(summary)!;
-    if (n > 1) g.explanation = `${g.explanation.trim()} (Merged: ${g.count} reports in ${n} records with the same summary; counts are added, the explanation above is from one record.)`;
+    if (n > 1) g.explanation = `${(g.explanation ?? "").trim()} (Merged: ${g.count} reports in ${n} records with the same summary; counts are added, the explanation above is from one record.)`;
   }
   return [...by.values()].sort((a, b) => order.indexOf(a.priority) - order.indexOf(b.priority));
 }
@@ -455,10 +520,13 @@ export function renderIssueDigest(app: string, environment: string, issuesIn: Ad
   { subject: string; html: string; text: string } {
   const prefix = opts.prefix ?? "";
   const folder = opts.folder ?? process.env.ADMIN_EMAIL_SESSION_FOLDER;
-  const issues = groupIssuesBySummary(issuesIn);
+  // Never a "0 issues" mail (STANDARD §1: never sent when no issue is due); same rule as renderMonthlyReview.
+  if (!issuesIn.length) throw new Error("renderIssueDigest: no issues - nothing is due, send nothing");
+  // Redact email addresses like every sibling renderer (consult 2026-11-30: this one alone did not).
+  const issues = groupIssuesBySummary(issuesIn.map(scrubIssue));
   const n = (p: Priority) => issues.filter((i) => i.priority === p).length;
-  const worst = issues[0]?.priority ?? "P3";
-  const counts = (["P1", "P2", "P3"] as Priority[]).filter((p) => n(p)).map((p) => `${n(p)} ${p}`).join(", ");
+  const worst = issues[0].priority;
+  const counts = (["P1", "P2", "P3", "P4"] as Priority[]).filter((p) => n(p)).map((p) => `${n(p)} ${p}`).join(", ");
   const subject = `${prefix}[${worst} ${PRIORITY_LABEL[worst]}] ${app} · ${issues.length} issue${issues.length === 1 ? "" : "s"} today (${counts})`.slice(0, 180);
   const cards = issues.map((i) => {
     const seen = `${i.count}× since ${i.firstSeen.slice(0, 10)}, last ${i.lastSeen.slice(0, 16).replace("T", " ")} UTC`;
@@ -467,6 +535,7 @@ export function renderIssueDigest(app: string, environment: string, issuesIn: Ad
       `<div class="ink" style="color:${INK};font-size:15px;font-weight:600;">${esc(i.summary)}</div>` +
       `<div class="ink" style="color:${INK};font-size:13.5px;margin-top:4px;">${esc(i.explanation)}</div>` +
       (i.suggestedStep ? `<div class="ink" style="color:${INK};font-size:13.5px;margin-top:4px;"><b>First step:</b> ${esc(i.suggestedStep)}</div>` : "") +
+      `<div class="muted" style="color:${SUB};font-size:12px;margin-top:4px;font-family:Consolas,Menlo,monospace;word-break:break-word;">${esc(digestErrorLine(i))}</div>` +
       `<div class="muted" style="color:${SUB};font-size:12px;margin-top:4px;">${esc(importanceLine(i.importance))}<br>${esc(seen)} · ${esc(i.event)} · ${esc(i.fingerprint)}</div>` +
       button(sessionUrl(sessionPrompt(i), folder), "Start a session on this issue", true) +
       (i.adminLogUrl ? button(i.adminLogUrl, "Open admin log") : "") + clear +
@@ -478,12 +547,12 @@ export function renderIssueDigest(app: string, environment: string, issuesIn: Ad
   const sections =
     section(`Issues (${issues.length})`, cards) +
     section("Act on all of them", button(sessionUrl(wholePrompt, folder), "Start one session on all of these", true) + (opts.adminUrl ? button(opts.adminUrl, "Open admin") : "") + clear);
-  const footer = `${esc(app)} · ${esc(environment)} · admin email standard v${STANDARD_VERSION}<br>At most one mail like this a day, listing every issue seen since the last one. An issue that keeps happening appears again the next day (long-running drain alarms weekly).`;
+  const footer = `${esc(app)} · ${esc(environment)} · admin email standard v${STANDARD_VERSION}<br>At most one mail like this a day, listing every issue seen since the last one. An unchanged issue is mailed again after 7 days, or sooner if it gets worse.`;
   const html = page(subject, COLOR[worst], `${app} · ${issues.length} issue${issues.length === 1 ? "" : "s"}`, counts, sections, footer,
     prefix ? `${prefix.trim()} — not a production mail.` : "");
   const text = [subject, "",
     ...issues.flatMap((i) => [`${i.priority} ${PRIORITY_LABEL[i.priority]}: ${i.summary}`, i.explanation,
-      i.suggestedStep ? `First step: ${i.suggestedStep}` : "", importanceLine(i.importance), `${i.count}x since ${i.firstSeen} [${i.fingerprint}]`,
+      i.suggestedStep ? `First step: ${i.suggestedStep}` : "", digestErrorLine(i), importanceLine(i.importance), `${i.count}x since ${i.firstSeen} [${i.fingerprint}]`,
       `Session: ${sessionUrl(sessionPrompt(i), folder)}`, ""]),
     `Start one session on all of these: ${sessionUrl(wholePrompt, folder)}`].filter((l) => l !== undefined).join("\n");
   return { subject, html, text };

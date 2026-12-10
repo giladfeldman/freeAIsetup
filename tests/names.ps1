@@ -66,6 +66,9 @@ try {
   }
   $env:USERNAME = $cn3
   Check 'Scrub still cuts a result line to 200 characters' ((Scrub ('x' * 300)).Length -eq 200)
+} catch {
+  # a stop part-way skips every check after it: a failure, never a pass (d-1c5377, tests/ps_try_catch.py)
+  Check 'the test ran to its end' $false "stopped at: $_ ($($_.InvocationInfo.PositionMessage))"
 } finally { $env:USERNAME = $saved.u; $env:COMPUTERNAME = $saved.c; $env:USERPROFILE = $saved.p }
 "names: $pass passed, $fail failed"
 if ($fail) { exit 1 }

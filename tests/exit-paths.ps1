@@ -179,6 +179,9 @@ try {
     Check "$($case.n): one anonymous result, stage installer, the step named" ($res.Count -eq 1 -and $res[0].stage -eq 'installer' -and $res[0].outcome -eq 'failed' -and @($res[0].issues | Where-Object { $_[1] -eq $case.step }).Count -eq 1) "$(($res | ConvertTo-Json -Compress -Depth 4))"
   }
   Remove-Item Env:\MS_UPDATE_SOURCES, Env:\MS_SETUP_ARGS -ErrorAction SilentlyContinue
+} catch {
+  # a stop part-way skips every check after it: a failure, never a pass (d-1c5377, tests/ps_try_catch.py)
+  Check 'the test ran to its end' $false "stopped at: $_ ($($_.InvocationInfo.PositionMessage))"
 } finally {
   Reset-Env
   foreach ($v in 'MS_LOG_URL', 'MS_LOG_ENV', 'METASCIENCE_DIR', 'MS_STATE_DIR', 'MS_UPDATE_SOURCES', 'MS_SETUP_ARGS', 'MS_TEST_NO_JOBS', 'MS_NO_COUNT') { Remove-Item "Env:\$v" -ErrorAction SilentlyContinue }

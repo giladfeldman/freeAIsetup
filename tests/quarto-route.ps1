@@ -74,6 +74,9 @@ function Invoke-RestMethod { throw 'offline' }
   # 4. the caller records an RStudio Quarto as a PATH entry only (the uninstall must not delete RStudio's files)
   $body = (Get-Content -LiteralPath (Join-Path $root 'setup-windows.ps1') -Raw)
   Check 'caller: a Quarto inside RStudio is recorded as path, its own folder as dir' ($body -match "Record-Install 'quarto' 'path' \`$qbin" -and $body -match "Record-Install 'quarto' 'dir'")
+} catch {
+  # a stop part-way skips every check after it: a failure, never a pass (d-1c5377, tests/ps_try_catch.py)
+  Check 'the test ran to its end' $false "stopped at: $_ ($($_.InvocationInfo.PositionMessage))"
 } finally {
   $env:LOCALAPPDATA = $saveLa; $env:ProgramFiles = $savePf; ${env:ProgramFiles(x86)} = $savePf86; $env:TEMP = $saveTemp
   Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue

@@ -166,6 +166,8 @@ parts_of() { # runs the part functions of setup-mac.sh; $1 = --components value 
     COURSE_DIR=/nonexistent; PLATFORM="${PO_PLATFORM:-linux}"; NO_BREW=0; FROM_UPDATE="${PO_FROM_UPDATE:-0}"
     LOG_FILE=/dev/null; say() { printf '%s\n' "$*"; }; have() { command -v "$1" >/dev/null 2>&1; }
     eval "$(sed -n '/^# ---------- parts the student chooses/,/^precheck() {/p' setup-mac.sh | sed '$d')"
+    eval "$(sed -n '/^tool_id() {/,/^is_tool() {/p' setup-mac.sh | sed '$d')"   # part_gb judges tools by their answer (d-d6c02f)
+    eval "$(sed -n '/^is_tool() {/,/return 1; }$/p' setup-mac.sh)"
     vscode_here() { [ -n "${PO_VSCODE:-}" ]; }   # stand-in: part_gb asks whether VS Code is already here (less space)
     choose_parts; echo "PARTS=[$PARTS]"; echo "EST=$(estimate_gb)" ) < "${2:-/dev/null}"
 }

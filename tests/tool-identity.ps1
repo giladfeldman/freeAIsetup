@@ -64,6 +64,22 @@ try {
   $o = Run-Case 'railway' 'notice'
   Check 'a notice line before the version: still the real tool' ($o -match 'OK [^|]*already installed') "said: $o"
   Check 'the log names the other program and what it said' ((Test-Path "$work\log.txt") -and (Get-Content "$work\log.txt" -Raw) -match "not gh itself: 'gh --version' said 'usage: gh")
+  # the size estimate never counts another program with a tool's name as that tool (d-d6c02f)
+  $gbDef = @($ast.FindAll({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq 'Part-Gb' }, $true))[0].Extent.Text
+  foreach ($c in @(@('codex', 'codex'), @('claude', 'claude'), @('web', 'gh'))) {
+    $part = $c[0]; $cmd = $c[1]
+    $bin = Join-Path $work "gb-$part"; New-Item -ItemType Directory -Force -Path $bin | Out-Null
+    Set-Content -LiteralPath (Join-Path $bin "$cmd.cmd") -Value "@echo usage: $cmd [-h] host port" -Encoding ASCII
+    $env:PATH = "$bin;$env:SystemRoot\System32"
+    function Find-CurrentR { $null }; function Tool-Def($n) { $null }   # Part-Gb's other parts, not used here
+    $g = & { $LogFile = "$work\log.txt"; $PartInfo = @{ $part = @{ gb = 0.5 } }; $WebTools = @()
+             . ([ScriptBlock]::Create($def + "`n" + $stubs + "`n" + $gbDef)); Part-Gb $part }
+    $env:PATH = $save.PATH
+    Check "size estimate: another program called $cmd does not count as the $part part" ($g -eq 0.5) "Part-Gb said $g"
+  }
+} catch {
+  # a stop part-way skips every check after it: a failure, never a pass (d-1c5377, tests/ps_try_catch.py)
+  Check 'the test ran to its end' $false "stopped at: $_ ($($_.InvocationInfo.PositionMessage))"
 } finally {
   $env:PATH = $save.PATH; $env:ProgramFiles = $save.PF; ${env:ProgramFiles(x86)} = $save.PF86; $env:LOCALAPPDATA = $save.LA
   Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue

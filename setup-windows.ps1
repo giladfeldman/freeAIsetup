@@ -902,7 +902,13 @@ function Use-PlainTemp {
 function Plain-Arg($p) {   # a path for programs that lose non-English letters in their arguments (Windows' tar.exe, d-428c3c)
   if ("$p" -notmatch '[^\x00-\x7F]') { return $p }
   if (Test-Path -LiteralPath $p -PathType Container) { $s = Plain-Path $p }
-  else { $d = Plain-Path (Split-Path -Parent $p); $s = if ($d) { Join-Path $d (Split-Path -Leaf $p) } else { $null } }
+  else {
+    # an existing file: Windows' short name of the whole path, its own name too (d-24b2a8); a file not made yet: its
+    # folder's short name, then the name as it is
+    $s = $null
+    if (Test-Path -LiteralPath $p -PathType Leaf) { try { $s = (New-Object -ComObject Scripting.FileSystemObject).GetFile($p).ShortPath } catch { $s = $null } }
+    if (-not $s -or $s -match '[^\x00-\x7F]') { $d = Plain-Path (Split-Path -Parent $p); $s = if ($d) { Join-Path $d (Split-Path -Leaf $p) } else { $null } }
+  }
   if ($s -and $s -notmatch '[^\x00-\x7F]') { return $s }
   return $p
 }
@@ -1001,9 +1007,9 @@ function Part-Gb($p) {   # what a part still needs on this computer: 0 when it i
     'node'    { if (Find-Tool (Tool-Def 'Node.js')) { return 0 } }
     'python'  { if (Test-Path -LiteralPath (Join-Path $CourseDir '.venv')) { return 0 } }
     'vscode'  { if (Find-Tool (Tool-Def 'VS Code')) { return 0.2 } }   # VS Code is here; its add-ons may still be missing
-    'web'     { if ((Have 'gh') -and -not @($WebTools | Where-Object { -not (Have $_.cmd) }).Count) { return 0 } }
-    'codex'   { if (Have 'codex') { return 0 } }
-    'claude'  { if (Have 'claude') { return 0 } }
+    'web'     { if ((Is-Tool 'gh') -and -not @($WebTools | Where-Object { -not (Is-Tool $_.cmd) }).Count) { return 0 } }   # by their answer (d-d6c02f)
+    'codex'   { if (Is-Tool 'codex') { return 0 } }
+    'claude'  { if (Is-Tool 'claude') { return 0 } }
   }
   return $PartInfo[$p].gb
 }
@@ -1743,7 +1749,7 @@ function Send-Log {
     $id = ([string]$r.Content).Trim()
     if ($id) { Write-Host '  Sent. ' -ForegroundColor Green -NoNewline; Say "Your code is $id. Tell your teacher this code."; return }
   } catch { Log "upload failed: $($_.Exception.Message)" }
-  Say "  Could not send it (no internet?). Show your teacher this file instead: $(Report-File)"
+  Say "  Could not send it (no internet, or the class log box is full for today). Show your teacher this file instead: $(Report-File)"
 }
 function Scrub-Text($t) {   # names out of anything sent: the whole report (Send-Log) and each result line (Scrub)
   # Production 2026-11-30: a 3-letter Chinese user name stayed in an uploaded report three ways: a name under 4 letters

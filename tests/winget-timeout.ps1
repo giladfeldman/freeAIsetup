@@ -85,6 +85,9 @@ function Refresh-Path {}; function Log(`$m) { Add-Content -LiteralPath '$work\lo
   foreach ($fl in @($setFlags + 'WingetFresh' | Sort-Object -Unique)) {
     Check "install loop: `$script:$fl is reset before each tool's winget step" ($mr.Groups[1].Value -match "\`$script:$fl = \`$false") $mr.Groups[1].Value
   }
+} catch {
+  # a stop part-way skips every check after it: a failure, never a pass (d-1c5377, tests/ps_try_catch.py)
+  Check 'the test ran to its end' $false "stopped at: $_ ($($_.InvocationInfo.PositionMessage))"
 } finally { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
 "RESULT pass=$pass fail=$fail"
 exit $fail

@@ -167,6 +167,23 @@ def preferred() -> list[str]:
     return [f"opencode/{m}" for m in doc.get("opencode_free", [])]
 
 
+LISTINGS = 3
+
+
+def list_free(exe: pathlib.Path, work: pathlib.Path) -> tuple[list[str], int]:
+    """OpenCode's free models, from up to LISTINGS listings until every preferred one is seen (d-bcde84: on a busy
+    computer a listing can come back without some providers or models, and one short listing read as 'withdrawn').
+    A model seen in any listing exists. Returns (free models, listings made)."""
+    seen: list[str] = []
+    want = preferred()
+    for n in range(1, LISTINGS + 1):
+        _code, out = run(exe, ["models", "--standalone"], work)
+        seen += [l.strip() for l in out.splitlines() if re.fullmatch(r"opencode/\S+-free", l.strip()) and l.strip() not in seen]
+        if seen and all(m in seen for m in want):
+            break
+    return seen, n
+
+
 def check_version(version: str) -> None:
     print(f"\n== OpenCode {version}", flush=True)
     exe = fetch(version)
@@ -180,9 +197,8 @@ def check_version(version: str) -> None:
     code, out = run(exe, ["--version"], work, 30)
     say(vtuple(out) == vtuple(version), f"{version}: --version reads as {version}", out.strip()[:60])
 
-    code, out = run(exe, ["models", "--standalone"], work)
-    free = [l.strip() for l in out.splitlines() if re.fullmatch(r"opencode/\S+-free", l.strip())]
-    say(bool(free), f"{version}: free models listed", f"{len(free)} free")
+    free, listings = list_free(exe, work)
+    say(bool(free), f"{version}: free models listed", f"{len(free)} free, {listings} listing(s)")
     pref = [m for m in preferred() if m in free]
     gone = [m for m in preferred() if m not in free]
     # every model in lib/free-ai.json must still exist: a withdrawn one (glm-5.3-flash-free, 2026-11) went unnoticed

@@ -75,6 +75,9 @@ try {
     Check "B OpenCode $ocv (command line) is signed by the listed signer" (Signed-By (Join-Path $o 'opencode.exe') 'OpenCode') (Get-Content $LogFile -Tail 1)
     Check "B OpenCode $ocv (app) is signed by the listed signer" (Signed-By (Get "https://github.com/anomalyco/opencode/releases/download/v$ocv/opencode-desktop-win-x64.exe" 'ocd.exe') 'OpenCode') (Get-Content $LogFile -Tail 1)
   }
+} catch {
+  # a stop part-way skips every check after it: a failure, never a pass (d-1c5377, tests/ps_try_catch.py)
+  Check 'the test ran to its end' $false "stopped at: $_ ($($_.InvocationInfo.PositionMessage))"
 } finally { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
 "RESULT pass=$pass fail=$fail"
 exit $fail

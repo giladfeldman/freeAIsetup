@@ -213,6 +213,9 @@ $(($ft | ForEach-Object { $_.Extent.Text }) -join "`n")
     $own2 = @((& $real --list-extensions --show-versions) 2>$null)
     Check "B real: this account's own VS Code add-ons unchanged ($($own.Count))" (($own -join ',') -eq ($own2 -join ',')) "before $($own.Count), after $($own2.Count)"
   }
+} catch {
+  # a stop part-way skips every check after it: a failure, never a pass (d-1c5377, tests/ps_try_catch.py)
+  Check 'the test ran to its end' $false "stopped at: $_ ($($_.InvocationInfo.PositionMessage))"
 } finally {
   Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 }

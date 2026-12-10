@@ -87,7 +87,7 @@ fYLUKs+KlwabPzetzAsEq4vOZazV0eyeYWRWuNSATmUNAgMBAAE=
       id="$(printf '%s' "$body" | curl -fsS --max-time 60 -X POST -H 'x-freeaisetup: 1' --data-binary @- "$box/upload?platform=$plat&version=$VER&result=failed" 2>/dev/null | tr -d '\r\n ')"
     fi
     if [ -n "$id" ]; then echo "  Sent. Your code is $id. Tell your teacher this code."
-    else echo "  Could not send it (no internet?). Take a photo of this window for your teacher instead."; fi
+    else echo "  Could not send it (no internet, or the class log box is full for today). Take a photo of this window for your teacher instead."; fi
   }
 
   echo ""

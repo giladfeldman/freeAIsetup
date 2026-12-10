@@ -86,6 +86,9 @@ try {
   Check 'it ended by itself' ($null -ne $endedAt) 'still running after 60 s'
   "measured: folder gone at $([Math]::Round([double]$goneAt,1)) s, helper ended at $([Math]::Round([double]$endedAt,1)) s (the folder was held 5 s; the waited-for process ran 12 s)"
   if ($shown.Count) { "other windows shown meanwhile (not counted): $($shown -join '; ')" }
+} catch {
+  # a stop part-way skips every check after it: a failure, never a pass (d-1c5377, tests/ps_try_catch.py)
+  Check 'the test ran to its end' $false "stopped at: $_ ($($_.InvocationInfo.PositionMessage))"
 } finally {
   foreach ($p in $holder, $waitFor) { if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } }
   Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue

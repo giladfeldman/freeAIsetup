@@ -179,7 +179,8 @@ have()  { command -v "$1" >/dev/null 2>&1; }
 tool_id() { case "$1" in
   node) echo '^v[0-9]+[.][0-9]+' ;; gh) echo '^gh version [0-9]' ;; codex) echo '^codex-cli [0-9]' ;;
   vercel) echo '^Vercel CLI [0-9]' ;; neonctl) echo '^[0-9]+[.][0-9]+[.][0-9]+$' ;; railway) echo '^railway(-cli)? [0-9]' ;;
-  claude) echo '^[0-9]+[.][0-9]+[.][0-9]+ [(]Claude Code[)]' ;; esac; }
+  claude) echo '^[0-9]+[.][0-9]+[.][0-9]+ [(]Claude Code[)]' ;;
+  uv) echo '^uv [0-9]' ;; quarto) echo '^[0-9]+[.][0-9]+[.][0-9]+$' ;; esac; }
 is_tool() { # $1 = command: on PATH and answers --version as that tool (any of its first 5 lines)
   have "$1" || return 1
   local pat out; pat="$(tool_id "$1")"; [ -n "$pat" ] || return 0
@@ -205,8 +206,12 @@ add_path() { # add a directory to PATH now and in the shell start-up files (once
   case ":$PATH:" in *":$1:"*) ;; *) export PATH="$1:$PATH" ;; esac
   [ "$DRY_RUN" = 1 ] && return 0
   # Linux (a Codespace) also ~/.bashrc: its terminals are not login shells, so they never read ~/.bash_profile
-  local f rc=""; [ "$PLATFORM" = linux ] && rc="$HOME/.bashrc"
-  for f in "$HOME/.zprofile" "$HOME/.bash_profile" $rc; do
+  local f rc="" bf=""; [ "$PLATFORM" = linux ] && rc="$HOME/.bashrc"
+  # a login bash reads only the first of these that exists: a new ~/.bash_profile would hide the student's ~/.profile
+  # (on Linux that file loads ~/.bashrc), so the line goes into the one bash already reads (d-9aba29)
+  for bf in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile" ""; do { [ -z "$bf" ] || [ -e "$bf" ]; } && break; done
+  [ -n "$bf" ] || bf="$HOME/.bash_profile"
+  for f in "$HOME/.zprofile" "$bf" $rc; do
     [ -e "$f" ] || record_install core rcfile "$f"   # made by the setup: the uninstall removes it once it holds nothing
     touch "$f"; grep -qF "$1" "$f" 2>/dev/null || { printf '\nexport PATH="%s:$PATH"  # added by MetaScience setup\n' "$1" >> "$f"; record_install "${2:-core}" path "$1"; }
   done
@@ -268,7 +273,7 @@ setup_proxy() {
     if ! port_open "${hp%:*}" "${hp##*:}"; then
       warn "Proxy" "the setting $vn sends internet traffic through ${hp}, but nothing answers there; downloads and OpenCode follow it"
       say "        If you use a VPN or proxy app (for example ClashX), start it. If you do not, remove the line that sets"
-      say "        $vn from ~/.zshrc (or ~/.bash_profile), open a new Terminal window, and run this again."
+      say "        $vn from ~/.zshrc, ~/.zprofile, ~/.bash_profile or ~/.profile, open a new Terminal window, and run this again."
     fi
     return 0
   fi
@@ -382,21 +387,21 @@ part_gb() {
   case "$1" in
     r) if r_current; then echo 0.2; else echo 0.4; fi ;;
     rstudio) if [ -d /Applications/RStudio.app ] || [ -d "$HOME/Applications/RStudio.app" ]; then echo 0; else echo 1.9; fi ;;
-    quarto) if have quarto; then echo 0; else echo 0.5; fi ;;
+    quarto) if is_tool quarto; then echo 0; else echo 0.5; fi ;;
     python) if [ -d "$COURSE_DIR/.venv" ]; then echo 0; else echo 0.5; fi ;;
-    node) if have node; then echo 0; else echo 0.2; fi ;;
+    node) if is_tool node; then echo 0; else echo 0.2; fi ;;
     # VS Code 0.8 GB + its add-ons 0.17 GB (measured on Windows 11, 2026-11-16); with VS Code here, its add-ons may be missing
     vscode) if vscode_here; then echo 0.2; else echo 1.0; fi ;;
     # npm installs measured on Windows 2026-11-16 (462, 492, 356 MB); not yet measured on a Mac
-    web) if have gh && have vercel && have neonctl && have railway; then echo 0; else echo 0.5; fi ;;
-    codex) if have codex; then echo 0; else echo 0.5; fi ;;
-    claude) if have claude; then echo 0; else echo 0.4; fi ;;
+    web) if is_tool gh && is_tool vercel && is_tool neonctl && is_tool railway; then echo 0; else echo 0.5; fi ;;
+    codex) if is_tool codex; then echo 0; else echo 0.5; fi ;;
+    claude) if is_tool claude; then echo 0; else echo 0.4; fi ;;
   esac
 }
 estimate_gb() { # disk space this run will use: only the chosen parts that are not on this computer yet
   local gb=0 p
   have opencode || gb="$gb+0.6"
-  have uv || gb="$gb+0.2"
+  is_tool uv || gb="$gb+0.2"
   if [ "$PLATFORM" = mac ]; then
     # Apple's command line tools (they bring git) and Homebrew: rough sizes, not measured here
     xcode-select -p >/dev/null 2>&1 || gb="$gb+2.0"
@@ -644,7 +649,8 @@ install_tools_direct() { # Intel Macs (no Homebrew): the same tools, from the ma
     rm -f "$flag"
   fi
   node_direct "$t"
-  if have uv; then ok "uv" "already installed"
+  if is_tool uv; then ok "uv" "already installed"
+  elif have uv; then not_tool uv uv   # another program with that name (d-d6c02f)
   elif [ "$DRY_RUN" = 1 ]; then say "  [dry-run] install uv"
   else curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh >> "$LOG_FILE" 2>&1; add_path "$HOME/.local/bin"
     if have uv; then record_uv; ok "uv" "installed"; elif uv_from_pypi; then record_uv; ok "uv" "installed (direct download)"; else fail "uv" "installer failed"; fi; fi
@@ -662,7 +668,8 @@ install_tools_direct() { # Intel Macs (no Homebrew): the same tools, from the ma
     else fail "R" "download or install of R from CRAN failed"; fi
   fi
   if ! has_part quarto; then skip "Quarto"
-  elif have quarto; then ok "Quarto" "already installed"
+  elif is_tool quarto; then ok "Quarto" "already installed"
+  elif have quarto; then not_tool quarto Quarto   # another program with that name (d-d6c02f)
   elif [ "$DRY_RUN" = 1 ]; then say "  [dry-run] install Quarto"
   elif mac_pkg "https://github.com/quarto-dev/quarto-cli/releases/download/v$QUARTO_VERSION/quarto-$QUARTO_VERSION-macos.pkg"; then
     record_install quarto pkgdir /Applications/quarto; add_path /Applications/quarto/bin; ok "Quarto" "installed"
@@ -861,7 +868,8 @@ install_tools() {
       fi
     fi
     if ! has_part quarto; then skip "Quarto"
-    elif have quarto; then ok "Quarto" "already installed"
+    elif is_tool quarto; then ok "Quarto" "already installed"
+    elif have quarto; then not_tool quarto Quarto   # another program with that name (d-d6c02f)
     else local qhad=0; brew_had --cask quarto && qhad=1
       retry brew install --cask quarto && { [ "$qhad" = 0 ] && record_install quarto cask quarto; ok "Quarto" "installed"; } || quarto_later "brew install --cask quarto failed"; fi
     if [ "$SKIP_GUI" = 0 ]; then
@@ -884,12 +892,14 @@ install_tools() {
       || fail "apt packages" "see $LOG_FILE"
     # Node.js from nodejs.org, not apt: Ubuntu's own is 18, too old for the website tools, Codex and Claude Code
     local nt; nt="$(mktemp -d)"; node_direct "$nt"; rm -rf "$nt"
-    if have uv; then ok "uv" "already installed"
+    if is_tool uv; then ok "uv" "already installed"
+    elif have uv; then not_tool uv uv   # another program with that name (d-d6c02f)
     elif [ "$DRY_RUN" = 1 ]; then say "  [dry-run] install uv"
     else curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh >> "$LOG_FILE" 2>&1; add_path "$HOME/.local/bin"
       if have uv; then record_uv; ok "uv" "installed"; elif uv_from_pypi; then record_uv; ok "uv" "installed (direct download)"; else fail "uv" "installer failed"; fi; fi
     if ! has_part quarto; then skip "Quarto"
-    elif have quarto; then ok "Quarto" "already installed"
+    elif is_tool quarto; then ok "Quarto" "already installed"
+    elif have quarto; then not_tool quarto Quarto   # another program with that name (d-d6c02f)
     elif [ "$DRY_RUN" = 1 ]; then say "  [dry-run] install Quarto"
     else
       local qv="$QUARTO_VERSION" qa; [ "$ARCH_ID" = arm64 ] && qa=arm64 || qa=amd64
@@ -1127,7 +1137,7 @@ install_r_packages() {
 
 fix_pandoc() { # R needs a working pandoc for reports; if the first one on PATH is broken, use Quarto's own
   [ "$DRY_RUN" = 1 ] && return 0
-  have Rscript && have quarto || return 0
+  have Rscript && is_tool quarto || return 0
   local out; out="$(Rscript "$SCRIPT_DIR/lib/fix_pandoc.R" "$(dirname "$(command -v quarto)")" 2>&1)"
   echo "fix_pandoc: $out" >> "$LOG_FILE"
   case "$out" in FIXED*) ok "Pandoc for R" "a broken pandoc was in the way; R now uses Quarto's own copy" ;;
@@ -1150,7 +1160,7 @@ setup_course_folder() {
     fi
   done
   ok "Course folder" "$COURSE_DIR"
-  have uv || { fail "Python environment" "uv is not installed"; return 1; }
+  is_tool uv || { fail "Python environment" "uv is not installed"; return 1; }
   if ! has_part python; then skip "Python course packages"
   elif retry uv sync --directory "$COURSE_DIR" --python 3.12; then ok "Python environment" "Python 3.12 + course packages"
   else fail "Python environment" "uv sync failed, see $LOG_FILE"; fi
@@ -1172,7 +1182,7 @@ key_wizard() { step "Optional: free AI keys"; py keys; }
 
 run_check() {
   step "8/9  Real-task check (uses every installed tool)"
-  have uv || { fail "uv" "not installed, cannot run the check"; return 1; }
+  is_tool uv || { fail "uv" "not installed, cannot run the check"; return 1; }
   local extra="" parts; [ "$SKIP_AI" = 1 ] && extra="--skip-ai"
   parts="$(printf '%s' "${PARTS:-none}" | tr ' ' ',')"
   if py check $extra --log "$LOG_FILE" --parts "$parts"; then CHECK_OK=1; else CHECK_OK=0; FAILED=$((FAILED+1)); fi
@@ -1181,7 +1191,7 @@ run_check() {
 # ---------- AI setup helper ------------------------------------------------------
 free_model() { # the free model for the helper: the course helper's pick (lib/course_setup.py free-model: one id, or nothing)
   local m="" skip rc=-1
-  if have uv; then
+  if is_tool uv; then
     say "  Looking for a free AI model that answers (up to a few minutes) ..." >&2
     m="$(py free-model 2>/dev/null)"; rc=$?
     m="$(printf '%s\n' "$m" | tr -d '\r' | grep -E '^opencode/[A-Za-z0-9._-]+$' | tail -1)"
@@ -1321,7 +1331,7 @@ upload_log() { # with the student's yes: send the log to the teacher's private l
   body="$(scrub "$body")"
   id="$(printf '%s' "$body" | log_box_post "upload?platform=$(log_platform)&version=$SETUP_VERSION&result=failed" 2>/dev/null | tr -d '\r\n ')"
   if [ -n "$id" ]; then say "  ${G}Sent.${N} Your code is ${B}$id${N}. Tell your teacher this code."
-  else say "  Could not send it (no internet?). Show your teacher this file instead: $(report_file)"; fi
+  else say "  Could not send it (no internet, or the class log box is full for today). Show your teacher this file instead: $(report_file)"; fi
 }
 json_s() { printf '%s' "$1" | LC_ALL=C sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | LC_ALL=C tr -d '\000-\037'; }   # a JSON string's inside (bytes, as scrub: d-27d232)
 name_worth() { # a user or computer name to remove: 4+ letters, or 2+ when one is outside English (a short Chinese name;

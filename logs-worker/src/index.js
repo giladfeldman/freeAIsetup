@@ -3,7 +3,7 @@
 // `wrangler kv key list/get` using his own Cloudflare login (see README.md).
 // A failed report also triggers an admin alert email (src/alerts.js).
 import { onFailedReport, environmentOf, runDigest, runDaily, runScheduled, KEEP_SECONDS, countKey, COUNT_TTL, COUNT_DAY_CAP, sendEmail, makeQueue, consistentKv,
-  normalizeResult, storeResult, RESULT_MAX_BYTES } from "./alerts.js";
+  normalizeResult, storeResult, reserveKvWrites, RESULT_MAX_BYTES } from "./alerts.js";
 
 const MAX_BYTES = 1_500_000;         // a full setup log is ~100-400 KB
 // KEEP_SECONDS (180 days, src/alerts.js): reports are deleted automatically after it, and issue records never outlive it
@@ -19,9 +19,10 @@ export class AlertGate {
     const now = new Date(job.now);
     // a run's result goes to the raw store (its key is new every time, nothing reads it back at once); its daily cap
     // counter lives in this object's own storage, so two runs at once cannot both pass the cap
-    const out = await this.queue(() => (job.kind === "scheduled" ? runScheduled(env, now, this.send)
+    const out = await this.queue(async () => (job.kind === "scheduled" ? runScheduled(env, now, this.send)
       : job.kind === "digest" ? runDigest(env, now, this.send)
       : job.kind === "daily" ? runDaily(env, now, this.send)
+      : job.kind === "quota" ? ((await reserveKvWrites(this.state.storage, job.n, now)) ? "ok" : "full")
       : job.kind === "result" ? storeResult(this.env.LOGS, this.state.storage, job.args, now)
       : onFailedReport(env, job.args, now, this.send)));
     return new Response(typeof out === "string" ? out : JSON.stringify(out));
@@ -40,6 +41,20 @@ async function toGate(env, job) {
   }
   return ns.get(ns.idFromName("alerts")).fetch(new Request("https://alert-gate/", { method: "POST", body: JSON.stringify(job) }));
 }
+
+// The day's KV write budget (d-f81fa9): ask the gate for n writes BEFORE making them. false = the budget is used up, answer 503.
+// A gate that cannot be reached lets the write through (KV's own refusal is caught and answered 503 too); local runs
+// without the binding skip the check.
+async function reserve(env, n) {
+  if (!env.ALERTS) return true;
+  try {
+    const r = await toGate(env, { kind: "quota", now: new Date().toISOString(), n });
+    const out = (await r.text()).trim();
+    if (!r.ok || (out !== "ok" && out !== "full")) throw new Error(`gate answered ${r.status}: ${out.slice(0, 80)}`);
+    return out === "ok";
+  } catch (e) { console.error("quota gate:", String((e && e.message) || e).slice(0, 200)); return true; }
+}
+const FULL = () => new Response("full for today: the log box takes no more writes until tomorrow (UTC). Try again later.\n", { status: 503, headers: { "content-type": "text/plain" } });
 
 async function gateFailed(env, what, e) {   // recorded for the digest, never silent
   const msg = `${new Date().toISOString()} ${what}: ${String((e && e.message) || e).slice(0, 300)}`;
@@ -74,8 +89,11 @@ export default {
       const capKey = `countcap/${environment}/${new Date().toISOString().slice(0, 10)}/${platform}`;
       const sofar = Number((await env.LOGS.get(capKey)) || "0");
       if (sofar < COUNT_DAY_CAP) {
-        await env.LOGS.put(countKey(environment, platform), "", { expirationTtl: COUNT_TTL, metadata: { version } });
-        await env.LOGS.put(capKey, String(sofar + 1), { expirationTtl: 3 * 24 * 3600 });
+        if (!(await reserve(env, 2))) return FULL();   // two KV writes below
+        try {
+          await env.LOGS.put(countKey(environment, platform), "", { expirationTtl: COUNT_TTL, metadata: { version } });
+          await env.LOGS.put(capKey, String(sofar + 1), { expirationTtl: 3 * 24 * 3600 });
+        } catch (e) { await gateFailed(env, "count write", e); return FULL(); }   // KV refused (its daily limit): 503, never 500
       }
       return new Response("counted\n", { headers: { "content-type": "text/plain" } });
     }
@@ -97,6 +115,7 @@ export default {
         const r = await toGate(env, { kind: "result", now: new Date().toISOString(), args: { environment: environmentOf(req), platform, rec } });
         const out = (await r.text()).trim();
         // "stored" only when the gate says so: an error page from the gate is a failure, never a success (Sol 2026-11-24)
+        if (out === "full") return FULL();
         if (!r.ok || (out !== "stored" && out !== "capped")) throw new Error(`gate answered ${r.status}: ${out.slice(0, 80)}`);
         return new Response(out + "\n", { headers: { "content-type": "text/plain" } });
       } catch (e) {
@@ -119,10 +138,14 @@ export default {
     const day = new Date().toISOString().slice(0, 10);
     const id = code();
     const key = `${day}/${platform}/${result || "unknown"}/${id}`;
-    await env.LOGS.put(key, body, {
-      expirationTtl: KEEP_SECONDS,
-      metadata: { version, platform, result, country: req.cf?.country || "", bytes: body.length },
-    });
+    // the report itself, plus (a failed one) its issue state and alert status written by the alert job: 1 + 3 KV writes
+    if (!(await reserve(env, result === "failed" ? 4 : 1))) return FULL();
+    try {
+      await env.LOGS.put(key, body, {
+        expirationTtl: KEEP_SECONDS,
+        metadata: { version, platform, result, country: req.cf?.country || "", bytes: body.length },
+      });
+    } catch (e) { await gateFailed(env, "upload write", e); return FULL(); }   // KV refused (its daily limit): 503, never 500
     if (result === "failed") {
       // The alert runs after the answer: the student gets the code at once, whatever SES does.
       ctx.waitUntil(toGate(env, { kind: "report", now: new Date().toISOString(),

@@ -106,7 +106,7 @@
       $id = ([string]$r.Content).Trim()
       if ($id) { Write-Host "  Sent. Your code is $id. Tell your teacher this code." -ForegroundColor Green; return }
     } catch {}
-    Write-Host '  Could not send it (no internet?). Take a photo of this window for your teacher instead.' -ForegroundColor Yellow
+    Write-Host '  Could not send it (no internet, or the class log box is full for today). Take a photo of this window for your teacher instead.' -ForegroundColor Yellow
   }
 
   Write-Host ''

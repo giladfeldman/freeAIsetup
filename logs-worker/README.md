@@ -94,7 +94,9 @@ setups send no such header, so their reports count as production.
 Settings (Cloudflare secrets, set once with `npx wrangler secret put <NAME>`): `ADMIN_NOTIFY_EMAIL`,
 `SES_FROM`, `SES_ACCESS_KEY_ID`, `SES_SECRET_ACCESS_KEY` (a send-only Amazon SES user, EU region
 `SES_REGION`), `ADMIN_EMAIL_SESSION_FOLDER` (this project's folder on the teacher's computer),
-`ADMIN_LOG_URL` (every mail links the current value, also for issues saved earlier). If a setting is missing or SES refuses, reports are still stored and the failure is recorded in `alerts/meta`
+`ADMIN_LOG_URL` (every mail links the current value, also for issues saved earlier; it must be an ordinary web page that opens after a browser sign-in, such as this KV namespace's page in the Cloudflare dashboard, never an API address that needs a token header). If a setting is missing or SES refuses, reports are still stored and the failure is recorded in `alerts/meta`
 (the next digest shows it, once sending works again).
 Alert status: `npx wrangler kv key get alerts/meta --binding LOGS --remote` (and `alerts/gatefail`, where the upload Worker records a gate it could not reach; the digest shows both).
 A fortnight digest whose send failed is retried on the next cron day (`runScheduled`); an issue record is deleted when its latest report is (180 days), and holds no country.
+
+KV write budget (d-f81fa9): the free plan allows 1,000 KV writes a day. `/upload`, `/count` and `/result` count their writes in the AlertGate's own storage (one counter per UTC day, `reserveKvWrites` in `src/alerts.js`) and stop at 900, leaving the rest for alert state and the daily/digest runs. Past that, or when KV itself refuses a write, they answer HTTP 503 with a short plain-text reason (`test/kvquota.test.js`). Admin mail repeats (standard v3): an unchanged open issue is mailed once, then weekly, or at once when its priority is raised or it gets twice as frequent (`isDue`, `test/weekly.test.js`).

@@ -39,6 +39,28 @@ check("allowance used up only when every model said so",
 before = (canary.fails, canary.inconclusive)
 canary.say(None, "x", unsure=True)
 check("say(unsure) counts inconclusive only", (canary.fails, canary.inconclusive) == (before[0], before[1] + 1))
+
+# the free-model listing is asked again when a busy computer returns it incomplete (d-bcde84)
+if hasattr(canary, "list_free"):
+    want = canary.preferred()
+    answers = ["\n".join(want[:1]), "", "\n".join(want + ["opencode/extra-free"])]
+    real_run = canary.run
+    canary.run = lambda exe, args, cwd, timeout=150: (0, answers.pop(0) if answers else "")
+    try:
+        got, n = canary.list_free(pathlib.Path("opencode"), pathlib.Path("."))
+    finally:
+        canary.run = real_run
+    check("an incomplete listing is asked again until every preferred free model is seen",
+          all(m in got for m in want) and n == 3 and "opencode/extra-free" in got, (got, n))
+    answers = ["\n".join(want)]
+    canary.run = lambda exe, args, cwd, timeout=150: (0, answers.pop(0) if answers else "")
+    try:
+        got, n = canary.list_free(pathlib.Path("opencode"), pathlib.Path("."))
+    finally:
+        canary.run = real_run
+    check("a complete first listing is not asked again", n == 1 and got == want, (got, n))
+else:
+    check("the canary lists free models through list_free (asked again when incomplete)", False, "no list_free")
 print(f"RESULT pass={passed} fail={failed}")
 
 

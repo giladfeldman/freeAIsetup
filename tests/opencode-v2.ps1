@@ -235,6 +235,9 @@ foreach ($m in 'opencode/deepseek-v4.1-flash-free', 'opencode/mimo-v2.6-flash-fr
     Check 'C real: a free model answers through the installed OpenCode' ($r.out -match 'answered=opencode/') $r.out
     Check 'C real: no OpenCode process left running' ($r.out -match 'leftover=0') $r.out
   }
+} catch {
+  # a stop part-way skips every check after it: a failure, never a pass (d-1c5377, tests/ps_try_catch.py)
+  Check 'the test ran to its end' $false "stopped at: $_ ($($_.InvocationInfo.PositionMessage))"
 } finally {
   if ($env:USERPROFILE0) { $env:USERPROFILE = $env:USERPROFILE0; Remove-Item Env:\USERPROFILE0 }
   Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue

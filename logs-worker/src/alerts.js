@@ -7,7 +7,7 @@
 //  - a quiet day sends nothing, ever (no "all clear"); only production is mailed (standard §6).
 // All state lives in the same KV namespace under "alerts/", next to the reports themselves.
 import { AwsClient } from "aws4fetch";
-import { fingerprint, emailPolicy, scrubIssue, renderIssueDigest, renderDigest } from "./admin-email.ts";
+import { fingerprint, emailPolicy, scrubIssue, renderIssueDigest, renderDigest, isDue as isDueRow } from "./admin-email.ts";
 
 export const APP = "freeAIsetup";
 const DAY_MS = 24 * 3600 * 1000;
@@ -149,12 +149,26 @@ export function resultKey(environment, platform, outcome, now = new Date(), rnd 
   return `results/${environment}/${now.toISOString().slice(0, 10)}/${platform}/${outcome}/${rnd}`;
 }
 // Runs in the AlertGate (one at a time): the cap counter in its storage, the result itself in KV.
+// KV's free plan allows 1,000 writes a day (the whole account, UTC day). /upload, /count and /result are open to the
+// internet, so they stop taking writes at KV_WRITE_LIMIT and leave the rest for the alert state, claims, meta and the
+// daily/digest runs (d-f81fa9). The counter lives in the AlertGate's own storage (one job at a time, so two requests cannot
+// both pass; a Durable Object's storage is not KV and costs no KV write). One record, {day, n}: a new UTC day starts at 0.
+export const KV_WRITE_LIMIT = 900;
+export async function reserveKvWrites(storage, n, now = new Date(), limit = KV_WRITE_LIMIT) {
+  const day = now.toISOString().slice(0, 10);
+  const c = (await storage.get("kvwrites")) || {};
+  const used = c.day === day ? c.n : 0;
+  if (used + n > limit) return false;
+  await storage.put("kvwrites", { day, n: used + n });
+  return true;
+}
 export async function storeResult(kv, storage, { environment, platform, rec }, now = new Date()) {
   const day = now.toISOString().slice(0, 10);
   const ck = `rcap/${environment}/${platform}`;
   const c = (await storage.get(ck)) || {};
   const n = c.day === day ? c.n : 0;
   if (n >= RESULT_DAY_CAP) return "capped";
+  if (!(await reserveKvWrites(storage, 1, now))) return "full";   // KV's daily write limit is near: /result answers 503
   await kv.put(resultKey(environment, platform, rec.outcome, now), JSON.stringify(rec), { expirationTtl: RESULT_TTL, metadata: resultMeta(rec, now) });
   await storage.put(ck, { day, n: n + 1 });
   return "stored";
@@ -164,6 +178,14 @@ export async function storeResult(kv, storage, { environment, platform, rec }, n
 export function environmentOf(req) {
   const e = (req.headers.get("x-freeaisetup-env") || "production").toLowerCase().replace(/[^a-z-]/g, "").slice(0, 16);
   return e || "production";
+}
+
+// The "Open admin log" link (d-c0e752): only an https web page that opens after a browser sign-in. An API address that needs
+// a token header (api.<host>/..., /client/v4/) opens to an error page, so it is dropped and the mail says "not recorded".
+export function browserLogUrl(raw) {
+  let u; try { u = new URL(String(raw || "")); } catch { return undefined; }
+  if (u.protocol !== "https:" || u.hostname.startsWith("api.") || u.pathname.includes("/client/v4/")) return undefined;
+  return u.href === raw || u.href === raw + "/" ? raw : u.href;
 }
 
 export function issueFor({ key, platform, version, body, environment, now, state, env }) {
@@ -202,7 +224,7 @@ export function issueFor({ key, platform, version, body, environment, now, state
     source: "student setup report",   // no country: this copy is kept apart from the report, and must hold no more than needed (d-c8ab43)
     suggestedStep: `Read the full report: in the logs-worker folder run  npx wrangler kv key get "${key}" --binding LOGS --remote`,
     importance: { usersAffected: version === "DEPLOY-CHECK" ? "none (deploy check)" : count > 1 ? `${count} reports so far` : "1 student", scienceAffected: "no", moneyAffected: "no", dataAtRisk: "no" },
-    adminLogUrl: env.ADMIN_LOG_URL || undefined,
+    adminLogUrl: browserLogUrl(env.ADMIN_LOG_URL),
   };
 }
 
@@ -285,7 +307,7 @@ export async function onFailedReport(env, { key, platform, version, country, bod
     const issue = issueFor({ key, platform, version, body, environment, now, state, env });
     const next = { fingerprint: issue.fingerprint, summary: issue.summary, firstSeen: issue.firstSeen, lastSeen: issue.lastSeen,
       count: issue.count, countSinceAlert: (state?.countSinceAlert || 0) + 1, lastAlertedAt: state?.lastAlertedAt || null,
-      resolvedAt: null, mailedCount: state?.mailedCount, lastKey: key, environment, platform, version, issue };
+      resolvedAt: null, mailedCount: state?.mailedCount, alertedPriority: state?.alertedPriority, lastKey: key, environment, platform, version, issue };
     await kv.put(stateKey, JSON.stringify(next), { expirationTtl: stateTtl(next, now) });
     const policy = emailPolicy(environment, env);
     const outcome = !policy.send ? `not emailed (${environment}, non-production)`
@@ -302,26 +324,36 @@ export async function onFailedReport(env, { key, platform, version, country, bod
   }
 }
 
-// An issue is due when it is open, P1-P3, and either never mailed or seen again since its last mail and outside the
-// 24 h repeat window (22 h: the standard's slack).
+// An issue is due when it is open and the shared rule (admin email standard v3 section 5, isDue in admin-email.ts) says so:
+// P1-P3, and never mailed, or seen again since its last mail and either a week old or worse (priority raised, or at least
+// twice as often). A steady daily issue is mailed on days 1 and 8. The record is mapped to the shared row here; a record
+// from before v3 (no alertedPriority, maybe no countSinceAlert/mailedCount) still works: it only lacks the "raised" signal.
 export function isDue(s, now) {
   if (!s || s.resolvedAt) return false;
-  const p = s.issue?.priority || "P2";
-  if (p === "P4") return false;
-  if (!s.lastAlertedAt) return true;
+  const t = (x) => new Date(x).getTime();
+  const alertedAt = s.lastAlertedAt ? t(s.lastAlertedAt) : null;
   // seen again = more reports than were mailed (a count, not two clocks: the cron's nominal time and a report's upload time
   // can fall either way round); a record from before mailedCount existed falls back to the timestamps
-  const again = s.mailedCount !== undefined ? s.count > s.mailedCount : new Date(s.lastSeen) > new Date(s.lastAlertedAt);
-  return again && now - new Date(s.lastAlertedAt) >= CLAIM_MIN_MS;
+  const again = alertedAt === null ? true : s.mailedCount !== undefined ? s.count > s.mailedCount : t(s.lastSeen) > alertedAt;
+  const lastSeen = alertedAt === null ? t(s.lastSeen) : again ? Math.max(t(s.lastSeen), alertedAt + 1) : Math.min(t(s.lastSeen), alertedAt);
+  return isDueRow({
+    priority: s.issue?.priority || "P2",
+    first_seen: t(s.firstSeen),
+    last_seen: lastSeen,
+    count: s.count,
+    count_since_alert: s.countSinceAlert ?? Math.max(0, s.count - (s.mailedCount ?? 0)),
+    last_alerted_at: alertedAt,
+    alerted_priority: s.alertedPriority || null,
+  }, now instanceof Date ? now.getTime() : Number(now));
 }
 // The issue as the mail shows it, with the counts of its record. A record written before 2026-11-30 holds no issue.
 function issueOf(s, env) {
   const base = s.issue || { app: APP, priority: "P2", summary: s.summary, explanation: "A student's setup failed; open the report for the steps.", event: "setup failed",
     message: `Latest report key ${s.lastKey}`, errorClass: s.platform, environment: s.environment, platform: "cloudflare worker", release: s.version,
-    fingerprint: s.fingerprint, adminLogUrl: env.ADMIN_LOG_URL || undefined };
+    fingerprint: s.fingerprint, adminLogUrl: browserLogUrl(env.ADMIN_LOG_URL) };
   // the admin link is today's setting, never the one saved with the issue: the store moved to the EU (2026-11-12) and
   // issues saved before the setting was corrected kept linking the old one (d-a00dc1)
-  return { ...base, adminLogUrl: env.ADMIN_LOG_URL || base.adminLogUrl, firstSeen: s.firstSeen, lastSeen: s.lastSeen, count: s.count, countSinceLastAlert: s.lastAlertedAt ? s.countSinceAlert : undefined };
+  return { ...base, adminLogUrl: browserLogUrl(env.ADMIN_LOG_URL || base.adminLogUrl), firstSeen: s.firstSeen, lastSeen: s.lastSeen, count: s.count, countSinceLastAlert: s.lastAlertedAt ? s.countSinceAlert : undefined };
 }
 
 // One KV read per issue record. A Worker invocation may do 1,000 KV operations (Cloudflare KV limits, checked
@@ -350,7 +382,7 @@ export async function readStates(kv, environment, now = new Date(), cap = STATE_
 async function stampMailed(kv, due, now) {
   const failed = [];
   for (const { key, s } of due) {
-    const next = { ...s, lastAlertedAt: now.toISOString(), countSinceAlert: 0, mailedCount: s.count,
+    const next = { ...s, lastAlertedAt: now.toISOString(), countSinceAlert: 0, mailedCount: s.count, alertedPriority: s.issue?.priority || "P2",
       resolvedAt: s.version === "DEPLOY-CHECK" ? now.toISOString() : s.resolvedAt };
     try { await kv.put(key, JSON.stringify(next), { expirationTtl: stateTtl(next, now) }); }
     catch (e) { failed.push(`stamp ${key}: ${String((e && e.message) || e).slice(0, 80)}`); }
@@ -386,7 +418,7 @@ async function mailEnvironment(env, kv, environment, now, send, meta, note) {
   let mail;
   try {
     mail = renderIssueDigest(APP, environment, mailable.map((x) => x.view),
-      { prefix: policy.prefix, folder: env.ADMIN_EMAIL_SESSION_FOLDER || "", adminUrl: env.ADMIN_LOG_URL || undefined });
+      { prefix: policy.prefix, folder: env.ADMIN_EMAIL_SESSION_FOLDER || "", adminUrl: browserLogUrl(env.ADMIN_LOG_URL) });
     await send(env, mail);
   } catch (e) {
     try { await kv.put(claimKey, prev || "none", { expirationTtl: 3 * 24 * 3600 }); }   // give the claim back: tomorrow's run retries
@@ -535,7 +567,7 @@ export function summarizeResults(metas, env) {
     summary: `${g.label} failed in ${g.count} run${g.count === 1 ? "" : "s"} (${componentOf(g.label)}; ${line(g.platforms)})`,
     explanation: "", firstSeen: g.first, lastSeen: g.last, count: g.count,
     fingerprint: fingerprint(APP, "result failed", g.label), environment: "production",
-    message: `Latest run key ${g.key}`, release: Object.keys(g.versions).join(", "), adminLogUrl: env.ADMIN_LOG_URL || undefined }));
+    message: `Latest run key ${g.key}`, release: Object.keys(g.versions).join(", "), adminLogUrl: browserLogUrl(env.ADMIN_LOG_URL) }));
   const tables = [
     { title: "Install runs this fortnight", rows: [
       ["Runs", `${runs}: ${outcome.ok || 0} ok, ${outcome.failed || 0} failed, ${outcome.stopped || 0} stopped by the student`],
@@ -631,7 +663,7 @@ export async function sendDigest(env, now = new Date(), send = sendEmail) {
       { label: "Days covered", value: `${firstDay} to ${lastDay} (UTC, whole days)${notCovered ? `; ${notCovered} earlier day(s) since the previous digest NOT covered (more than 5 weeks)` : ""}` },
       { label: "Resolved issues", value: "an issue with no new report for 14 days counts as resolved; a new report reopens it (fixes themselves are tracked in TODO.md)" },
     ],
-    adminUrl: env.ADMIN_LOG_URL || undefined,
+    adminUrl: browserLogUrl(env.ADMIN_LOG_URL),
   }, { folder: env.ADMIN_EMAIL_SESSION_FOLDER || "" });
   // the digest lists every open issue, so it also counts as the day's issue mail (standard §5a): after the send, the due
   // issues are stamped mailed and the day's claim is taken, so the daily mail does not repeat them

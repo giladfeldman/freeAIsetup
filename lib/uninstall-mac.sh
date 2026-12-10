@@ -247,7 +247,7 @@ done <<EOF
 $ITEMS
 EOF
 if [ -n "$(printf '%s' "$gone" | tr -d '\n')" ] && [ "$DRY_RUN" = 0 ]; then
-  for f in "$HOME/.zprofile" "$HOME/.bash_profile" "$HOME/.bashrc"; do
+  for f in "$HOME/.zprofile" "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile" "$HOME/.bashrc"; do
     [ -f "$f" ] || continue
     cp "$f" "$f.metascience-backup"
     printf '%s\n' "$gone" | awk -v F="$f" 'NF { want["export PATH=\"" $0 ":$PATH\"  # added by MetaScience setup"] = 1 }

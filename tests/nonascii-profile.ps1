@@ -129,8 +129,13 @@ print('NONE' if row is None else row[0] + '|' + row[2])
   $sig = Get-AuthenticodeSignature -LiteralPath "$dest\bin\quarto.exe"
   Check 'signature check works on a file under the profile' ("$($sig.Status)" -eq 'Valid') "$($sig.Status)"
   $global:UserPath = "$dest\bin"; $env:PATH = "$dest\bin;$env:PATH"   # as Add-UserPath left it
+  # and as Add-UserPath recorded it: the setup's own PATH entry, which Use-QuartoPlainPath replaces (d-5beaa1)
+  $global:StateDir = Join-Path $top 'state'; New-Item -ItemType Directory -Force -Path $global:StateDir | Out-Null
+  [IO.File]::WriteAllText((Join-Path $global:StateDir 'installed.tsv'), "quarto`tpath`t$dest\bin`r`n", (New-Object Text.UTF8Encoding $false))
+  $Error.Clear()   # a lifted step that fails on something the test did not set up prints an error and goes on (d-1c5377)
   if (Get-Command Use-QuartoPlainPath -ErrorAction SilentlyContinue) { Use-QuartoPlainPath }
   if (Get-Command Use-PlainTemp -ErrorAction SilentlyContinue) { Use-PlainTemp }   # Quarto cannot work in a temporary folder with such letters either
+  Check 'the setup steps for Quarto and TEMP ran without a PowerShell error' ($Error.Count -eq 0) (($Error | ForEach-Object { "$_" }) -join ' | ')
   Check 'the temporary folder is named in plain letters, for this account too' ($env:TEMP -notmatch '[^\x00-\x7F]' -and "$($global:UserEnv['TEMP'])" -notmatch '[^\x00-\x7F]') "$env:TEMP | $($global:UserEnv['TEMP'])"
   $q = (Get-Command quarto).Source
   Check "PATH's Quarto is named in plain letters" ($q -notmatch '[^\x00-\x7F]') $q
@@ -190,6 +195,10 @@ doc = {'`$schema': 'https://opencode.ai/config.json', 'provider': {'openrouter':
     Check 'OpenCode reads a settings file with a key file under the profile' ($code -eq 0 -and $o -notmatch 'bad file reference') "exit $code $($o.Substring(0, [Math]::Min(1500, $o.Length)))"
   } else { Check 'OpenCode found' $false 'no opencode on PATH' }
   }
+} catch {
+  # a step that stops the test skips every check after it: that is a failure, never a pass (d-1c5377: a missing
+  # StateDir ended the Quarto part early and the test still said 6 passed, 0 failed)
+  Check 'the test ran to its end' $false "stopped at: $_ ($($_.InvocationInfo.PositionMessage))"
 } finally {
   foreach ($v in $keep.Keys) { [Environment]::SetEnvironmentVariable($v, $keep[$v], 'Process') }
   Remove-Item -Recurse -Force -LiteralPath $top -ErrorAction SilentlyContinue

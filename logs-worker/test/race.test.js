@@ -77,6 +77,8 @@ test("the upload sends a failed report to the gate (EU), and answers the student
   assert.equal(r.status, 200);
   await Promise.all(w);
   assert.equal(ns.j, "eu");
+  assert.deepEqual(jobs.filter((j) => j.kind === "quota").map((j) => j.n), [4]);   // the day's KV write budget is asked first: 1 report + 3 alert writes
+  jobs.splice(0, jobs.length, ...jobs.filter((j) => j.kind !== "quota"));
   assert.equal(jobs.length, 1);
   assert.equal(jobs[0].kind, "report");
   assert.match(jobs[0].args.key, /^\d{4}-\d{2}-\d{2}\/windows\/failed\//);
