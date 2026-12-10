@@ -80,8 +80,20 @@ DISABLED_PROVIDERS = ["github-copilot"]
 # Every OpenCode provider that reads the same key variable as one we offer is in the list too (OpenCode's catalogue,
 # models.dev "env", 2026-12-07): ZHIPU_API_KEY also feeds zhipuai and the coding plans, CLOUDFLARE_ACCOUNT_ID also the
 # Cloudflare AI Gateway, which sells paid models (test_every_provider_sharing_a_key_with_an_offered_one_is_switched_off).
+# "kilo": OpenCode's own Kilo provider lists Kilo's paid models from KILO_API_KEY (451 of them in a course folder without
+# the guard, 0 with it, 2026-12-10); the course reaches Kilo's free gateway only through KILO_ID below.
 GUARDED_PROVIDERS = ["openrouter", "groq", "google", "nvidia", "requesty", "zai", "zai-coding-plan", "zhipuai",
-                     "zhipuai-coding-plan", "cloudflare-workers-ai", "cloudflare-ai-gateway"]
+                     "zhipuai-coding-plan", "cloudflare-workers-ai", "cloudflare-ai-gateway", "kilo"]
+
+# Kilo's free gateway: no account and no key; its limit (200 requests an hour) counts per internet address, so everyone
+# on one Wi-Fi shares it, and some of its free models may keep what they are sent (kilo.ai/docs/gateway, read
+# 2026-12-07). The very last backup of the free-AI switch (owner decision 2026-12-10, d-dc7307), after the student's own
+# accounts and SubQ Savant. OpenCode 2 only: the switch add-on runs only there. Answered in 6 s on OpenCode 2.4.6
+# (2026-12-10); one real agent task passed in 100 s (2026-12-07). MS_NO_KILO=1 leaves it out.
+KILO_ID = "kilo-free"
+KILO_API = "https://ai-gateway.kilo.ai/api/v1"
+KILO_MODEL = "kilo-auto/free"
+KILO_LABEL = "Kilo free gateway (no account; shared by everyone on this internet connection)"
 
 # Optional providers: id, display name, key page, model-name hints for the key test (first match wins)
 PROVIDERS = [
@@ -548,6 +560,15 @@ def deny_policies() -> list[dict]:
     return [{"action": "provider.use", "resource": pid, "effect": "deny"} for pid in GUARDED_PROVIDERS]
 
 
+def kilo_provider() -> dict | None:
+    """Our provider for Kilo's free gateway on OpenCode 2 (no key: it sends none), listing only its free model; None
+    when MS_NO_KILO=1 or on OpenCode 1.x, where the free-AI switch does not run."""
+    if os.environ.get("MS_NO_KILO") == "1" or oc_major() < 2:
+        return None
+    return {"package": "@opencode/ai/providers/openai-compatible", "name": "Kilo (free gateway, no account)",
+            "settings": {"baseURL": KILO_API}, "models": {KILO_MODEL: free_entry()}}
+
+
 def free_provider(pid: str, key_ref: str, api: str | None = None) -> tuple[dict, dict]:
     """The course settings for a key of a provider other than OpenRouter, showing only that provider's free models:
     - for OpenCode 1.x: its own provider with the key and a "whitelist" of the free models;
@@ -792,6 +813,9 @@ def write_config(course: pathlib.Path, log=print) -> pathlib.Path:
                     continue
                 # only the provider's free models, as for OpenRouter (d-1716fb)
                 providers[pid], guard.setdefault("providers", {})[f"{pid}-free"] = free_provider(pid, ref)
+    kilo = kilo_provider()
+    if kilo:
+        guard.setdefault("providers", {})[KILO_ID] = kilo
     if not guard.get("providers"):
         guard.pop("providers", None)
     if providers:
@@ -1176,12 +1200,21 @@ def test_keys(course: pathlib.Path, t: "Table", record) -> list[dict]:
             prov, _, mid = m.partition("/")
             backups.append({"providerID": prov, "modelID": mid, "name": label, "free": True, "own_limit": True})
 
+    # Kilo's free gateway, the very last backup: only when the course settings have it (kilo_provider)
+    kilo = f"{KILO_ID}/{KILO_MODEL}"
+    if kilo in written_models(course, KILO_ID, record):
+        code, out = sh(oc(["run"], ["-m", kilo, PONG_PROMPT]), cwd=course, timeout=180)
+        record(f"keyless {kilo}", code, out)
+        if answered_pong(out):
+            backups.append({"providerID": KILO_ID, "modelID": KILO_MODEL, "name": KILO_LABEL, "free": True,
+                            "shared": True})
+
     try:   # written every check, so a key that stopped working (or was removed) leaves the list
         FALLBACK_FILE.parent.mkdir(parents=True, exist_ok=True)
         FALLBACK_FILE.write_text(json.dumps(backups, indent=1), encoding="utf-8")
     except OSError as e:
         record("write backup list", 1, str(e))
-    if any(not b.get("own_limit") for b in backups):   # an own account: its count is not shared with the class
+    if any(not b.get("own_limit") and not b.get("shared") for b in backups):   # an own account: not shared with the class
         t.add("OK", "Automatic AI switch", f"when the built-in free models are used up: {backups[0]['name']}"
               + (f" (+{len(backups) - 1} more)" if len(backups) > 1 else ""))
     else:

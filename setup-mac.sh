@@ -1247,7 +1247,7 @@ EOF
   # (d-d6c1f0), and "enabled_providers" allows OpenCode's own free models only, so no other provider (Anthropic,
   # OpenAI, ...) from a student's own key shows either (d-5ac597). OpenCode before 1.19 refuses these settings.
   local ocv p guard=', "policies": [' off='"github-copilot"'
-  for p in openrouter groq google nvidia requesty zai zai-coding-plan zhipuai zhipuai-coding-plan cloudflare-workers-ai cloudflare-ai-gateway; do
+  for p in openrouter groq google nvidia requesty zai zai-coding-plan zhipuai zhipuai-coding-plan cloudflare-workers-ai cloudflare-ai-gateway kilo; do
     guard="$guard { \"action\": \"provider.use\", \"resource\": \"$p\", \"effect\": \"deny\" },"
     off="$off, \"$p\""
   done

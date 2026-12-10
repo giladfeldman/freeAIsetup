@@ -59,6 +59,7 @@ class H(BaseHTTPRequestHandler):
             system = " ".join(str(m.get("content")) for m in msgs if isinstance(m, dict) and m.get("role") == "system")
             with open(LOG, "a", encoding="utf-8") as f:  # "title": OpenCode asking for a chat title, not an answer
                 f.write(json.dumps({"path": self.path, "model": body.get("model"),
+                                    "auth": bool(self.headers.get("Authorization")),
                                     "tools": len(body.get("tools") or []),
                                     "second": b"SECOND-MSG-7Q" in raw, "third": b"THIRD-MSG-5R" in raw, "title": "title" in system[:400].lower(),
                                     "system": system[:120]}) + "\n")

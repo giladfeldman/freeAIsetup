@@ -216,7 +216,7 @@ def test_money_guard_without_key_still_switches_openrouter_off(cs, monkeypatch, 
     monkeypatch.setattr(cs, "sh", FakeOpenCode(answers={"opencode/deepseek-v4.1-flash-free": PONG}))
     cfg = json.loads(cs.write_config(tmp_path / "course", log=lambda m: None).read_text(encoding="utf-8"))
     assert {"action": "provider.use", "resource": "openrouter", "effect": "deny"} in cfg["policies"]
-    assert "providers" not in cfg
+    assert set(cfg.get("providers", {})) <= {cs.KILO_ID}   # no OpenRouter provider without a key; Kilo needs none
 
 
 def test_free_entries_check_name_price_and_tools(cs):
@@ -696,7 +696,41 @@ def test_without_keys_all_four_are_switched_off(cs, monkeypatch, tmp_path):
     monkeypatch.setattr(cs, "sh", FakeOpenCode(answers={"opencode/deepseek-v4.1-flash-free": PONG}))
     cfg = json.loads(cs.write_config(tmp_path / "course", log=lambda m: None).read_text(encoding="utf-8"))
     assert {p["resource"] for p in cfg["policies"] if p["effect"] == "deny"} >= {"openrouter", *OTHERS}
-    assert "providers" not in cfg and "provider" not in cfg
+    assert set(cfg.get("providers", {})) <= {cs.KILO_ID} and "provider" not in cfg   # Kilo needs no key
+
+
+# ------------------------------------------------------------------ Kilo's keyless free gateway, the last lane (d-dc7307)
+def test_kilo_is_offered_without_a_key_and_only_its_free_model(cs, monkeypatch, tmp_path):
+    """OpenCode 2: our "kilo-free" provider with only kilo-auto/free and no key; OpenCode's own "kilo" provider (451 paid
+    models listed from KILO_API_KEY without the guard, 2026-12-10) is denied and switched off; the allow-list has ours."""
+    monkeypatch.delenv("MS_NO_KILO", raising=False)
+    monkeypatch.setattr(cs, "sh", FakeOpenCode(answers={"opencode/deepseek-v4.1-flash-free": PONG}))
+    cfg = json.loads(cs.write_config(tmp_path / "course", log=lambda m: None).read_text(encoding="utf-8"))
+    kilo = cfg["providers"][cs.KILO_ID]
+    assert kilo["settings"] == {"baseURL": "https://ai-gateway.kilo.ai/api/v1"}       # no apiKey: nothing is sent
+    assert list(kilo["models"]) == ["kilo-auto/free"] and kilo["models"]["kilo-auto/free"]["capabilities"]["tools"]
+    assert {"action": "provider.use", "resource": "kilo", "effect": "deny"} in cfg["policies"]
+    assert "kilo" in cfg["disabled_providers"] and cs.KILO_ID in cfg["enabled_providers"]
+    assert cs.KILO_ID not in cfg["disabled_providers"]
+
+
+def test_kilo_can_be_left_out(cs, monkeypatch, tmp_path):
+    monkeypatch.setenv("MS_NO_KILO", "1")
+    monkeypatch.setattr(cs, "sh", FakeOpenCode(answers={"opencode/deepseek-v4.1-flash-free": PONG}))
+    cfg = json.loads(cs.write_config(tmp_path / "course", log=lambda m: None).read_text(encoding="utf-8"))
+    assert cs.KILO_ID not in cfg.get("providers", {}) and cs.KILO_ID not in cfg["enabled_providers"]
+    assert "kilo" in cfg["disabled_providers"]   # OpenCode's own Kilo stays off
+
+
+@pytest.mark.parametrize("version", ["1.19.6", "1.18.11"])
+def test_opencode_1x_gets_no_kilo(cs, monkeypatch, tmp_path, version):
+    """The free-AI switch add-on runs only on OpenCode 2, so 1.x gets no Kilo lane."""
+    monkeypatch.delenv("MS_NO_KILO", raising=False)
+    cs._OC_MAJOR = None
+    monkeypatch.setattr(cs, "sh", FakeOpenCode(version=version, answers={"opencode/deepseek-v4.1-flash-free": PONG}))
+    cfg = json.loads(cs.write_config(tmp_path / "course", log=lambda m: None).read_text(encoding="utf-8"))
+    cs._OC_MAJOR = None
+    assert cs.KILO_ID not in cfg.get("providers", {}) and cs.KILO_ID not in cfg.get("provider", {})
 
 
 def test_opencode_before_1_19_gets_only_the_whitelists(cs, monkeypatch, tmp_path):

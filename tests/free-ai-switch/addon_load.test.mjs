@@ -150,6 +150,38 @@ for (const [name, text] of [["null", "null"], ["number", "5"], ["list", "[1]"], 
   check(/no free backup account is connected or all are used up/.test(String(st.lastEvent)), `8 nothing left: said so (${st.lastEvent})`)
   fs.rmSync(process.env.MS_FREE_AI_FALLBACK)
 }
+// 9. Kilo's keyless gateway (d-dc7307) as the very last backup: only a free Kilo model is ever a backup; the chat note
+//    says it is shared and may keep what it is sent; a refusal marks it used up for an hour (its limit is hourly), not
+//    until tomorrow.
+{
+  const { plugin, read } = await load("kilo")
+  const kilo = { providerID: "kilo-free", modelID: "kilo-auto/free", name: "Kilo free gateway", free: true, shared: true }
+  const paid = { providerID: "kilo-free", modelID: "deepseek/deepseek-v4-pro", name: "paid", free: true, shared: true }
+  fs.writeFileSync(process.env.MS_FREE_AI_FALLBACK, JSON.stringify([paid, kilo]))
+  fs.writeFileSync(process.env.MS_FREE_AI_STATE, JSON.stringify({ limitedUntil: Date.now() + 3_600_000 }))
+  let current = { providerID: "opencode", id: "deepseek-v4.1-flash-free" }
+  const switched = [], prompts = []
+  const ctx = fullCtx({ session: { get: async () => ({ model: current }),
+    switchModel: async ({ model }) => { switched.push(model.providerID + "/" + model.id); current = model },
+    prompt: async ({ text }) => { prompts.push(text) } } })
+  await plugin.setup(ctx)
+  const ev0 = { sessionID: "s9", attempt: 0, model: { providerID: "opencode", id: "deepseek-v4.1-flash-free" },
+    error: { type: "provider.free-limit", message: "Free usage limit reached." } }
+  await ctx.hooks.retry(ev0)
+  await sleep(50)
+  check(switched.join() === "kilo-free/kilo-auto/free", `9 a paid Kilo model is never a backup; the free one is (${switched})`)
+  check(prompts.length === 1 && /shared by everyone on this internet connection/.test(prompts[0]) && /may keep/.test(prompts[0])
+    && !/your own free account/.test(prompts[0]), `9 the chat note says it is shared (${prompts[0]})`)
+  const ev = { sessionID: "s9", attempt: 2, model: { providerID: "kilo-free", id: "kilo-auto/free" },
+    error: { message: "429 Too Many Requests: rate limit" } }
+  await ctx.hooks.retry(ev)
+  await sleep(50)
+  const left = ((read().exhausted || {})["kilo-free/kilo-auto/free"] || 0) - Date.now()
+  check(ev.decision && ev.decision.retry === false && left > 3_000_000 && left <= 3_600_000,
+    `9 its hourly limit marks it used up for an hour (${Math.round(left / 60000)} min)`)
+  check(/this hour/.test(String(read().lastEvent)) || /used up/.test(String(read().lastEvent)), `9 said so (${read().lastEvent})`)
+  fs.rmSync(process.env.MS_FREE_AI_FALLBACK)
+}
 fs.rmSync(T, { recursive: true, force: true })
 console.log(`RESULT pass=${pass} fail=${fail}`)
 process.exit(fail ? 1 : 0)

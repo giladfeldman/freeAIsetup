@@ -367,3 +367,57 @@ def test_paid_models_of_other_providers_never_sent_or_listed(fake, source, pid):
     assert sent, f"{pid}/{source}: the key never reached OpenCode, so the refusals above prove nothing"
     report_listed(f"{pid}/{source}", sum(1 for x in listed if x), RUNS)
     assert ours and all(r["model"] == free for r in ours), ours[:2]
+
+
+# ------------------------------------------------------------------ Kilo's keyless free gateway (d-dc7307)
+@pytest.mark.parametrize("source", ["env", "signin"])
+def test_kilo_paid_models_never_sent_or_listed_and_ours_sends_no_key(fake, source):
+    """Control: OpenCode's own "kilo" provider with a key (KILO_API_KEY, or a sign-in) lists Kilo's paid models and sends
+    one. Guarded (cs.kilo_provider + the deny and block lists): the same paid model is refused before sending, every
+    time; the free model goes through ours ("kilo-free") with no key at all."""
+    h0, url, requests = fake
+    hs = h0 / f"kilo-{source}"
+    hs.mkdir(parents=True, exist_ok=True)
+    extra = {"KILO_API_KEY": "kilo-test-not-a-real-key"} if source == "env" else {}
+    if source == "signin":
+        a = hs / ".local" / "share" / "opencode"
+        a.mkdir(parents=True, exist_ok=True)
+        (a / "auth.json").write_text(json.dumps({"kilo": {"type": "api", "key": "kilo-test-signin"}}))
+    control = folder(hs, "control", {"provider": {"kilo": {"options": {"baseURL": f"{url}/kilo/v1"}}}})
+    ours = cs.kilo_provider()
+    assert ours, "kilo_provider() gave nothing on OpenCode 2"
+    ours["settings"]["baseURL"] = f"{url}/kilofree/v1"
+    cfg = cs.provider_lists({"policies": cs.deny_policies(), "providers": {cs.KILO_ID: ours}}, 2)
+    guarded = folder(hs, "guarded", cfg)
+
+    def control_paid() -> list[str]:
+        for _ in range(TRIES):
+            got = [m for m in run(BIN[2], control, hs, ["models", "--standalone"], extra).split()
+                   if m.startswith("kilo/") and not m.endswith("/free") and not m.endswith(":free")]
+            if got:
+                return got
+        return []
+    paid = control_paid()
+    assert paid, f"kilo/{source}: the control lists no paid model (the test would prove nothing)"
+    listed = []
+    for _ in range(RUNS):
+        before = len(requests())
+        out = run(BIN[2], guarded, hs, ["run", "--standalone", "-m", paid[0], cs.PONG_PROMPT], extra)
+        leaked = [r for r in requests()[before:] if r["path"].startswith("/kilo/")]
+        assert not leaked, f"kilo/{source}: a request reached the service: {leaked[:2]}"
+        assert "model unavailable" in out.lower(), out[-300:]
+        listed.append([m for m in run(BIN[2], guarded, hs, ["models", "--standalone"], extra).split()
+                       if m.startswith("kilo/")])
+    before = len(requests())   # control of the control: without the guard the same key source does send
+    run(BIN[2], control, hs, ["run", "--standalone", "-m", paid[0], cs.PONG_PROMPT], extra)
+    sent = [r for r in requests()[before:] if r["path"].startswith("/kilo/")]
+    before = len(requests())
+    run(BIN[2], guarded, hs, ["run", "--standalone", "-m", f"{cs.KILO_ID}/{cs.KILO_MODEL}", cs.PONG_PROMPT], extra)
+    free = [r for r in requests()[before:] if r["path"].startswith("/kilofree/")]
+    print(f"\n  kilo/{source}: {paid[0]} refused {RUNS} of {RUNS}; without the guard sent {len(sent)}; listings with kilo/ "
+          f"models in the guarded folder: {sum(1 for x in listed if x)} of {RUNS}; free model through ours: {len(free)} "
+          f"request(s), key sent: {any(r.get('auth') for r in free)}")
+    assert sent, f"kilo/{source}: the key never reached OpenCode, so the refusals above prove nothing"
+    report_listed(f"kilo/{source}", sum(1 for x in listed if x), RUNS)
+    assert free and all(r["model"] == cs.KILO_MODEL for r in free), free[:2]
+    assert not any(r.get("auth") for r in free), "a key was sent to Kilo's free gateway"

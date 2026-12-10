@@ -204,8 +204,11 @@ session: then the switch below happens by itself.
 **Automatic switch.** After you have connected a free account (Part 3, OpenRouter is the quickest), OpenCode notices
 when the built-in free use is used up and switches the chat by itself to a free model on your own account (OpenRouter
 `:free`, Groq, Google, NVIDIA, Requesty, Z.ai or Cloudflare Workers AI, whichever you connected; the first one in this
-order that still has free use left; SubQ Savant 1.4 comes last, and it is used even when you connected no account,
-if the check found it answering). It shows a short note in the chat when it does. If you
+order that still has free use left; then SubQ Savant 1.4, and it is used even when you connected no account,
+if the check found it answering). The very last backup is **Kilo's free gateway** (OpenCode 2 only): it needs no
+account, but its limit (200 requests an hour) is shared by everyone on the same internet connection, and some of its
+free models may keep what you send them, so do not paste personal or confidential data. It shows a short note in the
+chat when it switches. If you
 see a **Subscribe** button, do **not** press it: everything in this course is free. In a Codespace, the **Start
 page** (the first link on the **Start here** page the Codespace opens with; or the PORTS tab, globe next to "Start
 page") has a **Connect OpenRouter** button and a **Restart OpenCode** button for this.

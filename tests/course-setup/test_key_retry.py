@@ -107,3 +107,37 @@ def test_a_codespace_without_an_own_account_is_still_told_to_connect_one(cs, tmp
     assert [b["modelID"] for b in backups] == ["subq-savant-1.4-free"]
     switch = [r for r in t.rows if r[1] == "Automatic AI switch"][0]
     assert switch[0] == "WARN" and "connect one" in switch[2]
+
+
+# --- Kilo's keyless free gateway (d-dc7307): the very last backup, marked shared (its count is per internet address), and
+# never counted as the student's own account
+KILO = "kilo-free/kilo-auto/free"
+
+
+@pytest.mark.parametrize("written,answers,want", [
+    (True, True, True), (False, True, False), (True, False, False)], ids=["written and answers", "not written", "no answer"])
+def test_kilo_is_the_very_last_backup(cs, tmp_path, monkeypatch, written, answers, want):
+    monkeypatch.setattr(cs, "written_models", lambda course, cid, record=None:
+                        ([KILO] if written else []) if cid == cs.KILO_ID else list(MODELS))
+    monkeypatch.setattr(cs, "list_models", lambda provider, cwd, record=None: [SUBQ] if provider == "opencode" else [])
+    backups, tried, rows = run(cs, tmp_path, monkeypatch,
+                               {MODELS[0]: "PONG", SUBQ: "PONG", **({KILO: "PONG"} if answers else {})})
+    assert (KILO in tried) is written
+    kilo = [b for b in backups if b["providerID"] == cs.KILO_ID]
+    assert (kilo == [{"providerID": "kilo-free", "modelID": "kilo-auto/free", "name": cs.KILO_LABEL, "free": True,
+                      "shared": True}]) is want
+    assert [b["modelID"] for b in backups][:2] == ["openai/gpt-oss-120b", "subq-savant-1.4-free"]
+    assert (backups[-1]["providerID"] == cs.KILO_ID) is want
+
+
+def test_kilo_alone_is_not_an_own_account(cs, tmp_path, monkeypatch):
+    (cs.KEY_DIR / "groq").unlink()
+    monkeypatch.setenv("CODESPACES", "true")
+    monkeypatch.setattr(cs, "written_models", lambda course, cid, record=None: [KILO] if cid == cs.KILO_ID else [])
+    monkeypatch.setattr(cs, "sh", lambda cmd, cwd=None, timeout=None: (0, "PONG"))
+    monkeypatch.setattr(cs, "oc", lambda a, b, **k: ["opencode", *a, *b])
+    t = cs.Table()
+    backups = cs.test_keys(tmp_path, t, lambda *a: None)
+    assert [b["providerID"] for b in backups] == [cs.KILO_ID]
+    switch = [r for r in t.rows if r[1] == "Automatic AI switch"][0]
+    assert switch[0] == "WARN" and "connect one" in switch[2]

@@ -58,7 +58,9 @@ start page opens in its own tab (also during the first 15-25 minute setup, which
 RStudio, connect a free OpenRouter account by signing in (no key to copy), restart OpenCode, and see whether the AI
 is ready. OpenCode's built-in free AI counts its free use per internet address, and a Codespace shares its address
 with many others, so it can run out early. Once you have connected your own free account, OpenCode then switches to
-a free model on that account by itself and says so in the chat. Never press **Subscribe**.
+a free model on that account by itself and says so in the chat. Its very last backup is Kilo's free gateway, which
+needs no account but is shared by everyone on the same connection (200 requests an hour) and may keep what it is
+sent. Never press **Subscribe**.
 
 Then follow the student guide: `guide/walkthrough.docx`. The same files are also in
 `metascience-setup.zip` on the [latest release](https://github.com/giladfeldman/freeAIsetup/releases/latest).

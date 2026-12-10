@@ -61,7 +61,9 @@ function fallbacks() {
       (m.providerID !== "opencode" || (m.own_limit === true && m.modelID.endsWith("-free"))) &&
       !/anthropic|claude/i.test(m.providerID + "/" + m.modelID) &&
       // every OpenRouter provider ("openrouter" on OpenCode 1, the setup's "openrouter-free" on OpenCode 2): only ":free"
-      (!/^openrouter/i.test(m.providerID) || m.modelID.endsWith(":free")),
+      (!/^openrouter/i.test(m.providerID) || m.modelID.endsWith(":free")) &&
+      // Kilo's gateway (the setup's keyless "kilo-free", d-dc7307): only its free models ("kilo-auto/free", ":free")
+      (!/^kilo/i.test(m.providerID) || /[/:]free$/.test(m.modelID)),
   )
 }
 
@@ -177,7 +179,9 @@ async function register(ctx) {
         const text =
           `[Automatic note from the course setup] ${reason}. ` +
           `Continuing with ${to.name || to.providerID + "/" + to.modelID}` +
-          (to.own_limit ? ", a free OpenCode model with its own daily limit " : " from your own free account ") +
+          (to.own_limit ? ", a free OpenCode model with its own daily limit "
+            : to.shared ? " (a free service without an account, shared by everyone on this internet connection; it may keep what it is sent) "
+            : " from your own free account ") +
           `(free, no payment). The built-in free models are tried again after ${until}. ` +
           `Never press "Subscribe": the course needs no payment. Please continue with my last request.`
         // "queue": delivered once the refused turn has ended, and it starts the next turn on the backup
@@ -201,9 +205,11 @@ async function register(ctx) {
       if (model.providerID && isBackup(model) && (freeLimit || (BACKUP_LIMIT.test(text) && (event.attempt || 0) >= 2))) {
         event.decision = { retry: false }
         const now = Date.now()
-        save({ exhausted: { ...(state.exhausted || {}), [key(model.providerID, model.id)]: nextUtcMidnight(now) } })
         const used = fallbacks().find((m) => m.providerID === model.providerID && m.modelID === model.id) || {}
-        setTimeout(() => moveOn(event.sessionID, `${used.name || model.id} has no free requests left today`, model), 0)
+        // a shared keyless service (Kilo: 200 requests an hour per internet address) is tried again in an hour
+        const until = used.shared ? Math.min(nextUtcMidnight(now), now + 3600_000) : nextUtcMidnight(now)
+        save({ exhausted: { ...(state.exhausted || {}), [key(model.providerID, model.id)]: until } })
+        setTimeout(() => moveOn(event.sessionID, `${used.name || model.id} has no free requests left ${used.shared ? "this hour" : "today"}`, model), 0)
         return
       }
       if (freeLimit) {

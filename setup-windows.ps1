@@ -1797,7 +1797,7 @@ function Start-Doctor {
   # (d-d6c1f0), and "enabled_providers" allows OpenCode's own free models only, so no other provider (Anthropic,
   # OpenAI, ...) from a student's own key shows either (d-5ac597). OpenCode before 1.19 refuses these settings.
   $ocv = OpenCode-ExeVersion 'opencode'
-  $guarded = @('openrouter', 'groq', 'google', 'nvidia', 'requesty', 'zai', 'zai-coding-plan', 'zhipuai', 'zhipuai-coding-plan', 'cloudflare-workers-ai', 'cloudflare-ai-gateway')
+  $guarded = @('openrouter', 'groq', 'google', 'nvidia', 'requesty', 'zai', 'zai-coding-plan', 'zhipuai', 'zhipuai-coding-plan', 'cloudflare-workers-ai', 'cloudflare-ai-gateway', 'kilo')
   $guard = if ($ocv -and ([version]$ocv -lt [version]'1.19.0')) { '' } else { ', "policies": [ ' + (($guarded | ForEach-Object { "{ `"action`": `"provider.use`", `"resource`": `"$_`", `"effect`": `"deny`" }" }) -join ', ') + ' ], "disabled_providers": [ ' + ((@('github-copilot') + $guarded | ForEach-Object { "`"$_`"" }) -join ', ') + ' ], "enabled_providers": [ "opencode" ]' }
   $cfg = '{ "$schema": "https://opencode.ai/config.json", "share": "disabled", ' +
          '"permission": { "edit": "allow", "webfetch": "allow", "external_directory": "allow", "bash": { "*": "allow", "rm *": "deny", "*rm -rf*": "deny", "sudo *": "deny", "chmod *": "deny", "chown *": "deny", "dd *": "deny", "mkfs*": "deny", "diskutil *": "deny", "Remove-Item*": "deny", "del *": "deny", "rd *": "deny", "rmdir *": "deny", "format *": "deny", "reg *": "deny", "Set-ExecutionPolicy*": "deny" } }' + $guard + $(if ($model) { ", `"model`": `"$model`"" } else { '' }) + ' }'
