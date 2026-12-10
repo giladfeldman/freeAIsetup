@@ -115,6 +115,8 @@ At the end you see a table like this:
 ALL CHECKS PASSED. Your computer is ready for the course.
 ```
 
+If the free AI switch has backups, extra lines may appear: **Automatic AI switch** names the first backup, and **Last-resort AI backup** appears when Kilo's free gateway is the very last one (it is shared by everyone on your internet connection and may keep what you send, so share nothing personal there).
+
 If you left out some parts, their lines say **SKIP** and the last line says *"ALL CHECKS PASSED for the parts you chose"*.
 
 This check gave the AI a real (fictional) article abstract. The AI extracted four facts. Python checked the AI's answer, R re-checked the reported t-test with **statcheck**, and Quarto made a small report. These are the same steps you will use in the course.
