@@ -309,6 +309,11 @@ and its add-ons, the website tools, Codex, Claude Code, and the AI assistant wit
 - If the setup added a line to R's `.Renviron` file so that R uses Quarto's pandoc, the uninstall takes those two lines
   out again once Quarto's folder is gone (a copy of the file is kept next to it, ending `.metascience-backup`).
 - If an install failed or was cut off and left a half-installed folder that was not there before, the uninstall removes that folder too.
+- On a Windows account whose name has non-English letters, the setup keeps Quarto's link and R's packages in its own
+  plain-letter folder (`C:\ProgramData\metascience-...`, only your account can use it) so that R Markdown works. The
+  uninstall removes the link (never Quarto's own folder) and, once no package is left there, that folder and the line
+  the setup added to R's `.Renviron` (a copy of the file is kept). If you added R packages there yourself, they and the
+  line stay.
 - On a Mac with an Apple chip, if the setup installed R, R's own folder (`/Library/Frameworks/R.framework`, where the course packages were put) is removed together with R.
 
 # Part 6 — Optional: publish a tool as a website

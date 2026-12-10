@@ -136,6 +136,15 @@ scheduled task, no background check, no program that starts with the computer.
   installed R, R's folder (`/Library/Frameworks/R.framework`, holding the course packages) is removed with R, and a uv folder
   that uv's own clean-up creates during the uninstall (`~/.local/share/uv`, `~/.cache/uv`) is removed again. R package downloads wait up to 15 minutes each
   (the whole R package step up to one hour), so a slow Wi-Fi no longer ends the step early.
+- **Windows accounts with non-English letters in the name (for example a Chinese name on a Windows set to a Western
+  language):** Quarto and pandoc cannot read such a folder name, so reports fail. Quarto is started through its Windows
+  short name where Windows keeps one, otherwise through a plain-letter link (a junction) in the setup's own folder
+  `C:\ProgramData\metascience-<id>`; R's packages go to the same folder (`R\win-library`), put first by one line in
+  `~/.Renviron` (packages installed earlier still load), so R Markdown (RStudio's Knit) works. The folder is created
+  readable and writable by this account only (Administrators and System keep access). Nothing changes when the names
+  already have plain letters, or when the student set `R_LIBS_USER` themself. The uninstall removes the link only (never
+  Quarto's folder it points to), and once no package is left in that R folder it removes the folder and the two
+  `.Renviron` lines (a `.metascience-backup` copy is kept); a package the student added there keeps the lines.
 - **Opened inside the zip (Windows):** if `install-windows.cmd` is double-clicked inside `metascience-setup.zip`
   without unpacking it, it finds the zip (Downloads, Desktop, Documents, OneDrive), unpacks it into a new folder next
   to it (never over an existing one) and starts the setup from there; if it cannot find the zip, it explains how to
