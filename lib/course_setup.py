@@ -1222,6 +1222,9 @@ def test_keys(course: pathlib.Path, t: "Table", record) -> list[dict]:
         t.add("WARN" if os.environ.get("CODESPACES") else "OK", "Automatic AI switch",
               "no free backup account connected; in a Codespace connect one (start page, or " + keys_cmd + ")"
               if os.environ.get("CODESPACES") else "no backup account (optional; add one with " + keys_cmd + ")")
+    if any(b.get("shared") for b in backups):   # plain words, at setup: the student hears it before any chat switches
+        t.add("OK", "Last-resort AI backup", "Kilo free gateway, no account: shared by everyone on this internet "
+              "connection (200 requests an hour); it may keep what you send, so share nothing personal there")
     return backups
 
 

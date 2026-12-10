@@ -141,3 +141,13 @@ def test_kilo_alone_is_not_an_own_account(cs, tmp_path, monkeypatch):
     assert [b["providerID"] for b in backups] == [cs.KILO_ID]
     switch = [r for r in t.rows if r[1] == "Automatic AI switch"][0]
     assert switch[0] == "WARN" and "connect one" in switch[2]
+
+
+def test_the_student_is_told_at_setup_that_kilo_is_shared_and_may_keep_prompts(cs, tmp_path, monkeypatch):
+    monkeypatch.setattr(cs, "written_models", lambda course, cid, record=None: [KILO] if cid == cs.KILO_ID else [])
+    monkeypatch.setattr(cs, "sh", lambda cmd, cwd=None, timeout=None: (0, "PONG"))
+    monkeypatch.setattr(cs, "oc", lambda a, b, **k: ["opencode", *a, *b])
+    t = cs.Table()
+    cs.test_keys(tmp_path, t, lambda *a: None)
+    row = [r for r in t.rows if r[1] == "Last-resort AI backup"]
+    assert len(row) == 1 and "shared" in row[0][2] and "keep" in row[0][2]
