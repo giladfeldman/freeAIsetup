@@ -350,6 +350,12 @@ try {
   $pl = @(Get-Content -LiteralPath (Join-Path $pd 'installed.tsv'))
   Check 'Add-UserPath: a folder made in this run gets a pathdir record' ($pl -contains "core`tpathdir`t$new") ($pl -join ' | ')
   Check 'Add-UserPath: a folder that was here before gets none (both get a path record)' ($pl -notcontains "core`tpathdir`t$old" -and $pl -contains "core`tpath`t$old" -and $pl -contains "core`tpath`t$new") ($pl -join ' | ')
+  # the record of the setup's .Renviron change (fix_rlib.R) goes with it: a full uninstall must leave no state folder (review 2026-12-10)
+  Make-State -NoRecord
+  New-Item -ItemType Directory -Force -Path (Join-Path $state 'pack') | Out-Null
+  Set-Content -LiteralPath (Join-Path $state 'installed.tsv') -Value @("r`trenviron`tR_LIBS_USER", "core`tpack`t$(Join-Path $state 'pack')") -Encoding UTF8
+  $null = Run-Un @('-Components', 'all', '-Yes')
+  Check 'uninstall: the renviron record goes, and with nothing else left the state folder goes' (-not (Test-Path -LiteralPath $state)) ((Rec) -join ' | ')
 } catch {
   # a stop part-way skips every check after it: a failure, never a pass (d-1c5377, tests/ps_try_catch.py)
   Check 'the test ran to its end' $false "stopped at: $_ ($($_.InvocationInfo.PositionMessage))"

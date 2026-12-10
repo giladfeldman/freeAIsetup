@@ -912,18 +912,21 @@ function Own-PlainHome($part) {
     $sha = New-Object Security.Cryptography.SHA256Managed
     $h = (($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($sid)) | Select-Object -First 4 | ForEach-Object { $_.ToString('x2') }) -join '')
     $home2 = Join-Path $pd "metascience-$h"
-    $made = -not (Test-Path -LiteralPath $home2)
-    if ($made) { New-Item -ItemType Directory -Path $home2 -ErrorAction Stop | Out-Null }
-    $acl = Get-Acl -LiteralPath $home2
-    if ($acl.Owner -ne [Security.Principal.WindowsIdentity]::GetCurrent().Name) {
-      Log "plain-letter folder: $home2 belongs to $($acl.Owner), not this account; not used"; return $null
-    }
-    # the whole list is replaced: nothing inherited from ProgramData (where every account may add), no other rule kept
+    # the closed list, built first: the whole list is replaced, nothing inherited from ProgramData (where every account
+    # may add), no other rule kept
     $own = New-Object Security.AccessControl.DirectorySecurity
     $own.SetAccessRuleProtection($true, $false)
     foreach ($who in $sid, 'S-1-5-18', 'S-1-5-32-544') {
       $own.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier $who),
         'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow')))
+    }
+    $made = -not (Test-Path -LiteralPath $home2)
+    # born with that list: made first and closed afterwards, the folder would inherit ProgramData's "every account may
+    # add files and folders" for a moment, long enough for another account to plant an R folder in it (review 2026-12-10)
+    if ($made) { (New-Object IO.DirectoryInfo $home2).Create($own) }
+    $acl = Get-Acl -LiteralPath $home2
+    if ($acl.Owner -ne [Security.Principal.WindowsIdentity]::GetCurrent().Name) {
+      Log "plain-letter folder: $home2 belongs to $($acl.Owner), not this account; not used"; return $null
     }
     (Get-Item -LiteralPath $home2 -Force).SetAccessControl($own)
     if ($made) { Record-Install $part 'pathdir' $home2 }

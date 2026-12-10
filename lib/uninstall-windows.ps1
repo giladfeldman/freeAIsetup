@@ -227,7 +227,7 @@ if ($ext.Count) {
   }
 }
 foreach ($it in $todo) {
-  if ($it.kind -in 'rpkg', 'path', 'pathdir', 'vsext') { continue }
+  if ($it.kind -in 'rpkg', 'path', 'pathdir', 'vsext', 'renviron') { continue }   # renviron: Remove-RlibLine below
   $t = $it.target
   if ($DryRun) { Say "  [dry-run] $(if ($it.kind -eq 'env') { 'set back' } else { 'remove' }) $($it.kind) $t"; continue }
   switch ($it.kind) {
@@ -381,6 +381,14 @@ $renvirons = @($env:R_USER, $env:HOME, [Environment]::GetFolderPath('MyDocuments
   Where-Object { $_ } | ForEach-Object { Join-Path $_ '.Renviron' } | Select-Object -Unique
 foreach ($f in $renvirons) { try { Remove-RenvironLine $f } catch { Log "could not clean $f : $_" } }
 foreach ($f in $renvirons) { try { Remove-RlibLine $f } catch { Log "could not clean $f : $_" } }
+# the 'renviron' record goes once no .Renviron holds the setup's line any more (a line kept because the student's own
+# packages are still in that folder keeps its record: the line is still the setup's)
+$rl = @($todo | Where-Object { $_.kind -eq 'renviron' })
+if ($rl.Count -and -not $DryRun) {
+  $mkRlib = "# MetaScience setup: R packages in a plain-letter folder (pandoc cannot read folder names with non-English letters)"
+  $still = @($renvirons | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) -and (@([IO.File]::ReadAllLines($_)) -contains $mkRlib) })
+  if (-not $still.Count) { $done += $rl }
+}
 
 # ---- the pack's OpenCode add-on in a kept course folder (d-eaab8c) ----------------------------------------------
 # With the setup's OpenCode removed, the add-on file the pack put in the course folder goes too, so another OpenCode
