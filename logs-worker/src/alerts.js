@@ -16,8 +16,13 @@ const DAY_MS = 24 * 3600 * 1000;
 // its TTL to what is left of that time counted from the record's lastSeen, never a fresh full period.
 export const KEEP_SECONDS = 180 * 24 * 3600;
 export const STATE_TTL = KEEP_SECONDS;
+// A deploy's own confirming report (version DEPLOY-CHECK) and its issue record delete themselves after 3 days: the next
+// 06:00 UTC mail (at most 24 h later) has proven the mail path by then. Until 2026-12-10 they stayed for 180 days and
+// were deleted by hand, one to-do item per deploy (d-093d43, d-8f4d68).
+export const DEPLOY_CHECK_TTL = 3 * 24 * 3600;
+export const reportTtl = (version) => (version === "DEPLOY-CHECK" ? DEPLOY_CHECK_TTL : KEEP_SECONDS);
 export function stateTtl(s, now) {
-  const left = KEEP_SECONDS - Math.floor((now - Date.parse(s.lastSeen)) / 1000);
+  const left = reportTtl(s.version) - Math.floor((now - Date.parse(s.lastSeen)) / 1000);
   return Math.max(60, Math.min(STATE_TTL, Number.isFinite(left) ? left : STATE_TTL));   // KV's minimum TTL is 60 s
 }
 // One issue mail a day (standard §5a): the claim must be older than 22 h (a daily cron a few seconds early still

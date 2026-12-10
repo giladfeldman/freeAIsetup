@@ -2,7 +2,7 @@
 // Write-only: there is no way to read logs through this address. The teacher reads them with
 // `wrangler kv key list/get` using his own Cloudflare login (see README.md).
 // A failed report also triggers an admin alert email (src/alerts.js).
-import { onFailedReport, environmentOf, runDigest, runDaily, runScheduled, KEEP_SECONDS, countKey, COUNT_TTL, COUNT_DAY_CAP, sendEmail, makeQueue, consistentKv,
+import { onFailedReport, environmentOf, runDigest, runDaily, runScheduled, KEEP_SECONDS, reportTtl, countKey, COUNT_TTL, COUNT_DAY_CAP, sendEmail, makeQueue, consistentKv,
   normalizeResult, storeResult, reserveKvWrites, RESULT_MAX_BYTES } from "./alerts.js";
 
 const MAX_BYTES = 1_500_000;         // a full setup log is ~100-400 KB
@@ -142,7 +142,7 @@ export default {
     if (!(await reserve(env, result === "failed" ? 4 : 1))) return FULL();
     try {
       await env.LOGS.put(key, body, {
-        expirationTtl: KEEP_SECONDS,
+        expirationTtl: reportTtl(version),   // KEEP_SECONDS, or 3 days for a deploy's own check
         metadata: { version, platform, result, country: req.cf?.country || "", bytes: body.length },
       });
     } catch (e) { await gateFailed(env, "upload write", e); return FULL(); }   // KV refused (its daily limit): 503, never 500

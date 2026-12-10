@@ -193,3 +193,27 @@ test("merged issues say that they are merged, so the explanation's own count is 
   assert.equal(g.count, 5);
   assert.match(g.explanation, /5 reports in 2 records/);
 });
+
+// ---- deploy-check reports delete themselves ------------------------------------------------------------------------
+// mechanism: a test record written to production with the same lifetime as a student's, so each deploy left keys to
+// delete by hand. Members: the report key (upload), the issue record (new report, mailed stamp, resolved mark: all go
+// through stateTtl), the result/count keys (a deploy check writes none).
+test("a deploy check's report and issue record delete themselves after 3 days; a student's stay 180 days", async () => {
+  const kv = faultyKv(); const e = { ...mkenv(kv), ALERTS: { jurisdiction() { throw new Error("gate down"); } } };
+  const up = (version) => worker.fetch(new Request(`https://box.example/upload?platform=windows&version=${version}&result=failed`,
+    { method: "POST", headers: { "x-freeaisetup": "1" }, body: "FAIL  Deploy check  not a student" }), e, { waitUntil() {} });
+  assert.equal((await up("DEPLOY-CHECK")).status, 200);
+  assert.equal((await up("2026.12.10.1")).status, 200);
+  const ttlOf = (v) => [...kv.ttl].filter(([k]) => /^\d{4}-\d\d-\d\d\/windows\/failed\//.test(k)).map(([, t]) => t);
+  assert.deepEqual(ttlOf().sort((a, b) => a - b), [A.DEPLOY_CHECK_TTL, A.KEEP_SECONDS]);
+  const kv2 = faultyKv(); const e2 = mkenv(kv2); const { send } = mails();
+  await A.onFailedReport(e2, rep("k-deploy", { version: "DEPLOY-CHECK", body: "FAIL  Deploy check  not a student" }), at("2026-12-10T10:00:00Z"));
+  await A.onFailedReport(e2, rep("k-student"), at("2026-12-10T10:00:00Z"));
+  await A.runDaily(e2, at("2026-12-11T06:00:00Z"), send);   // the mail stamps both records again
+  const st = stateKeys(kv2).map((k) => [JSON.parse(kv2.m.get(k)).version, kv2.ttl.get(k)]);
+  assert.equal(st.length, 2);
+  for (const [v, t] of st) {
+    if (v === "DEPLOY-CHECK") assert.ok(t <= A.DEPLOY_CHECK_TTL && t >= 60, `deploy check record ${t}`);
+    else assert.ok(t > 170 * 24 * 3600, `student record ${t}`);
+  }
+});
