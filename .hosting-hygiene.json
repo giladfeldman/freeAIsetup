@@ -1,0 +1,4 @@
+{
+  "noWebSurface": true,
+  "reason": "student installer scripts and a Cloudflare log worker; no website is served from this repo"
+}

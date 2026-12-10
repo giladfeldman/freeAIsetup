@@ -308,7 +308,7 @@ try {
   # 13. the setup's Use-QuartoPlainPath, on a stand-in user PATH: a Quarto folder with non-English letters is started
   # through its short name. The setup's own PATH entry for it is replaced; an entry the student made stays (the
   # uninstall could not put it back), with the short name in front of it so that one is found first.
-  $def4 = ($ast.FindAll({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -in 'Use-QuartoPlainPath', 'Plain-Path', 'Add-UserPath', 'Split-PathList', 'Record-Install', 'Log' }, $true) | ForEach-Object { $_.Extent.Text }) -join "`n"
+  $def4 = ($ast.FindAll({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -in 'Use-QuartoPlainPath', 'Plain-Path', 'Plain-Alias', 'Own-PlainHome', 'Add-UserPath', 'Split-PathList', 'Record-Install', 'Log' }, $true) | ForEach-Object { $_.Extent.Text }) -join "`n"
   $qbin = Join-Path $work ('Jos' + [char]0xE9 + '_M' + [char]0xFC + 'ller\Quarto\bin'); New-Item -ItemType Directory -Force -Path $qbin | Out-Null
   Set-Content -LiteralPath (Join-Path $qbin 'quarto.cmd') -Value '@echo off' -Encoding ASCII
   $qshort = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($qbin).ShortPath

@@ -52,7 +52,13 @@ function Remove-Later($path) {
   try { Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-WindowStyle', 'Hidden', '-Command', "`"$cmd`"") -WorkingDirectory $env:TEMP -WindowStyle Hidden | Out-Null; Log "removal later: $path"; return $true }
   catch { Log "could not start the later removal of $path : $_"; return $false }
 }
+function Is-Link($path) {   # a junction or folder link, also one whose target is gone (Test-Path says $false for those)
+  try { return ([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint) -ne 0 } catch { return $false }
+}
 function Remove-Folder($path) {   # $true when gone now or as soon as it is free
+  if (Is-Link $path) {   # a link (the setup's plain-letter alias for Quarto): remove the link only, never what it points at
+    try { [IO.Directory]::Delete($path); return $true } catch { Log "remove link $path : $($_.Exception.Message)"; return $false }
+  }
   if (-not (Test-Path -LiteralPath $path)) { return $true }
   if ($WaitPid -gt 0 -and ($path.TrimEnd('\') -eq $PackDir.TrimEnd('\') -or $path.TrimEnd('\') -eq $StateDir.TrimEnd('\'))) {
     if (Remove-Later $path) { $script:Later += $path; return $true }
@@ -177,7 +183,7 @@ if ($pk.Count) {
   $rs = Get-Command Rscript -ErrorAction SilentlyContinue
   if ($DryRun) { Say "  [dry-run] remove $($pk.Count) R packages" }
   elseif (-not $rs) { Fail 'R packages' 'R is not found, so its packages cannot be removed this way' }
-  elseif ((Run-Exe $rs.Source @('-e', "`"suppressWarnings(remove.packages(c($names), lib=Sys.getenv('R_LIBS_USER')))`"")) -eq 0) { Ok 'R packages' "$($pk.Count) removed"; $done += $pk }
+  elseif ((Run-Exe $rs.Source @('-e', "`"suppressWarnings(remove.packages(c($names), lib=strsplit(Sys.getenv('R_LIBS_USER'), ';', fixed=TRUE)[[1]][1]))`"")) -eq 0) { Ok 'R packages' "$($pk.Count) removed"; $done += $pk }
   else { Fail 'R packages' "R could not remove them; see $LogFile" }
 }
 # VS Code add-ons the setup added: removed with VS Code's own command (an add-on the student had before is not in the
@@ -298,7 +304,7 @@ foreach ($it in $todo) {
       finally { if ($key) { $key.Close() } }
     }
     { $_ -in 'dir', 'file', 'pack' } {
-      if (-not (Test-Path -LiteralPath $t)) { $done += $it; break }
+      if (-not (Test-Path -LiteralPath $t) -and -not (Is-Link $t)) { $done += $it; break }
       if (Remove-Folder $t) { Ok $t $(if ($script:Later -contains $t) { 'removed as soon as this command has finished' } else { 'removed' }); $done += $it }
       else { Fail $t "could not remove it (is a program from it still open?); see $LogFile" }
     }
@@ -349,9 +355,32 @@ function Remove-RenvironLine($f) {
   [IO.File]::WriteAllLines($f, [string[]]@($keep))
   Ok 'R settings' "the setup's pandoc line was taken out of $f (a copy is in $f.metascience-backup)"
 }
+function Remove-RlibLine($f) {
+  # lib/fix_rlib.R adds two lines to ~/.Renviron (its marker, then R_LIBS_USER="<plain folder>/R/win-library/%v;<old>")
+  # so R keeps its packages in a plain-letter folder (d-b27948). Once no package is left in that folder (the course
+  # packages were removed above), the folder and the lines go; a package the student added there keeps both.
+  $mk = "# MetaScience setup: R packages in a plain-letter folder (pandoc cannot read folder names with non-English letters)"
+  if (-not $f -or -not (Test-Path -LiteralPath $f -PathType Leaf)) { return }
+  $lines = @([IO.File]::ReadAllLines($f))
+  $i = [array]::IndexOf($lines, $mk)
+  if ($i -lt 0) { return }
+  $next = if ($i + 1 -lt $lines.Count) { $lines[$i + 1] } else { '' }
+  $rdir = if ($next -match '^R_LIBS_USER="([^;"]*)/win-library/%v[;"]') { $Matches[1] -replace '/', '\' } else { '' }
+  if ($rdir -and (Test-Path -LiteralPath $rdir) -and @(Get-ChildItem -LiteralPath $rdir -Recurse -Filter DESCRIPTION -ErrorAction SilentlyContinue).Count) {
+    Log "R packages are still in $rdir; its .Renviron line stays"; return
+  }
+  if ($DryRun) { Say "  [dry-run] take the setup's R package folder line out of $f"; return }
+  if ($rdir -and (Test-Path -LiteralPath $rdir)) { Remove-Folder $rdir | Out-Null }
+  if ($rdir) { try { [IO.Directory]::Delete((Split-Path -Parent $rdir)) } catch {} }   # the account's own folder, once empty
+  Copy-Item -LiteralPath $f -Destination "$f.metascience-backup" -Force
+  $keep = for ($k = 0; $k -lt $lines.Count; $k++) { if ($k -eq $i -or ($k -eq $i + 1 -and $next -match '^R_LIBS_USER=')) { continue }; $lines[$k] }
+  [IO.File]::WriteAllLines($f, [string[]]@($keep))
+  Ok 'R settings' "the setup's R package folder line was taken out of $f (a copy is in $f.metascience-backup)"
+}
 $renvirons = @($env:R_USER, $env:HOME, [Environment]::GetFolderPath('MyDocuments'), $env:USERPROFILE) |
   Where-Object { $_ } | ForEach-Object { Join-Path $_ '.Renviron' } | Select-Object -Unique
 foreach ($f in $renvirons) { try { Remove-RenvironLine $f } catch { Log "could not clean $f : $_" } }
+foreach ($f in $renvirons) { try { Remove-RlibLine $f } catch { Log "could not clean $f : $_" } }
 
 # ---- the pack's OpenCode add-on in a kept course folder (d-eaab8c) ----------------------------------------------
 # With the setup's OpenCode removed, the add-on file the pack put in the course folder goes too, so another OpenCode

@@ -1127,7 +1127,7 @@ install_r_packages() {
   local pkgs="$R_PACKAGES"; has_part vscode && pkgs="$R_PACKAGES languageserver"
   local repo="$CRAN"
   if [ "$PLATFORM" = linux ]; then repo="https://packagemanager.posit.co/cran/__linux__/$(. /etc/os-release; echo "$VERSION_CODENAME")/latest"; fi
-  local lib; lib="$(Rscript -e 'cat(Sys.getenv("R_LIBS_USER"))' 2>/dev/null)"
+  local lib; lib="$(Rscript -e 'cat(strsplit(Sys.getenv("R_LIBS_USER"), ":", fixed=TRUE)[[1]][1])' 2>/dev/null)"   # R_LIBS_USER may name several folders; packages go to the first
   run mkdir -p "$lib"
   local before pk; before=" $(Rscript -e "cat(rownames(installed.packages(lib.loc='$lib')))" 2>/dev/null) "
   # On Linux, Posit's server sends ready-made (binary) packages only if R identifies itself this way

@@ -900,6 +900,56 @@ function Plain-Path($dir) {   # $dir, or Windows' short (8.3) name for it when i
   if ($s -and $s -notmatch '[^\x00-\x7F]') { return $s }
   return $null
 }
+function Own-PlainHome($part) {
+  # This account's own folder with plain letters only: ProgramData\metascience-<id> (<id> from the account's SID), for
+  # what cannot live under a profile folder with non-English letters (Quarto's alias, R's packages). Readable and
+  # changeable only by this account, SYSTEM and Administrators, so no other account can change what is in it.
+  # $null when ProgramData's name is not plain, or the folder belongs to another account.
+  $pd = $env:ProgramData
+  if (-not $pd -or $pd -match '[^\x00-\x7F]') { return $null }
+  try {
+    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $sha = New-Object Security.Cryptography.SHA256Managed
+    $h = (($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($sid)) | Select-Object -First 4 | ForEach-Object { $_.ToString('x2') }) -join '')
+    $home2 = Join-Path $pd "metascience-$h"
+    $made = -not (Test-Path -LiteralPath $home2)
+    if ($made) { New-Item -ItemType Directory -Path $home2 -ErrorAction Stop | Out-Null }
+    $acl = Get-Acl -LiteralPath $home2
+    if ($acl.Owner -ne [Security.Principal.WindowsIdentity]::GetCurrent().Name) {
+      Log "plain-letter folder: $home2 belongs to $($acl.Owner), not this account; not used"; return $null
+    }
+    # the whole list is replaced: nothing inherited from ProgramData (where every account may add), no other rule kept
+    $own = New-Object Security.AccessControl.DirectorySecurity
+    $own.SetAccessRuleProtection($true, $false)
+    foreach ($who in $sid, 'S-1-5-18', 'S-1-5-32-544') {
+      $own.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier $who),
+        'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow')))
+    }
+    (Get-Item -LiteralPath $home2 -Force).SetAccessControl($own)
+    if ($made) { Record-Install $part 'pathdir' $home2 }
+    return $home2
+  } catch { Log "plain-letter folder failed: $($_.Exception.Message)"; return $null }
+}
+function Plain-Alias($dir) {
+  # A plain-letter alias (a junction) for $dir, for when Windows keeps no short name for it (d-5f0323; short names can
+  # be switched off per drive). Measured 2026-12-10: Quarto started from a folder with non-English letters fails
+  # ("Error running Lua"), the same Quarto started through a plain-letter junction to that folder makes the report.
+  # The junction sits in a folder of this account under ProgramData (plain letters on every Windows), readable and
+  # changeable only by this account, Windows and administrators, so no other account can point it elsewhere.
+  # Returns the alias, or $null when none can be made; the uninstall removes the junction, never what it points at.
+  if (-not (Test-Path -LiteralPath $dir)) { return $null }
+  $home2 = Own-PlainHome 'quarto'
+  if (-not $home2) { return $null }
+  try {
+    $link = Join-Path $home2 'quarto'
+    $it = Get-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue
+    if ($it -and -not ($it.Attributes -band [IO.FileAttributes]::ReparsePoint)) { Log "plain-letter alias: $link is a real folder; not used"; return $null }
+    if ($it -and "$(@($it.Target)[0])".TrimEnd('\') -ne "$dir".TrimEnd('\')) { [IO.Directory]::Delete($link); $it = $null }
+    if (-not $it) { New-Item -ItemType Junction -Path $link -Value $dir -ErrorAction Stop | Out-Null; Log "plain-letter alias: $link -> $dir" }
+    Record-Install 'quarto' 'dir' $link
+    return $link
+  } catch { Log "plain-letter alias for $dir failed: $($_.Exception.Message)"; return $null }
+}
 function Use-QuartoPlainPath {
   # Quarto cannot make reports from a folder whose name has letters outside English, such as a Quarto installed for
   # an account with a Chinese name (production report 2026-11-30, d-428c3c: render failed with no message; open
@@ -909,6 +959,10 @@ function Use-QuartoPlainPath {
   $bin = Split-Path -Parent (Get-Command quarto).Source
   if ($bin -notmatch '[^\x00-\x7F]') { return }
   $plain = Plain-Path $bin
+  if (-not $plain) {   # no short name: a plain-letter alias for Quarto's folder (bin's parent: Quarto finds its own files from there)
+    $alias = Plain-Alias (Split-Path -Parent $bin)
+    if ($alias) { $plain = Join-Path $alias (Split-Path -Leaf $bin) }
+  }
   if (-not $plain) {
     Warn 'Quarto' 'its folder name has non-English letters, where Quarto cannot make reports, and Windows keeps no short name for it; reports may fail'
     return
@@ -1529,6 +1583,23 @@ function Install-Extras {
 }
 
 # ---------- 5. R packages ------------------------------------------------------
+function Use-PlainRLib {
+  # Accounts whose name has non-English letters: R's package folder sits under that name and pandoc cannot read it, so
+  # R Markdown (RStudio's Knit) fails (d-b27948). lib/fix_rlib.R then puts a plain-letter folder of this account first
+  # through ~/.Renviron (the old folder stays second). Runs before the R packages, so they go to the new folder.
+  if (-not (Has-Part 'r') -or $DryRun -or -not (Have 'Rscript')) { return }
+  $plain = ((& Rscript -e "cat(!grepl('[^ -~]', strsplit(Sys.getenv('R_LIBS_USER'), ';', fixed=TRUE)[[1]][1]))") 2>$null | Out-String).Trim()
+  if ($plain -ne 'FALSE') { return }
+  $own = [Environment]::GetEnvironmentVariable('R_LIBS_USER', 'User') -or [Environment]::GetEnvironmentVariable('R_LIBS_USER', 'Machine')
+  $home2 = if ($own) { '' } else { Own-PlainHome 'r' }
+  if (-not $own -and -not $home2) { Warn 'R packages' 'their folder name has non-English letters, where R Markdown cannot make reports, and no plain-letter folder could be made'; return }
+  $argv = @((Join-Path $ScriptDir 'lib\fix_rlib.R'), ("$home2" -replace '\\', '/'))
+  if ($own) { $argv += 'own' }
+  $out = (& Rscript @argv) 2>&1 | Out-String
+  Log "fix_rlib: $out"
+  if ($out -match '^FIXED') { Record-Install 'r' 'renviron' 'R_LIBS_USER'; Ok 'R package folder' 'moved to a folder with plain letters (R Markdown cannot use one with non-English letters)' }
+  elseif ($out -notmatch '^(OK|SKIP)') { Warn 'R package folder' $out.Trim() }
+}
 function Install-RPackages {
   Step '5/9  R packages for the course'
   if (-not (Has-Part 'r')) { Skip 'R packages'; return }
@@ -1536,11 +1607,12 @@ function Install-RPackages {
   if (-not (Have 'Rscript')) { Fail 'R packages' 'R is not installed'; return }
   # with VS Code, its R add-on needs the languageserver R package (else it keeps asking to install it)
   $pkgs = if (Has-Part 'vscode') { "$RPackages languageserver" } else { $RPackages }
-  $listLib = "cat(rownames(installed.packages(lib.loc=Sys.getenv('R_LIBS_USER'))))"
+  # R_LIBS_USER can name several folders (';'); packages go to the first, as R itself does (Use-PlainRLib sets two)
+  $listLib = "cat(rownames(installed.packages(lib.loc=strsplit(Sys.getenv('R_LIBS_USER'), ';', fixed=TRUE)[[1]][1])))"
   $before = @("$((& Rscript -e $listLib) 2>$null)" -split '\s+' | Where-Object { $_ })
   # R stops any download after 60 s by default: on slow Wi-Fi ggplot2 and stringi failed that way (VM 2026-12-04), and
   # statcheck, which needs ggplot2, with them. 15 minutes per file, and one more round for what still does not load.
-  $expr = "options(timeout = max(900, getOption('timeout'))); lib <- Sys.getenv('R_LIBS_USER'); dir.create(lib, recursive=TRUE, showWarnings=FALSE); .libPaths(c(lib,.libPaths())); pk <- strsplit('$pkgs',' ')[[1]]; for (round in 1:2) { miss <- pk[!vapply(pk, function(p) suppressWarnings(suppressMessages(requireNamespace(p, quietly=TRUE))), NA)]; if (length(miss)) install.packages(miss, lib=lib, repos='$($script:Cran)', type='binary') }"
+  $expr = "options(timeout = max(900, getOption('timeout'))); lib <- strsplit(Sys.getenv('R_LIBS_USER'), ';', fixed=TRUE)[[1]][1]; dir.create(lib, recursive=TRUE, showWarnings=FALSE); .libPaths(c(lib,.libPaths())); pk <- strsplit('$pkgs',' ')[[1]]; for (round in 1:2) { miss <- pk[!vapply(pk, function(p) suppressWarnings(suppressMessages(requireNamespace(p, quietly=TRUE))), NA)]; if (length(miss)) install.packages(miss, lib=lib, repos='$($script:Cran)', type='binary') }"
   # a package counts as ready only when it loads (its folder can be there while a package it needs is missing)
   Run-Native 'Rscript' @('-e', "`"$expr`"") 3600 | Out-Null   # an hour: R allows 15 min per download, two rounds
   $missing = (& Rscript -e "pk <- strsplit('$pkgs',' ')[[1]]; miss <- pk[!vapply(pk, function(p) suppressWarnings(suppressMessages(requireNamespace(p, quietly=TRUE))), NA)]; cat(miss)") 2>$null
@@ -1943,7 +2015,7 @@ try {
     Choose-Parts
     if (Precheck) {
       Record-Side 'before'
-      Install-Tools; Install-OpenCode; Install-Extras; Install-RPackages; Fix-Pandoc; Setup-CourseFolder
+      Install-Tools; Install-OpenCode; Install-Extras; Use-PlainRLib; Install-RPackages; Fix-Pandoc; Setup-CourseFolder
       if (-not $FromUpdate) { Install-Pack }
       if (-not $DryRun -and -not $FromUpdate) {
         if (-not $Yes) {

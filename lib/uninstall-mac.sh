@@ -142,7 +142,7 @@ if [ -n "$rp" ]; then
   np="$(printf '%s\n' "$TODO" | awk -F'\t' '$2 == "rpkg"' | wc -l | tr -d ' ')"
   if [ "$DRY_RUN" = 1 ]; then say "  [dry-run] remove $np R packages"
   elif ! have Rscript && [ -z "$FAKE" ]; then fail "R packages" "R is not found, so its packages cannot be removed this way"
-  elif run Rscript -e "suppressWarnings(remove.packages(c($rp), lib=Sys.getenv('R_LIBS_USER')))"; then ok "R packages" "$np removed"
+  elif run Rscript -e "suppressWarnings(remove.packages(c($rp), lib=strsplit(Sys.getenv('R_LIBS_USER'), ':', fixed=TRUE)[[1]][1]))"; then ok "R packages" "$np removed"
     while IFS="$TAB" read -r part kind target; do [ "$kind" = rpkg ] && done_item "$part" "$kind" "$target"; done <<EOF
 $TODO
 EOF

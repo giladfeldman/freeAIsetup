@@ -71,7 +71,7 @@ try {
   #      again cannot fix is no setup failure (d-9805b8); the course packages still count
   $t = $null; $e = $null
   $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $Root 'setup-windows.ps1'), [ref]$t, [ref]$e)
-  foreach ($fn in 'Install-RPackages', 'LS-PathBug', 'Plain-Path', 'Plain-Arg', 'Use-QuartoPlainPath', 'Use-PlainTemp', 'Add-UserPath', 'Split-PathList') {
+  foreach ($fn in 'Install-RPackages', 'LS-PathBug', 'Plain-Path', 'Plain-Alias', 'Own-PlainHome', 'Plain-Arg', 'Use-QuartoPlainPath', 'Use-PlainTemp', 'Add-UserPath', 'Split-PathList') {
     $f = $ast.FindAll({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq $fn }, $true)
     if ($f.Count -eq 1) { Invoke-Expression ($f[0].Extent.Text -replace '^\s*function\s+', 'function global:') }
   }
