@@ -98,7 +98,8 @@ def test_real_opencode_reads_the_key_through_a_chinese_folder(cs, monkeypatch, t
     monkeypatch.setattr(cs, "sh", FakeOpenCode(answers={"opencode/deepseek-v4.1-flash-free": PONG}))
     course = tmp_path / "course"
     cs.write_config(course, log=lambda m: None)
-    env = dict(os.environ, XDG_CONFIG_HOME=str(tmp_path / "xdg-real"), OPENCODE_DISABLE_AUTOUPDATE="1")
+    env = dict(os.environ, XDG_CONFIG_HOME=str(tmp_path / "xdg-real"), OPENCODE_DISABLE_AUTOUPDATE="1",
+               PWD=str(course.resolve()))   # OpenCode's project folder when set (bash sets it to where pytest ran)
     oc = shutil.which("opencode")
     ver = subprocess.run([oc, "--version"], capture_output=True, text=True, timeout=60).stdout
     major = int(m.group(1)) if (m := re.search(r"(\d+)\.\d+", ver)) else 0

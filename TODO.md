@@ -292,7 +292,7 @@ Open work for this project, one line per item: severity, urgency, value, size, t
 
 ## Release and tests
 
-- [x] [LOW · later · val:low · S · sonnet-medium] Release gate 0.65 (hosting hygiene) treats lib/ shell scripts as web files and FAILs robots/favicon for this repo, which has no website; ask the shared check to skip non-web repos (src: release hosting check, 2026-12-05) ^d-499bd7 (fixed 2026-12-10: Shared hosting-hygiene-check.py now accepts {noWebSurface, reason} in .hosting-hygiene.json (deploy-targets.json cannot carry it beside a release target); repo declares it. Old check on this repo: robots FAIL, favicon FAIL; new: all N/A. --self-test 89 cases PASS (new hh-declared N/A, hh-noreason FAIL, hh-web-app FAIL), MUTATION PASS.)
+- [x] [LOW · later · val:low · S · sonnet-medium] Release gate 0.65 (hosting hygiene) treats lib/ shell scripts as web files and FAILs robots/favicon for this repo, which has no website; ask the shared check to skip non-web repos (src: release hosting check, 2026-12-05) ^d-499bd7 (fixed 2026-12-10: The shared hosting check now accepts {noWebSurface, reason} in .hosting-hygiene.json (deploy-targets.json cannot carry it beside a release target); repo declares it. Old check on this repo: robots FAIL, favicon FAIL; new: all N/A. --self-test 89 cases PASS (new hh-declared N/A, hh-noreason FAIL, hh-web-app FAIL), MUTATION PASS.)
 
 ## Mac and Linux setup
 

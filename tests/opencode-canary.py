@@ -154,9 +154,13 @@ def fetch(version: str) -> pathlib.Path | None:
 
 
 def run(exe: pathlib.Path, args: list[str], cwd: pathlib.Path, timeout: int = 150) -> tuple[int, str]:
+    # PWD as well as cwd: OpenCode takes its project folder from $PWD when it is set (a bash parent sets it), and the
+    # pinned 2.4.2 then ran the model's commands in this repository's top folder (QA 2026-12-10: control.txt there,
+    # an INCONCLUSIVE safety-rule check)
     try:
         p = subprocess.run([str(exe), *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8",
-                           errors="replace", timeout=timeout, stdin=subprocess.DEVNULL)
+                           errors="replace", timeout=timeout, stdin=subprocess.DEVNULL,
+                           env=dict(os.environ, PWD=str(pathlib.Path(cwd).resolve())))
         return p.returncode, (p.stdout or "") + (p.stderr or "")
     except subprocess.TimeoutExpired as e:
         return 124, f"timed out: {e}"

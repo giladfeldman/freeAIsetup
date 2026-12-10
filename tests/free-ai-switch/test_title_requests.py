@@ -37,7 +37,7 @@ def chat(tmp: pathlib.Path, addon: bool) -> list[dict]:
                "provider": {"opencode": {"options": {"baseURL": f"http://127.0.0.1:{port}/backup/v1", "apiKey": "public"}}}}
         (d / "opencode.json").write_text(json.dumps(cfg), encoding="utf-8")
         env = {k: v for k, v in os.environ.items() if not k.endswith(("_API_KEY", "_API_TOKEN")) and "PROXY" not in k.upper()}
-        env.update(HOME=str(tmp), USERPROFILE=str(tmp), XDG_CONFIG_HOME=str(tmp / ".config"),
+        env.update(PWD=str(d.resolve()), HOME=str(tmp),   # PWD: OpenCode's project folder when set (bash sets it) USERPROFILE=str(tmp), XDG_CONFIG_HOME=str(tmp / ".config"),
                    XDG_DATA_HOME=str(tmp / ".local/share"), XDG_CACHE_HOME=str(tmp / ".cache"),
                    XDG_STATE_HOME=str(tmp / ".local/state"), OPENCODE_DISABLE_AUTOUPDATE="1")
         # --standalone: without it OpenCode 2 starts (or joins) its background service on a fixed port, which outlives
