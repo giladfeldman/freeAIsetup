@@ -11,17 +11,18 @@ function Check($name, [bool]$ok, $detail = '') { if ($ok) { "PASS $name"; $scrip
 $tokens = $null; $errs = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile($setup, [ref]$tokens, [ref]$errs)
 Check 'setup-windows.ps1 parses' ($errs.Count -eq 0) ($errs | Out-String)
-$def = ($ast.FindAll({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq 'Winget-Install' }, $true) | ForEach-Object { $_.Extent.Text }) -join "`n"
+$def = ($ast.FindAll({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -in 'Winget-Install', 'Arp-Grew' }, $true) | ForEach-Object { $_.Extent.Text }) -join "`n"
 $work = Join-Path $env:TEMP ("ms-wgt-{0}" -f [guid]::NewGuid()); New-Item -ItemType Directory -Force $work | Out-Null
 try {
   # Run-Native returns the given codes one after another (one per winget run)
   function Case($codes, $id = 'Git.Git') {
     Set-Content -LiteralPath "$work\codes.txt" -Value ($codes -join "`n")
     $stub = @"
-function Run-Native(`$e, `$a, `$t) { `$c = @(Get-Content -LiteralPath '$work\codes.txt'); Set-Content -LiteralPath '$work\codes.txt' -Value (`$c | Select-Object -Skip 1); Add-Content -LiteralPath '$work\calls.txt' -Value (`$a -join ' '); [int]`$c[0] }
+function Run-Native(`$e, `$a, `$t) { `$c = @(Get-Content -LiteralPath '$work\codes.txt'); Set-Content -LiteralPath '$work\codes.txt' -Value (`$c | Select-Object -Skip 1); Add-Content -LiteralPath '$work\calls.txt' -Value (`$a -join ' '); if ([int]`$c[0] -eq 124) { Add-Content -LiteralPath '$work\arp.txt' -Value 'New.Program' }; [int]`$c[0] }
+function Arp-Names { @(Get-Content -LiteralPath '$work\arp.txt') }   # a timed-out run added a program to Windows' list (tests\unrecorded.ps1 checks the case where it did not)
 function Refresh-Path {}; function Log(`$m) { Add-Content -LiteralPath '$work\log.txt' -Value `$m }; function Start-Sleep {}
 "@
-    Remove-Item -LiteralPath "$work\calls.txt" -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath "$work\calls.txt" -ErrorAction SilentlyContinue; Set-Content -LiteralPath "$work\arp.txt" -Value 'Old.Program'
     & ([scriptblock]::Create("$def`n$stub`n`$r = Winget-Install '$id'; @(`$r, `$script:WingetFresh, `$script:WingetTimedOut)"))
   }
   $already = -1978335135; $noUpgrade = -1978335189
@@ -56,14 +57,14 @@ function Refresh-Path {}; function Log(`$m) { Add-Content -LiteralPath '$work\lo
   Check 'install loop: one "if winget ok" statement found' ($loop.Count -eq 1) "found $($loop.Count)"
   if ($loop.Count -eq 1) {
     $clauses = $loop[0].Clauses
-    Check 'install loop: a timed-out winget whose program is here counts as installed' ($clauses.Count -eq 2 -and $clauses[1].Item1.Extent.Text -match 'WingetTimedOut' -and $clauses[1].Item2.Extent.Text -match '\$wingetOk = \$true' -and $clauses[1].Item2.Extent.Text -match 'WingetFresh = \$true') ($loop[0].Extent.Text)
+    Check 'install loop: a timed-out winget whose program is here counts as installed' ($clauses.Count -eq 2 -and $clauses[1].Item1.Extent.Text -match 'WingetTimedOut' -and $clauses[1].Item2.Extent.Text -match '\$wingetOk = \$true' -and $clauses[1].Item2.Extent.Text -match 'WingetFresh = (\$true|\[bool\]\(Arp-Grew\))') ($loop[0].Extent.Text)
     # run that very statement with stand-ins: timed out, program present -> ok and fresh
     $stmt = $loop[0].Extent.Text
-    $r = & ([scriptblock]::Create("function Find-Tool(`$t) { 'C:\x\git.exe' }; function Log {}; `$t = @{ id = 'Git.Git'; name = 'Git' }; `$wingetOk = `$false; `$script:WingetTimedOut = `$true; `$script:WingetFresh = `$false`n$stmt`n@(`$wingetOk, `$script:WingetFresh, `$found)"))
+    $r = & ([scriptblock]::Create("function Find-Tool(`$t) { 'C:\x\git.exe' }; function Log {}; function Arp-Grew { `$true }; `$t = @{ id = 'Git.Git'; name = 'Git' }; `$wingetOk = `$false; `$script:WingetTimedOut = `$true; `$script:WingetFresh = `$false`n$stmt`n@(`$wingetOk, `$script:WingetFresh, `$found)"))
     Check 'install loop (run): timed out + program here -> installed, fresh' ($r[0] -eq $true -and $r[1] -eq $true -and $r[2] -eq 'C:\x\git.exe') "got $($r -join ',')"
-    $r = & ([scriptblock]::Create("function Find-Tool(`$t) { 'C:\x\git.exe' }; function Log {}; `$t = @{ id = 'Git.Git'; name = 'Git' }; `$wingetOk = `$false; `$script:WingetTimedOut = `$false; `$script:WingetFresh = `$false; `$found = `$null`n$stmt`n@(`$wingetOk, `$script:WingetFresh)"))
+    $r = & ([scriptblock]::Create("function Find-Tool(`$t) { 'C:\x\git.exe' }; function Log {}; function Arp-Grew { `$true }; `$t = @{ id = 'Git.Git'; name = 'Git' }; `$wingetOk = `$false; `$script:WingetTimedOut = `$false; `$script:WingetFresh = `$false; `$found = `$null`n$stmt`n@(`$wingetOk, `$script:WingetFresh)"))
     Check 'install loop (run, control): no timeout -> still failed, not fresh' ($r[0] -eq $false -and $r[1] -eq $false) "got $($r -join ',')"
-    $r = & ([scriptblock]::Create("function Find-Tool(`$t) { `$null }; function Log {}; `$t = @{ id = 'Git.Git'; name = 'Git' }; `$wingetOk = `$false; `$script:WingetTimedOut = `$true; `$script:WingetFresh = `$false; `$found = `$null`n$stmt`n@(`$wingetOk, `$script:WingetFresh)"))
+    $r = & ([scriptblock]::Create("function Find-Tool(`$t) { `$null }; function Log {}; function Arp-Grew { `$true }; `$t = @{ id = 'Git.Git'; name = 'Git' }; `$wingetOk = `$false; `$script:WingetTimedOut = `$true; `$script:WingetFresh = `$false; `$found = `$null`n$stmt`n@(`$wingetOk, `$script:WingetFresh)"))
     Check 'install loop (run): timed out, program absent -> failed (second route next)' ($r[0] -eq $false -and $r[1] -eq $false) "got $($r -join ',')"
   }
   # 7. winget says "installed" but the program is missing: every tool that has a second route (a direct download) must

@@ -107,12 +107,58 @@ function Record-Install($part, $kind, $target) {
     }
   } catch { Log "could not record '$line': $_" }
 }
+function Was-There($dir, $done) {
+  # Was this program folder there before this run (the student's, never recorded)? Not when it lacks its finished
+  # program ($done) and this setup ran here before: then an earlier run of the setup failed part-way and left it
+  # (d-37c8cf), and a new failure records it so the uninstall removes it. On the setup's first run here any folder
+  # found is the student's.
+  if (-not (Test-Path -LiteralPath $dir)) { return $false }
+  # not there when this tool's winget try began: that try made it, then failed (d-026edc a)
+  if ($null -ne $script:SeenBefore -and $script:SeenBefore -notcontains $dir) { Log "$dir was made by this run's winget try: counted as this setup's"; return $false }
+  if ($script:RunMode -eq 'first' -or (Test-Path -LiteralPath (Join-Path $dir $done))) { return $true }
+  Log "$dir is there without $done, left by an earlier run of this setup: counted as this setup's"; return $false
+}
+function Direct-Dirs {   # the folders the direct routes install into that are here now (taken before each winget try)
+  $p = Join-Path $env:LOCALAPPDATA 'Programs'
+  @(@('Quarto', 'RStudio', 'MinGit', 'Microsoft VS Code') | ForEach-Object { Join-Path $p $_ }) +
+    @(Get-ChildItem -LiteralPath (Join-Path $p 'R') -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) |
+    Where-Object { Test-Path -LiteralPath $_ }
+}
+function Arp-Names {   # Windows' list of installed programs (its uninstall entries), this account's and the computer's
+  @(foreach ($k in 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall',
+                   'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall') {
+    Get-ChildItem -LiteralPath $k -ErrorAction SilentlyContinue | ForEach-Object { $_.PSChildName } })
+}
+function Arp-Grew {   # a program was added to Windows' list since this winget try began
+  @(Arp-Names | Where-Object { $script:ArpBefore -notcontains $_ }).Count -gt 0
+}
+function Stop-Tree($p) {
+  # a program that ran out of time, and every program it started: an installer's own child could otherwise go on and
+  # finish after the setup had looked (d-026edc c)
+  try { $null = & (Join-Path $env:SystemRoot 'System32\taskkill.exe') /PID $p.Id /T /F 2>&1 } catch { Log "taskkill failed: $_" }
+  try { if (-not $p.HasExited) { $p.Kill() } } catch {}
+}
 function Record-Leftover($part, $kind, $dir, $wasThere) {
   # A direct install that failed or ran out of time can leave its folder, whole or in part (VM 2026-12-04: the OpenCode
   # app's installer was cut off after 10 minutes and left 0.34 GB that the uninstall did not know of). A folder this run
   # made is recorded, so the uninstall removes it; a folder that was there before the run is never recorded.
   if ($DryRun -or $wasThere -or -not (Test-Path -LiteralPath $dir)) { return }
   Record-Install $part $kind $dir; Log "a failed install left $dir; recorded, so the uninstall removes it"
+}
+
+# Folders the setup's own steps make outside any installer's files (d-abbcf5; the Mac's side_dirs, real Macs
+# 2026-12-04). The two named metascience are the setup's by name (its AI keys and free-model list; the AI switch's
+# state, written when OpenCode runs later): recorded when missing. The others only when this run made them:
+# matplotlib's font cache (the Python check), uv's roaming folder (the Pythons it downloads) and its local one (cache).
+function Side-Dirs {
+  @((Join-Path $env:USERPROFILE '.config\metascience'), (Join-Path $env:USERPROFILE '.local\state\metascience'),
+    (Join-Path $env:USERPROFILE '.matplotlib'), (Join-Path $env:APPDATA 'uv'), (Join-Path $env:LOCALAPPDATA 'uv'))
+}
+function Record-Side($when) {   # 'before' the installs (the setup's own folders) | 'after' the check (anything this run made)
+  foreach ($d in Side-Dirs) {
+    if ($script:SideBefore -contains $d) { continue }
+    if (($when -eq 'before' -and $d -like '*\metascience') -or ($when -eq 'after' -and (Test-Path -LiteralPath $d))) { Record-Install 'core' 'dir' $d }
+  }
 }
 
 function Refresh-Path {
@@ -220,7 +266,7 @@ function Run-Native($exe, [string[]]$argList, $timeoutSec = 1800) {
   try {
     $p = Start-Process -FilePath $exe -ArgumentList $argList -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
     $null = $p.Handle   # without this line PowerShell 5.1 loses the exit code
-    if (-not $p.WaitForExit($timeoutSec * 1000)) { try { $p.Kill() } catch {}; Log 'TIMEOUT'; return 124 }
+    if (-not $p.WaitForExit($timeoutSec * 1000)) { Stop-Tree $p; Log 'TIMEOUT'; return 124 }
     $p.WaitForExit()
     foreach ($f in @($out, $err)) { if (Test-Path -LiteralPath $f) { Get-Content -LiteralPath $f -Encoding UTF8 | ForEach-Object { Log $_ }; Remove-Item -LiteralPath $f -Force } }
     if ($null -eq $p.ExitCode) { Log 'exit code unavailable'; return -999 }
@@ -246,6 +292,7 @@ function Winget-Install($id) {
   # after 60 min with Git in place, and the next run said "already installed"). Remembered, so that program still counts
   # as this setup's (installed.tsv) and the uninstall removes it.
   $script:WingetTimedOut = $false
+  $script:ArpBefore = @(Arp-Names)
   foreach ($scope in $scopes) {
     for ($try = 1; $try -le 4; $try++) {
       $code = Run-Native 'winget' ($base + $scope) 3600   # RStudio alone is ~500 MB: on shared class Wi-Fi 30 min is not enough
@@ -258,7 +305,9 @@ function Winget-Install($id) {
     # 0 = installed; 0x8A15002B (no applicable upgrade) and 0x8A150061 (already installed) also count as done
     # only exit 0 means THIS run installed it; "already installed" must never reach installed.tsv, or the uninstall
     # would later remove a program that was here before the setup
-    if ($code -eq 0 -or $code -eq -1978335189 -or $code -eq -1978335135) { $script:WingetFresh = ($code -eq 0 -or $script:WingetTimedOut); Refresh-Path; return $true }
+    # after a timed-out try, "already installed" is this setup's only when Windows' list of programs grew meanwhile: a
+    # program the student had (that Find-Tool missed) adds nothing to it (d-026edc e)
+    if ($code -eq 0 -or $code -eq -1978335189 -or $code -eq -1978335135) { $script:WingetFresh = ($code -eq 0 -or ($script:WingetTimedOut -and (Arp-Grew))); Refresh-Path; return $true }
     Log "winget $id $($scope -join ' ') exit $code"
     # 0x8A15010C: the student clicked No on Windows' admin question (installer exit 1602); the message says so
     if ($code -eq -1978334964) { $script:WingetCancelled = $true }
@@ -272,7 +321,7 @@ function Install-QuartoDirect {
   # 2026-11-13), then GitHub, then the Quarto inside RStudio (Install-QuartoFromRStudio).
   # Returns the folder that holds quarto.exe, or $null.
   $dest = Join-Path $env:LOCALAPPDATA 'Programs\Quarto'
-  $had = Test-Path -LiteralPath $dest
+  $had = Was-There $dest 'bin\quarto.exe'
   $zip = Join-Path $env:TEMP 'quarto-win.zip'
   $urls = @('https://quarto.org/download/latest/quarto-win.zip')
   if ($script:Blocked -notcontains 'github.com') {
@@ -312,7 +361,7 @@ function Install-QuartoFromRStudio {
     if (Test-Path -LiteralPath (Join-Path $q 'quarto.exe')) { Log "Quarto: the one inside RStudio ($q)"; return $q }
   }
   $dest = Join-Path $env:LOCALAPPDATA 'Programs\Quarto'
-  $had = Test-Path -LiteralPath $dest
+  $had = Was-There $dest 'bin\quarto.exe'
   $zip = Join-Path $env:TEMP 'rstudio-win.zip'
   $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
   if (-not (Test-Path -LiteralPath $tar)) { Log 'Quarto from RStudio: tar.exe missing'; return $null }
@@ -346,7 +395,7 @@ function Install-RStudioDirect {
   # folder, plus a Start-menu entry. Needs no admin and no winget (winget often cannot start for minutes on a
   # fresh laptop, and RStudio's installer only installs for the whole computer).
   $dest = Join-Path $env:LOCALAPPDATA 'Programs\RStudio'
-  $had = Test-Path -LiteralPath $dest
+  $had = Was-There $dest 'rstudio.exe'
   $urls = RStudio-ZipUrls
   $zip = Join-Path $env:TEMP 'rstudio-win.zip'
   Say '  Downloading RStudio for this account only (about 700 MB; on slow Wi-Fi this can take 20 minutes)...'
@@ -448,7 +497,7 @@ function Install-VSCodeDirect {
   if (-not (Download "https://update.code.visualstudio.com/latest/$arch/stable" $exe)) { return $null }
   if (-not (Signed-By $exe 'VS Code')) { Not-Signed 'VS Code' $exe; return $null }
   $dir = Join-Path $env:LOCALAPPDATA 'Programs\Microsoft VS Code'
-  $had = Test-Path -LiteralPath $dir
+  $had = Was-There $dir 'bin\code.cmd'
   $code = Run-Native $exe @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/MERGETASKS=!runcode') 1800
   Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue
   if ($code -eq 0 -and (Test-Path -LiteralPath (Join-Path $dir 'bin\code.cmd'))) { return $dir }
@@ -473,10 +522,15 @@ function Install-CodeExtensions {
     $v = $have[$e]
     if ($v -and -not (Older-Than $v $CodeMinVersions[$e])) { continue }
     $args2 = @(Code-Iso) + @('--install-extension', $e) + @(if ($v) { '--force' })
-    $null = Run-Native $code $args2 900
+    $rc = Run-Native $code $args2 900
     $now = Code-Extensions $code
     if ($null -eq $now) { $now = @{} }
-    if (-not $now[$e]) { continue }   # reported below
+    if (-not $now[$e]) {   # reported below
+      # a missing add-on whose install ran out of time may still land later: recorded, so the uninstall removes it
+      # (removing one that never came is harmless; d-026edc d)
+      if ($rc -eq 124 -and -not $v -and $ours -notcontains $e) { Record-Install 'vscode' 'vsext' $e; $ours += $e; Log "VS Code add-on $e ran out of time: recorded" }
+      continue
+    }
     if ($v) { Log "VS Code add-on $e updated from $v to $($now[$e])"; $updated += $e }
     else { $added += $e }
     # what this step brought (a missing add-on's companions, or new ones an update of an add-on this setup added
@@ -520,7 +574,7 @@ function Install-GitDirect {
     }
   } catch { Log "Git mirror lookup failed: $_" }
   $dest = Join-Path $env:LOCALAPPDATA 'Programs\MinGit'
-  $had = Test-Path -LiteralPath $dest
+  $had = Was-There $dest 'cmd\git.exe'
   $zip = Join-Path $env:TEMP 'mingit.zip'
   foreach ($u in $urls) {
     Log "MinGit from $u"
@@ -573,6 +627,8 @@ function Install-UvDirect {
   # If GitHub is blocked, the same uv.exe comes from the Python package site (or its mirror).
   $bin = Join-Path $env:USERPROFILE '.local\bin'
   New-Item -ItemType Directory -Force -Path $bin | Out-Null
+  $uvExes = 'uv.exe', 'uvx.exe', 'uvw.exe'
+  $hadExes = @($uvExes | Where-Object { Test-Path -LiteralPath (Join-Path $bin $_) })
   $arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'aarch64' } else { 'x86_64' }
   $tmp = Join-Path $env:TEMP ("ms-uv-{0}" -f [guid]::NewGuid().ToString('N').Substring(0, 8))
   New-Item -ItemType Directory -Force -Path $tmp | Out-Null
@@ -607,7 +663,10 @@ function Install-UvDirect {
   }
   Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
   Refresh-Path
-  return (Test-Path -LiteralPath (Join-Path $bin 'uv.exe'))
+  $ok = Test-Path -LiteralPath (Join-Path $bin 'uv.exe')
+  # a copy that stopped part-way leaves some of the files: the ones this run put there are recorded (d-026edc d)
+  if (-not $ok) { foreach ($e in $uvExes) { if ($hadExes -notcontains $e) { Record-Leftover 'core' 'file' (Join-Path $bin $e) $false } } }
+  return $ok
 }
 # ---------- network: proxy, blocked sites, mirror sites ------------------------
 # Some networks block sites (university firewalls, some countries), and some laptops have a proxy or VPN
@@ -940,7 +999,7 @@ function Install-RDirect {   # the current R from CRAN, for this account only; r
   if (-not (Download "$($script:Cran)/bin/windows/base/$name" $exe)) { return $null }
   if (-not (Signed-By $exe 'R')) { Not-Signed 'R' $exe; return $null }
   $dir = Join-Path $env:LOCALAPPDATA ("Programs\R\" + ($name -replace '-win\.exe$', ''))
-  $had = Test-Path -LiteralPath $dir
+  $had = Was-There $dir 'bin\Rscript.exe'
   $code = Run-Native $exe @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', '/NOICONS', "/DIR=`"$dir`"") 1800
   Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue
   if ($code -eq 0 -and (Test-Path -LiteralPath (Join-Path $dir 'bin\Rscript.exe'))) { return $dir }
@@ -1147,6 +1206,7 @@ function Install-Tools {
   # VS Code keeps its add-ons and settings in these folders; when the setup brings the first VS Code, they are its too
   $codeData = @(Code-DataDirs | Where-Object { -not (Test-Path -LiteralPath $_) })
   foreach ($t in $tools) {
+    $script:SeenBefore = $null   # set just before this tool's winget try (Was-There)
     $found = Find-Tool $t
     if ($found -and $t.name -eq 'R') {
       $rv = R-Version $found
@@ -1170,11 +1230,18 @@ function Install-Tools {
     $ghOnly = $t.name -in 'Git', 'Quarto', 'uv'   # winget fetches these from GitHub
     # every winget flag starts clean for each tool: a skipped winget (GitHub blocked) would otherwise read the last
     # tool's, and one "No" to an admin prompt made every later tool say permission was refused (cross-model review 2026-12-05)
-    $script:WingetFresh = $false; $script:WingetTimedOut = $false; $script:WingetCancelled = $false
+    $script:SeenBefore = @(Direct-Dirs)   # a direct-route folder missing now and there after a failed winget try is that try's
+    $script:WingetFresh = $false; $script:WingetTimedOut = $false; $script:WingetCancelled = $false; $script:ArpBefore = @()
     $wingetOk = (-not ($ghOnly -and $script:Blocked -contains 'github.com')) -and (Winget-Install $t.id)
     if ($wingetOk) { $found = Find-Tool $t }
-    # every winget try failed, but one ran out of time and the program is here now: that try installed it
-    elseif ($script:WingetTimedOut -and ($found = Find-Tool $t)) { $wingetOk = $true; $script:WingetFresh = $true; Log "winget $($t.id) ran out of time but $($t.name) is here now: counted as installed by this setup" }
+    # every winget try failed, but one ran out of time and the program is here now: that try installed it, when Windows'
+    # list of programs grew meanwhile (a program the student had that Find-Tool missed adds nothing to it; d-026edc e)
+    elseif ($script:WingetTimedOut -and ($found = Find-Tool $t)) {
+      $wingetOk = $true; $script:WingetFresh = [bool](Arp-Grew)
+      Log "winget $($t.id) ran out of time but $($t.name) is here now: $(if ($script:WingetFresh) { 'counted as installed by this setup' } else { 'Windows lists no new program, so it was here before' })" }
+    # winget said it installed the program, but it is not where the setup looks (a portable Node.js under WinGet\Packages):
+    # recorded all the same, so the uninstall asks winget to remove it (d-026edc b); the second route below still runs
+    if ($wingetOk -and -not $found -and $script:WingetFresh) { Record-Install $t.part 'winget' $t.id; Log "winget installed $($t.id) but $($t.name) was not found: recorded, so the uninstall asks winget to remove it" }
     if ($wingetOk -and $found) {
       if ($script:WingetFresh) { Record-Install $t.part 'winget' $t.id; if ($t.name -eq 'VS Code') { foreach ($d in $codeData) { Record-Install 'vscode' 'dir' $d } } }
       if ($t.cmd) { Add-UserPath $found }; Ok $t.name 'installed' }
@@ -1872,8 +1939,10 @@ try {
   else {
     # A stop in step 1 (old Windows, full disk, no internet, no winget) skips the installs but still ends with the
     # summary and the offer to send the report (it used to exit here, so the teacher never heard of it).
+    $script:SideBefore = @(Side-Dirs | Where-Object { Test-Path -LiteralPath $_ })
     Choose-Parts
     if (Precheck) {
+      Record-Side 'before'
       Install-Tools; Install-OpenCode; Install-Extras; Install-RPackages; Fix-Pandoc; Setup-CourseFolder
       if (-not $FromUpdate) { Install-Pack }
       if (-not $DryRun -and -not $FromUpdate) {
@@ -1882,6 +1951,7 @@ try {
           if ($a -match '^(y|yes)$') { Py @('keys') | Out-Null }
         }
         Run-Check
+        Record-Side 'after'
       }
       if (-not $DryRun -and $script:Failed -eq 0) {   # the pack's tools match this version (the updater reads it)
         try { New-Item -ItemType Directory -Force -Path $StateDir | Out-Null; Set-Content -LiteralPath (Join-Path $StateDir 'applied-version.txt') -Value $SetupVersion -Encoding ASCII } catch { Log "applied-version not saved: $_" }

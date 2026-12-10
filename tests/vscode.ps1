@@ -18,7 +18,7 @@ function Check($name, [bool]$ok, $detail = '') { if ($ok) { "PASS $name"; $scrip
 # the setup's own functions, taken from the script itself
 $tokens = $null; $errs = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'setup-windows.ps1'), [ref]$tokens, [ref]$errs)
-$names = 'Log', 'Say', 'Ok', 'Warn', 'Fail', 'Record-Install', 'Run-Native', 'Has-Part', 'Code-Iso', 'Code-Extensions',
+$names = 'Log', 'Say', 'Ok', 'Warn', 'Fail', 'Record-Install', 'Run-Native', 'Stop-Tree', 'Has-Part', 'Code-Iso', 'Code-Extensions',
          'Older-Than', 'Code-Cli', 'Is-VSCodeCli', 'Recorded-Exts', 'Code-Wanted', 'Install-CodeExtensions', 'Row'
 $vars = '$CodeExtensions', '$CodeMinVersions', '$CodeNames'
 $defs = @($ast.FindAll({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $names -contains $a.Name }, $true))

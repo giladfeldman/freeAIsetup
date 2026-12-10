@@ -11,7 +11,7 @@ function Check($name, [bool]$ok, $detail = '') { if ($ok) { "PASS $name"; $scrip
 $tokens = $null; $errs = $null
 $setup = Join-Path $root 'setup-windows.ps1'
 $ast = [Management.Automation.Language.Parser]::ParseFile($setup, [ref]$tokens, [ref]$errs)
-$want = 'Install-NodeDirect', 'Install-NpmTools', 'Is-Tool', 'Not-Tool', 'Winget-Install', 'Log', 'Say', 'Warn', 'Fail', 'Ok', 'Row', 'Signed-By', 'Not-Signed'
+$want = 'Install-NodeDirect', 'Install-NpmTools', 'Is-Tool', 'Not-Tool', 'Winget-Install', 'Arp-Names', 'Arp-Grew', 'Log', 'Say', 'Warn', 'Fail', 'Ok', 'Row', 'Signed-By', 'Not-Signed'
 $def = ($ast.FindAll({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -in $want }, $true) | ForEach-Object { $_.Extent.Text }) -join "`n"
 $def += "`n`$script:Rows = New-Object System.Collections.ArrayList"
 $def += "`n" + (@($ast.FindAll({ param($a) $a -is [Management.Automation.Language.AssignmentStatementAst] -and $a.Left.Extent.Text -eq '$Signers' }, $true))[0].Extent.Text)

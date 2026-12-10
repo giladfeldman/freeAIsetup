@@ -226,8 +226,15 @@ foreach ($it in $todo) {
   if ($DryRun) { Say "  [dry-run] $(if ($it.kind -eq 'env') { 'set back' } else { 'remove' }) $($it.kind) $t"; continue }
   switch ($it.kind) {
     'uvdata' {
+      # uv's own clean-up makes its folders when there were none (real Mac 2026-12-04; d-f6cc3d): a uv folder missing
+      # before these commands goes again, one already there stays
+      $uvNew = @(@($env:UV_CACHE_DIR, (Join-Path $env:APPDATA 'uv'), (Join-Path $env:LOCALAPPDATA 'uv')) | Where-Object { $_ -and -not (Test-Path -LiteralPath $_) })
       $uv = Get-Command uv -ErrorAction SilentlyContinue
       if ($uv) { $null = Run-Exe $uv.Source @('cache', 'clean') 600; $null = Run-Exe $uv.Source @('python', 'uninstall', '--all') 600 }
+      if ($Fake -and $env:MS_TEST_UV_MAKES_DIRS) { New-Item -ItemType Directory -Force -Path (Join-Path $env:APPDATA 'uv\python') | Out-Null }   # tests: what real uv does
+      foreach ($d in $uvNew) {
+        if (Test-Path -LiteralPath $d) { try { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction Stop; Log "removed $d (uv made it during the uninstall)" } catch { Log "could not remove $d`: $_" } }
+      }
       Ok 'Python and downloads kept by uv' 'removed'; $done += $it
     }
     'app' {

@@ -152,6 +152,10 @@ record_install() {
   mkdir -p "$STATE_DIR" 2>/dev/null || return 0
   grep -qxF "$line" "$f" 2>/dev/null || printf '%s\n' "$line" >> "$f"
 }
+record_leftover() { # $1 part, $2 kind, $3 folder, $4 1 when it was there before: a failed unpack or copy can leave its
+  # folder, whole or in part; one this run made is recorded so the uninstall removes it (d-20dfad; Windows Record-Leftover)
+  [ "$DRY_RUN" = 1 ] || [ "${4:-0}" = 1 ] && return 0; { [ -e "$3" ] || [ -L "$3" ]; } || return 0
+  record_install "$1" "$2" "$3"; echo "a failed install left $3; recorded, so the uninstall removes it" >> "$LOG_FILE"; }
 recorded_paths() { # the short modes (--check, --fix, --keys) may run in a shell that has not read the start-up files
   # since the setup added a folder to PATH (Docker test 2026-11-17: Node.js and the website tools "not found" by the
   # check right after an install): every folder the setup recorded is put on PATH for this run (nothing is written)
@@ -627,9 +631,11 @@ node_direct() { # $1 = temp folder. Node.js: the official current 22.x build, un
     nf="$(printf '%s\n' "$sums" | awk -v p="$pat" '$2 ~ ("-" p "\\.tar\\.gz$") {print $2; exit}')"
     if [ -n "$nf" ] && retry curl -fL -m 900 -o "$t/$nf" "$nb/$nf" \
        && [ "$(sha256_of "$t/$nf")" = "$(printf '%s\n' "$sums" | awk -v f="$nf" '$2 == f {print $1}')" ]; then
+      local nd="$HOME/.local/share/${nf%.tar.gz}" nhad=0 lhad=0; [ -e "$nd" ] && nhad=1
+      { [ -e "$HOME/.local/share/node" ] || [ -L "$HOME/.local/share/node" ]; } && lhad=1
       mkdir -p "$HOME/.local/share" && tar -xzf "$t/$nf" -C "$HOME/.local/share" \
         && ln -sfn "$HOME/.local/share/${nf%.tar.gz}" "$HOME/.local/share/node" && add_path "$HOME/.local/share/node/bin" node
-      have node && { record_install node dir "$HOME/.local/share/${nf%.tar.gz}"; record_install node file "$HOME/.local/share/node"; ok "node" "installed ($(node --version))"; } || fail "node" "could not unpack $nf"
+      have node && { record_install node dir "$HOME/.local/share/${nf%.tar.gz}"; record_install node file "$HOME/.local/share/node"; ok "node" "installed ($(node --version))"; } || { record_leftover node dir "$nd" "$nhad"; record_leftover node file "$HOME/.local/share/node" "$lhad"; fail "node" "could not unpack $nf"; }
     else fail "node" "download from nodejs.org failed or did not match its checksum"; fi
   fi
 }
@@ -661,19 +667,21 @@ install_tools_direct() { # Intel Macs (no Homebrew): the same tools, from the ma
   elif [ "$DRY_RUN" = 1 ]; then say "  [dry-run] install R"
   else
     [ -n "$rv" ] && say "  Your R ($rv) is too old for the course packages. Installing the current R next to it (your old R stays)."
+    local rfw0=0 rapp0=0; [ -e /Library/Frameworks/R.framework ] && rfw0=1; [ -e /Applications/R.app ] && rapp0=1
     if cran_r "$rv"; then
       # an old R shares R.framework with the new one: only an R the setup brought alone may be removed later
       [ -z "$rv" ] && { record_install r pkgdir /Library/Frameworks/R.framework; record_install r pkgdir /Applications/R.app; }
       ok "R" "installed (R $CRAN_R$([ -n "$rv" ] && echo "; old R $rv kept"))"
-    else fail "R" "download or install of R from CRAN failed"; fi
+    else [ -z "$rv" ] && { record_leftover r pkgdir /Library/Frameworks/R.framework "$rfw0"; record_leftover r pkgdir /Applications/R.app "$rapp0"; }
+      fail "R" "download or install of R from CRAN failed"; fi
   fi
   if ! has_part quarto; then skip "Quarto"
   elif is_tool quarto; then ok "Quarto" "already installed"
   elif have quarto; then not_tool quarto Quarto   # another program with that name (d-d6c02f)
   elif [ "$DRY_RUN" = 1 ]; then say "  [dry-run] install Quarto"
-  elif mac_pkg "https://github.com/quarto-dev/quarto-cli/releases/download/v$QUARTO_VERSION/quarto-$QUARTO_VERSION-macos.pkg"; then
+  elif qp0="$([ -e /Applications/quarto ] && echo 1 || echo 0)"; mac_pkg "https://github.com/quarto-dev/quarto-cli/releases/download/v$QUARTO_VERSION/quarto-$QUARTO_VERSION-macos.pkg"; then
     record_install quarto pkgdir /Applications/quarto; add_path /Applications/quarto/bin; ok "Quarto" "installed"
-  else quarto_later "download or install failed"; fi
+  else record_leftover quarto pkgdir /Applications/quarto "$qp0"; quarto_later "download or install failed"; fi
   if [ "$SKIP_GUI" = 0 ] && ! has_part rstudio; then skip "RStudio"
   elif [ "$SKIP_GUI" = 0 ]; then
     if [ -d "/Applications/RStudio.app" ] || [ -d "$HOME/Applications/RStudio.app" ]; then ok "RStudio" "already installed"
@@ -681,9 +689,10 @@ install_tools_direct() { # Intel Macs (no Homebrew): the same tools, from the ma
     elif retry curl -fL -m 900 -o "$t/RStudio.dmg" "https://rstudio.org/download/latest/stable/desktop/mac/RStudio-latest.dmg" \
          && run hdiutil attach -nobrowse -readonly -mountpoint "$t/mnt" "$t/RStudio.dmg"; then
       if gatekeeper_note "$t/mnt/RStudio.app" execute; then
-        run $SUDO ditto "$t/mnt/RStudio.app" /Applications/RStudio.app
+        local rok=0; run $SUDO ditto "$t/mnt/RStudio.app" /Applications/RStudio.app && rok=1
         run hdiutil detach "$t/mnt" -quiet
-        [ -d /Applications/RStudio.app ] && { record_install rstudio pkgdir /Applications/RStudio.app; ok "RStudio" "installed"; } || fail "RStudio" "could not copy RStudio into Applications"
+        if [ "$rok" = 1 ] && [ -d /Applications/RStudio.app ]; then record_install rstudio pkgdir /Applications/RStudio.app; ok "RStudio" "installed"
+        else record_leftover rstudio pkgdir /Applications/RStudio.app 0; fail "RStudio" "could not copy RStudio into Applications"; fi
       else run hdiutil detach "$t/mnt" -quiet; fail "RStudio" "macOS's security check rejected the download from Posit; it was not installed"; fi
     else fail "RStudio" "download from Posit failed"; fi
   fi
@@ -759,15 +768,16 @@ install_vscode() {
   elif [ "$NO_BREW" = 0 ]; then
     local vhad=0; brew_had --cask visual-studio-code && vhad=1
     if retry brew install --cask visual-studio-code; then [ "$vhad" = 0 ] && { record_install vscode cask visual-studio-code; fresh=1; }; ok "VS Code" "installed"
-    else fail "VS Code" "brew install --cask visual-studio-code failed"; return 0; fi
+    else [ "$vhad" = 0 ] && brew_had --cask visual-studio-code && record_install vscode cask visual-studio-code; fail "VS Code" "brew install --cask visual-studio-code failed"; return 0; fi
   else # Intel Macs: Microsoft's own download (about 400 MB)
+    local vdhad=0; [ -e "/Applications/Visual Studio Code.app" ] && vdhad=1
     t="$(mktemp -d)"; say "  Downloading VS Code from Microsoft (about 400 MB; on slow Wi-Fi 10 minutes or more)..."
     if retry curl -fL -m 1800 -o "$t/vscode.zip" "https://update.code.visualstudio.com/latest/darwin/stable" \
        && run ditto -x -k "$t/vscode.zip" "$t/x" && [ -d "$t/x/Visual Studio Code.app" ] \
        && gatekeeper_note "$t/x/Visual Studio Code.app" execute \
        && run $SUDO ditto "$t/x/Visual Studio Code.app" "/Applications/Visual Studio Code.app" && [ -d "/Applications/Visual Studio Code.app" ]; then
       record_install vscode pkgdir "/Applications/Visual Studio Code.app"; fresh=1; ok "VS Code" "installed (direct download from Microsoft)"
-    else fail "VS Code" "download from Microsoft or unpacking failed; see $LOG_FILE"; rm -rf "$t"; return 0; fi
+    else record_leftover vscode pkgdir "/Applications/Visual Studio Code.app" "$vdhad"; fail "VS Code" "download from Microsoft or unpacking failed; see $LOG_FILE"; rm -rf "$t"; return 0; fi
     rm -rf "$t"
   fi
   [ "$fresh" = 1 ] && printf '%s' "$data" | while IFS= read -r d; do [ -n "$d" ] && record_install vscode dir "$d"; done
@@ -864,19 +874,19 @@ install_tools() {
         # (real Apple-chip Mac, 2026-12-04: R.framework/Versions/4.6 left), so a folder this run made is recorded too
         retry brew install --cask r && { [ "$rhad" = 0 ] && record_install r cask r
           [ "$rhad" = 0 ] && [ "$rfw" = 0 ] && record_install r pkgdir /Library/Frameworks/R.framework; ok "R" "installed"; } \
-          || fail "R" "brew install --cask r failed"
+          || { [ "$rhad" = 0 ] && brew_had --cask r && record_install r cask r; fail "R" "brew install --cask r failed"; }
       fi
     fi
     if ! has_part quarto; then skip "Quarto"
     elif is_tool quarto; then ok "Quarto" "already installed"
     elif have quarto; then not_tool quarto Quarto   # another program with that name (d-d6c02f)
     else local qhad=0; brew_had --cask quarto && qhad=1
-      retry brew install --cask quarto && { [ "$qhad" = 0 ] && record_install quarto cask quarto; ok "Quarto" "installed"; } || quarto_later "brew install --cask quarto failed"; fi
+      retry brew install --cask quarto && { [ "$qhad" = 0 ] && record_install quarto cask quarto; ok "Quarto" "installed"; } || { [ "$qhad" = 0 ] && brew_had --cask quarto && record_install quarto cask quarto; quarto_later "brew install --cask quarto failed"; }; fi
     if [ "$SKIP_GUI" = 0 ]; then
       if ! has_part rstudio; then skip "RStudio"
       elif [ -d "/Applications/RStudio.app" ]; then ok "RStudio" "already installed"
       else local shad=0; brew_had --cask rstudio && shad=1
-        retry brew install --cask rstudio && { [ "$shad" = 0 ] && record_install rstudio cask rstudio; ok "RStudio" "installed"; } || fail "RStudio" "brew install --cask rstudio failed"; fi
+        retry brew install --cask rstudio && { [ "$shad" = 0 ] && record_install rstudio cask rstudio; ok "RStudio" "installed"; } || { [ "$shad" = 0 ] && brew_had --cask rstudio && record_install rstudio cask rstudio; fail "RStudio" "brew install --cask rstudio failed"; }; fi
     fi
     quarto_after_rstudio
     install_vscode
@@ -992,10 +1002,10 @@ install_opencode() {
           if run cp -R "$found" "$dest/.opencode-new.app" && run rm -rf "$have_app" && run mv "$dest/.opencode-new.app" "$dest/$(basename "$found")"; then
             [ "$theirs" = 1 ] || record_install core dir "$dest/$(basename "$found")"
             ok "OpenCode desktop app" "updated to $OPENCODE_MIN (it updates itself from now on)"
-          else [ "$DRY_RUN" = 1 ] || fail "OpenCode desktop app" "could not replace the older app in $dest"; fi
+          else record_leftover core dir "$dest/.opencode-new.app" 0; [ "$DRY_RUN" = 1 ] || fail "OpenCode desktop app" "could not replace the older app in $dest"; fi
         elif [ -n "$found" ] && run cp -R "$found" /Applications/; then record_install core dir "/Applications/$(basename "$found")"; ok "OpenCode desktop app" "in Applications"
-        elif [ -n "$found" ] && run mkdir -p "$HOME/Applications" && run cp -R "$found" "$HOME/Applications/"; then record_install core dir "$HOME/Applications/$(basename "$found")"; ok "OpenCode desktop app" "in your personal Applications folder"
-        else [ "$DRY_RUN" = 1 ] || fail "OpenCode desktop app" "could not unpack"; fi
+        elif [ -n "$found" ] && record_leftover core dir "/Applications/$(basename "$found")" 0 && run mkdir -p "$HOME/Applications" && run cp -R "$found" "$HOME/Applications/"; then record_install core dir "$HOME/Applications/$(basename "$found")"; ok "OpenCode desktop app" "in your personal Applications folder"
+        else [ -n "$found" ] && record_leftover core dir "$HOME/Applications/$(basename "$found")" 0; [ "$DRY_RUN" = 1 ] || fail "OpenCode desktop app" "could not unpack"; fi
       else fail "OpenCode desktop app" "download failed or its checksum did not match; see $LOG_FILE"; fi
     fi
   fi

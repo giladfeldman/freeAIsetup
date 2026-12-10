@@ -14,7 +14,7 @@ function Check($name, [bool]$ok, $detail = '') { if ($ok) { "PASS $name"; $scrip
 $tokens = $null; $errs = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile($Setup, [ref]$tokens, [ref]$errs)
 Check 'setup-windows.ps1 parses' ($errs.Count -eq 0) ($errs | Out-String)
-$names = 'Record-Install', 'Record-Leftover', 'Install-QuartoDirect', 'Install-QuartoFromRStudio', 'Install-RStudioDirect',
+$names = 'Record-Install', 'Record-Leftover', 'Was-There', 'Install-QuartoDirect', 'Install-QuartoFromRStudio', 'Install-RStudioDirect',
          'Install-VSCodeDirect', 'Install-GitDirect', 'Install-RDirect', 'Plain-Path', 'Plain-Arg'
 # lifted by name in this form, so tests\lifted-helpers.ps1 checks that every setup function they call is here too
 $defs = @($ast.FindAll({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $names -contains $a.Name }, $true))
@@ -35,7 +35,7 @@ $cases = @(
 $work = Join-Path $env:TEMP ("ms-left-{0}" -f [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Force $work | Out-Null
 try {
-  function Run-One($fn, $mode, [switch]$Before) {
+  function Run-One($fn, $mode, [switch]$Before, $RunMode = 'first') {
     # $mode: 'fail' (the installer or unzip stops with a partial folder) or 'ok' (it finishes)
     $c = Join-Path $work ("$fn-$mode-$([int][bool]$Before)")
     New-Item -ItemType Directory -Force (Join-Path $c 'local\Programs'), (Join-Path $c 'temp'), (Join-Path $c 'state') | Out-Null
@@ -44,7 +44,7 @@ try {
 `$ErrorActionPreference = 'Continue'
 `$env:LOCALAPPDATA = '$c\local'; `$env:TEMP = '$c\temp'; `$env:PROCESSOR_ARCHITECTURE = 'AMD64'
 `$StateDir = '$c\state'; `$LogFile = '$c\setup.log'; `$DryRun = `$false; `$script:Blocked = @('github.com'); `$script:Cran = 'https://cran.invalid'
-`$script:RunStart = (Get-Date).AddMinutes(-1); `$mode = '$mode'
+`$script:RunStart = (Get-Date).AddMinutes(-1); `$mode = '$mode'; `$script:RunMode = '$RunMode'
 `$done = @{ Quarto = 'bin\quarto.exe'; RStudio = 'rstudio.exe'; 'Microsoft VS Code' = 'bin\code.cmd'; MinGit = 'cmd\git.exe' }
 function Log(`$t) { Add-Content -LiteralPath `$LogFile -Value "`$t" }
 function Say(`$t) { Log `$t }
@@ -92,6 +92,9 @@ $lib
     Check "$fn a. fails, leaves a new folder: recorded ($($case.rec -replace "`t", ' '))" (($r.rec -contains $want) -and $r.out -match 'returned=False') "rec: $($r.rec -join ' | ') out: $($r.out)"
     $r = Run-One $fn 'fail' -Before
     Check "$fn b. fails, the folder was there before: not recorded" (($r.rec.Count -eq 0) -and $r.out -match 'returned=False') "rec: $($r.rec -join ' | ') out: $($r.out)"
+    # d. an earlier run of this setup failed and left the folder half-finished: a new failure records it (d-37c8cf)
+    $r = Run-One $fn 'fail' -Before -RunMode 'rerun'
+    Check "$fn d. fails, a half-finished folder from an earlier run: recorded" (($r.rec -contains "$($case.rec)`t$($r.dir)") -and $r.out -match 'returned=False') "rec: $($r.rec -join ' | ') out: $($r.out)"
     $r = Run-One $fn 'ok'
     Check "$fn c. works: returns it, records nothing itself" (($r.rec.Count -eq 0) -and $r.out -match 'returned=True') "rec: $($r.rec -join ' | ') out: $($r.out)"
   }
