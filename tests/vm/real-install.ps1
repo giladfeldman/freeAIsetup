@@ -44,7 +44,9 @@ Get-ChildItem "$env:TEMP\metascience-setup-*.log" -ErrorAction SilentlyContinue 
 # free space and folder sizes before anything is installed
 New-Item -ItemType Directory -Force $res | Out-Null
 if ($Running -or $UninstallOnly) { if ((VMState) -ne 'running') { VM-Start }; Note "using the VM as it is on disk ($(VMState))" } else { Note (VM-Restore 'student-ready2'); VM-Start }
-if (-not (Wait-GA)) { Note 'BLOCKED: guest additions not ready'; VM-Stop; exit 2 }
+# the guest-control link sometimes fails after a start (as in run-case.ps1): power-cycle once, then give up
+$ga = Wait-GA; if (-not $ga) { Note 'guest additions not ready; power-cycling once'; Note (VM-Cycle); $ga = Wait-GA }
+if (-not $ga) { Note 'BLOCKED: guest additions not ready (also after a power-cycle)'; VM-Stop; exit 2 }
 if (-not (Wait-Login 'student' 900)) { Note 'BLOCKED: student never logged in'; VM-Stop; exit 2 }
 G $measure 'student' 600 | Set-Content -LiteralPath (Join-Path $res 'measure-0-before.txt') -Encoding UTF8
 Note "before: $((Get-Content (Join-Path $res 'measure-0-before.txt') -TotalCount 1))"
