@@ -115,7 +115,7 @@ const COMPONENT_OF = [
   [/^(Codex|codex)$/i, "codex"], [/^(Claude Code|claude)$/i, "claude"],
   // apt packages: the Linux system packages the setup needs (git, curl, build tools), not one optional part
   [/^(Windows version|macOS version|Free disk space|Internet access|Proxy|Blocked site|GitHub|System|Smart App Control|Administrator password|winget|Homebrew|apt|apt packages|Managed computer)$/i, "computer"],
-  [/^(Course folder|Course kit|Check|AI step|MCP tools|OpenRouter|Automatic AI switch|Key: .+|.*key)$/i, "course"],
+  [/^(Course folder|Course kit|Check|AI step|MCP tools|OpenRouter|Automatic AI switch|Last-resort AI backup|Key: .+|.*key)$/i, "course"],
   [/^(Installer.*)$/i, "installer"], [/^Setup stopped$/i, "stopped"],
 ];
 export function componentOf(label) {
