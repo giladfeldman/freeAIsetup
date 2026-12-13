@@ -206,7 +206,9 @@ export function issueFor({ key, platform, version, body, environment, now, state
   return {
     app: APP,
     priority: "P2",   // a student's setup failed: a feature is failing for some users (standard §2)
-    summary: `${platform} setup failed${steps.length ? " at " + steps.slice(0, 3).join(", ") : ""} (version ${version || "not recorded"})`,
+    // the deploy check is named in the summary, not only the explanation: the subject, the card and the session button
+    // carry the summary, and the session button carries no explanation (alert 2ccb1ebdd97e started an investigation)
+    summary: `${version === "DEPLOY-CHECK" ? "Deploy check, not a student (no action needed): " : ""}${platform} setup failed${steps.length ? " at " + steps.slice(0, 3).join(", ") : ""} (version ${version || "not recorded"})`,
     explanation: (version === "DEPLOY-CHECK"
       ? "This is the deploy's own confirming check, not a student: it only shows that a failed report was recorded as an issue and listed in the daily mail (it does not test that mail arrives). It resolves itself once mailed. "
       : `A student's ${platform} setup finished with ${fails.length || "unknown"} failed step${fails.length === 1 ? "" : "s"} and they chose to send the report to you. `) +

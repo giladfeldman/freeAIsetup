@@ -85,7 +85,8 @@ reopens it and it is mailed again. Code: `src/alerts.js` (`onFailedReport`, `run
 arriving together cannot both send an email or lose a count (`test/race.test.js`). It is created in the EU jurisdiction,
 sleeps when idle, and is part of the Workers Free plan. `wrangler dev` cannot set a jurisdiction, so locally it runs
 without one and says so in a warning. The deploy's own confirming upload (version `DEPLOY-CHECK`) is mailed like a
-student's, in the next daily mail, and its text says it is the deploy check; once mailed, its issue is resolved.
+student's, in the next daily mail; its summary (so the subject, the card and the session button) starts "Deploy check, not a
+student (no action needed)", and once mailed its issue is resolved.
 
 Uploads that send the header `x-freeaisetup-env: local` (tests) are stored but not emailed, and their
 install counts go under `stats/local/`, outside the digest. Students'

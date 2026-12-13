@@ -282,6 +282,25 @@ test("the deploy check's issue says it is the deploy check, not a student", asyn
   assert.doesNotMatch(sent[0].text, /A student's/);
 });
 
+// The session button carries only summary, message and stack, not the explanation: a deploy check named only in the
+// explanation reached the owner's session as a plain P2 failure to investigate (alert 2ccb1ebdd97e, 2026-12-11).
+test("the deploy check is named as such in the subject, the card and the session button; a student's report is not", async () => {
+  const e = env(); const { sent, send } = mails();
+  const body = "FAIL  Deploy check           not a student - deploy confirmation 3abb7b95-a2b0-44a8-96ea-c43f3b95598c";
+  await onFailedReport(e, rep("k-deploy", { version: "DEPLOY-CHECK", body }), new Date("2026-12-10T13:10:00Z"));
+  await onFailedReport(e, rep("k-student"), new Date("2026-12-10T14:00:00Z"));
+  await daily(e, "2026-12-11T06:00:00Z", send);
+  const m = sent[0];
+  const prompts = [...m.html.matchAll(/claude:\/\/code\/new\?q=([^&"]+)/g)].map((x) => decodeURIComponent(x[1])).filter((p) => p.includes("\nSummary: "));
+  assert.equal(prompts.length, 2);
+  const deploy = prompts.filter((p) => /DEPLOY-CHECK/.test(p));
+  const student = prompts.filter((p) => !/DEPLOY-CHECK/.test(p));
+  assert.equal(deploy.length, 1); assert.equal(student.length, 1);
+  assert.match(deploy[0], /Summary: Deploy check, not a student \(no action needed\)/);
+  assert.doesNotMatch(student[0], /Deploy check, not a student/);
+  assert.match(m.text, /Deploy check, not a student \(no action needed\): windows setup failed/);
+});
+
 const ctx = () => { const w = []; return { w, waitUntil: (p) => w.push(p) }; };
 const post = (path, headers = {}, body = "") => new Request(`https://box.example${path}`, { method: "POST", headers: { "x-freeaisetup": "1", ...headers }, body });
 
