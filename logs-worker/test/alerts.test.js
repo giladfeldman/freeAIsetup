@@ -301,6 +301,22 @@ test("the deploy check is named as such in the subject, the card and the session
   assert.match(m.text, /Deploy check, not a student \(no action needed\): windows setup failed/);
 });
 
+// Owner decision 2026-12-13: the deploy check is P3 MEDIUM, not P2 HIGH (it never needs action), but still mailed
+// (P4 is never mailed, and the mail is what the check proves). A student's failure stays P2 and leads a mixed mail.
+test("the deploy check is P3 and still mailed; a student's failure on the same day keeps the mail P2", async () => {
+  const body = "FAIL  Deploy check           not a student - deploy confirmation x";
+  const e = env(); const { sent, send } = mails();
+  await onFailedReport(e, rep("k-deploy", { version: "DEPLOY-CHECK", body }), new Date("2026-12-10T13:10:00Z"));
+  await daily(e, "2026-12-11T06:00:00Z", send);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].subject, /^\[P3 MEDIUM\] freeAIsetup · 1 issue today/);
+  const e2 = env(); const m2 = mails();
+  await onFailedReport(e2, rep("k-deploy", { version: "DEPLOY-CHECK", body }), new Date("2026-12-10T13:10:00Z"));
+  await onFailedReport(e2, rep("k-student"), new Date("2026-12-10T14:00:00Z"));
+  await daily(e2, "2026-12-11T06:00:00Z", m2.send);
+  assert.match(m2.sent[0].subject, /^\[P2 HIGH\] freeAIsetup · 2 issues today/);
+});
+
 const ctx = () => { const w = []; return { w, waitUntil: (p) => w.push(p) }; };
 const post = (path, headers = {}, body = "") => new Request(`https://box.example${path}`, { method: "POST", headers: { "x-freeaisetup": "1", ...headers }, body });
 

@@ -205,7 +205,9 @@ export function issueFor({ key, platform, version, body, environment, now, state
   const failList = fails.length ? fails.map((f) => `${f.step}: ${f.detail || "(no detail)"}`).join("\n") : "The report has no FAIL lines; open the full log.";
   return {
     app: APP,
-    priority: "P2",   // a student's setup failed: a feature is failing for some users (standard §2)
+    // a student's setup failed: a feature is failing for some users (standard §2). The deploy check is P3 (owner
+    // 2026-12-13): it never needs action, yet must still be mailed (P4 never is), since the mail is what it proves.
+    priority: version === "DEPLOY-CHECK" ? "P3" : "P2",
     // the deploy check is named in the summary, not only the explanation: the subject, the card and the session button
     // carry the summary, and the session button carries no explanation (alert 2ccb1ebdd97e started an investigation)
     summary: `${version === "DEPLOY-CHECK" ? "Deploy check, not a student (no action needed): " : ""}${platform} setup failed${steps.length ? " at " + steps.slice(0, 3).join(", ") : ""} (version ${version || "not recorded"})`,
