@@ -87,7 +87,7 @@ try {
 
   # 4. the setup's Use-PlainRLib (stand-in plain folder): runs fix_rlib.R, records the change for the uninstall
   $state = Join-Path $work 'state'; New-Item -ItemType Directory -Force -Path $state | Out-Null
-  $defs = Lift (Join-Path $Root 'setup-windows.ps1') 'Use-PlainRLib', 'Record-Install', 'Log'
+  $defs = Lift (Join-Path $Root 'setup-windows.ps1') 'Use-PlainRLib', 'R-Verdict', 'Record-Install', 'Log'
   $stub = "function Has-Part(`$p) { `$p -eq 'r' }; function Have(`$c) { `$true }; function Own-PlainHome(`$p) { '$plainRoot' }
 function Ok(`$a, `$b) { `$global:said += `"OK `$a`" }; function Warn(`$a, `$b) { `$global:said += `"WARN `$a `$b`" }; function Rscript { & '$rs' @args }"
   $global:said = @()
@@ -126,6 +126,9 @@ function Ok(`$a, `$b) { `$global:said += `"OK `$a`" }; function Warn(`$a, `$b) {
   if ($un -match 'function Remove-RlibLine') { & ([scriptblock]::Create($call)) }
   $after = if (Test-Path -LiteralPath $renv) { Get-Content -Raw -LiteralPath $renv } else { '' }
   Check 'uninstall: with no package left, the line and the folder go (a copy of the file is kept)' ($after -notmatch 'R_LIBS_USER=' -and $after -notmatch 'MetaScience setup: R packages' -and -not (Test-Path -LiteralPath $rlibRoot) -and (Test-Path -LiteralPath "$renv.metascience-backup")) $after
+} catch {
+  # a stop part-way skips every check after it: a failure, never a pass (d-1c5377, tests/ps_try_catch.py)
+  Check 'the test ran to its end' $false "stopped at: $_ ($($_.InvocationInfo.PositionMessage))"
 } finally {
   foreach ($v in $keep.Keys) { [Environment]::SetEnvironmentVariable($v, $keep[$v], 'Process') }
   Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue

@@ -10,6 +10,8 @@ if (!all(c("field", "value") %in% names(ext)))
   stop("R CHECK: the AI's extract.csv does not have the columns field,value,quote (its first line: ",
        paste(names(ext), collapse = ","), ")")
 ext$field <- tolower(trimws(ext$field))
+twice <- unique(ext$field[duplicated(ext$field)])
+if (length(twice)) stop("R CHECK: the AI's extract.csv has a field more than once: ", paste(twice, collapse = ", "))
 stat <- ext %>% filter(field == "test_statistic") %>% pull(value)
 res <- statcheck::statcheck(stat, messages = FALSE)
 if (is.null(res) || nrow(res) != 1) stop("R CHECK: statcheck could not read the test statistic: ", stat)

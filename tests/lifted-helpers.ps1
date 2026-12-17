@@ -10,7 +10,7 @@ $pass = 0; $fail = 0
 function Check($name, $ok, $detail = '') { if ($ok) { $script:pass++; "PASS $name" } else { $script:fail++; "FAIL $name  $detail" } }
 
 $t = $null; $e = $null
-$checked = 0
+$checked = 0; $script:checkedNames = @()
 # every script the tests lift functions from (2026-11-30: install.ps1's Send-InstallerResult began calling Remove-Names,
 # which exit-paths.ps1 did not lift; this check covered setup-windows.ps1 only and missed it)
 foreach ($pair in @(@('setup-windows.ps1', 50), @('install.ps1', 5), @('lib\uninstall-windows.ps1', 5))) {
@@ -38,8 +38,19 @@ foreach ($pair in @(@('setup-windows.ps1', 50), @('install.ps1', 5), @('lib\unin
         if ($defs.ContainsKey($s.Value)) { $lifted[$s.Value] = 1 }
       }
     }
+    # names handed to the test's own lifting function (function Lift($file, $names) { ...FunctionDefinitionAst... },
+    # then Lift (Join-Path $Root 'setup-windows.ps1') 'Use-PlainRLib', 'Log'): these were invisible, so a test that
+    # lifts this way was skipped without a word (2026-12-17: r-plainlib.ps1 died on "R-Verdict is not recognized"
+    # while this check passed). Only calls that name this script count: a Lift on the uninstaller is its own source.
+    $wrappers = @($ta.FindAll({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Body.Extent.Text -match 'FunctionDefinitionAst' }, $true) | ForEach-Object { $_.Name })
+    foreach ($c in $ta.FindAll({ param($a) $a -is [Management.Automation.Language.CommandAst] }, $true)) {
+      if ($wrappers -notcontains $c.GetCommandName() -or $c.Extent.Text -notmatch [regex]::Escape((Split-Path -Leaf $src))) { continue }
+      foreach ($s in $c.FindAll({ param($a) $a -is [Management.Automation.Language.StringConstantExpressionAst] }, $true)) {
+        if ($defs.ContainsKey($s.Value)) { $lifted[$s.Value] = 1 }
+      }
+    }
     if ($lifted.Count -eq 0) { continue }
-    if ($src -eq 'setup-windows.ps1') { $checked++ }
+    if ($src -eq 'setup-windows.ps1') { $checked++; $script:checkedNames += $file.BaseName }
     $missing = New-Object System.Collections.Generic.List[string]
     foreach ($n in @($lifted.Keys)) {
       foreach ($c in $defs[$n].Body.FindAll({ param($a) $a -is [Management.Automation.Language.CommandAst] }, $true)) {
@@ -54,6 +65,9 @@ foreach ($pair in @(@('setup-windows.ps1', 50), @('install.ps1', 5), @('lib\unin
   }
 }
 # every test that lifts from the setup must be seen: a test that drops out of the check is a false green
-Check 'every lifting test was checked (exit-paths, quarto-route, r-current, signatures, uninstall, vscode)' ($checked -ge 6) "checked $checked"
+# by name, not a count: a test that drops out must be noticed even when another one joins (2026-12-17)
+$mustCheck = 'exit-paths', 'quarto-route', 'r-current', 'signatures', 'uninstall', 'vscode', 'names', 'quarto-alias', 'r-plainlib', 'r-verdict'
+$notChecked = @($mustCheck | Where-Object { $script:checkedNames -notcontains $_ })
+Check "every lifting test was checked ($($mustCheck -join ', '))" ($notChecked.Count -eq 0) "not checked: $($notChecked -join ', '); checked: $($script:checkedNames -join ', ')"
 "RESULT pass=$pass fail=$fail"
 exit $fail

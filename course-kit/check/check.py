@@ -17,7 +17,12 @@ with open(out / "extract.csv", encoding="utf-8-sig", newline="") as f:
               f"(its first line: {','.join(header)[:60]!r})")
         sys.exit(1)
     fi, vi = header.index("field"), header.index("value")
-    rows = {r[fi].strip().lower(): r[vi].strip() for r in reader if len(r) > max(fi, vi)}
+    pairs = [(r[fi].strip().lower(), r[vi].strip()) for r in reader if len(r) > max(fi, vi)]
+rows = dict(pairs)
+twice = sorted({k for k, _ in pairs if [p[0] for p in pairs].count(k) > 1})
+if twice:   # a field twice is a contradictory answer: never let the last copy win
+    print(f"PYTHON CHECK: the AI's extract.csv has a field more than once: {', '.join(twice)}")
+    sys.exit(1)
 expected = {"sample_size": "412", "preregistered": "yes", "open_data": "yes"}
 problems = [f"{k}: expected {v!r}, got {rows.get(k)!r}" for k, v in expected.items() if rows.get(k, "").lower() != v]
 if "t(410)" not in rows.get("test_statistic", "").replace(" ", ""):

@@ -53,6 +53,9 @@ try {
       }
     }
   }
+} catch {
+  # a stop part-way skips every check after it: a failure, never a pass (d-1c5377, tests/ps_try_catch.py)
+  Check 'the test ran to its end' $false "stopped at: $_ ($($_.InvocationInfo.PositionMessage))"
 } finally {
   $env:PATH = $keepPath
   Remove-Item Env:\MS_FAKE_OUT, Env:\MS_FAKE_EXIT, Env:\MS_FAKE_WARN -ErrorAction SilentlyContinue

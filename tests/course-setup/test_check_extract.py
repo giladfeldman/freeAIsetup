@@ -23,6 +23,11 @@ CASES = {  # name: (file bytes, should pass)
     "no header": (ROWS.encode(), False),
     "other column names": (("item,answer,source\n" + ROWS).encode(), False),
     "empty file": (b"", False),
+    # a field twice is a contradictory answer, even when the last copy is right (cross-model review 2026-12-17: once
+    # field names were read without case, "Sample_Size" silently replaced an earlier wrong "sample_size")
+    "a field twice, other case": (("field,value,quote\n\"sample_size\",\"999\",\"x\"\n"
+                                   + ROWS.replace('"sample_size"', '"Sample_Size"')).encode(), False),
+    "a field twice, same case": (("field,value,quote\n\"sample_size\",\"999\",\"x\"\n" + ROWS).encode(), False),
 }
 
 

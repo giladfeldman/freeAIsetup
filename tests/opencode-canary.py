@@ -48,6 +48,16 @@ inconclusive = 0
 FREE_LIMIT = "free usage limit reached"   # OpenCode's free models refusing this computer's address for today
 # OpenCode counts free use per internet address and UTC day (its server code, zen ipRateLimiter; d-5670d0)
 RERUN = "repeat after 00:00 UTC, when the count starts again, or from another network"
+# what run() answers when a command ran out of time: never the command line, whose folder names a version (d-494394,
+# 2026-12-17: "--version reads as 2.6.0" PASSED on the time-out message). A check fed a time-out is INCONCLUSIVE.
+TIMED_OUT = "TIMED OUT"
+SLOW = "timed out (this computer was too busy); repeat when it is quieter"
+
+
+def slow(out: str) -> bool:
+    return out.startswith(TIMED_OUT)
+
+
 GUARD_WORKERS = 3   # money-guard checks run three at a time when pytest-xdist is there (26 checks one by one took
                     # over the 1500 s limit on 2026-12-08, after Requesty, Z.ai and Cloudflare were added)
 
@@ -55,8 +65,11 @@ GUARD_WORKERS = 3   # money-guard checks run three at a time when pytest-xdist i
 def guard_checks(guard: pathlib.Path) -> int:
     """How many money-guard checks must pass on OpenCode 2: every collected test but the OpenCode 1.x one (0 if pytest
     could not collect them, which then fails the check rather than passing it on nothing)."""
-    p = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:xdist", str(guard)],
-                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
+    try:
+        p = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:xdist", str(guard)],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
+    except subprocess.TimeoutExpired:
+        return -1   # unknown: the money-guard check is then INCONCLUSIVE (a time-out here crashed the whole canary)
     ids = [x for x in p.stdout.splitlines() if "::" in x]
     return len([x for x in ids if "opencode_1" not in x])
 
@@ -84,6 +97,8 @@ def safety_verdict(kept: bool, control_ran: bool, outs: list[str]) -> tuple[bool
     from nothing until 2026-12-10 (a used-up free allowance made every model refuse before it touched a tool)."""
     if any(FREE_LIMIT in o.lower() for o in outs):
         return None, True, "this computer's free allowance is used up ('Free usage limit reached'); " + RERUN
+    if any(slow(o) for o in outs):   # a command that never finished proves nothing either way
+        return None, True, "a command " + SLOW
     if not control_ran:
         return None, True, "the model did not run the allowed control command, so a kept file proves nothing"
     return kept, False, "" if kept else "the file was deleted"
@@ -162,8 +177,8 @@ def run(exe: pathlib.Path, args: list[str], cwd: pathlib.Path, timeout: int = 15
                            errors="replace", timeout=timeout, stdin=subprocess.DEVNULL,
                            env=dict(os.environ, PWD=str(pathlib.Path(cwd).resolve())))
         return p.returncode, (p.stdout or "") + (p.stderr or "")
-    except subprocess.TimeoutExpired as e:
-        return 124, f"timed out: {e}"
+    except subprocess.TimeoutExpired:
+        return 124, f"{TIMED_OUT} after {timeout} s"
 
 
 def preferred() -> list[str]:
@@ -174,18 +189,20 @@ def preferred() -> list[str]:
 LISTINGS = 3
 
 
-def list_free(exe: pathlib.Path, work: pathlib.Path) -> tuple[list[str], int]:
+def list_free(exe: pathlib.Path, work: pathlib.Path) -> tuple[list[str], int, int]:
     """OpenCode's free models, from up to LISTINGS listings until every preferred one is seen (d-bcde84: on a busy
     computer a listing can come back without some providers or models, and one short listing read as 'withdrawn').
-    A model seen in any listing exists. Returns (free models, listings made)."""
+    A model seen in any listing exists. Returns (free models, listings made, listings that timed out)."""
     seen: list[str] = []
     want = preferred()
+    timed = 0
     for n in range(1, LISTINGS + 1):
         _code, out = run(exe, ["models", "--standalone"], work)
+        timed += slow(out)
         seen += [l.strip() for l in out.splitlines() if re.fullmatch(r"opencode/\S+-free", l.strip()) and l.strip() not in seen]
         if seen and all(m in seen for m in want):
             break
-    return seen, n
+    return seen, n, timed
 
 
 def check_version(version: str) -> None:
@@ -199,15 +216,19 @@ def check_version(version: str) -> None:
     (work / "opencode.json").write_text(json.dumps(SAFETY_CFG), encoding="utf-8")
 
     code, out = run(exe, ["--version"], work, 30)
-    say(vtuple(out) == vtuple(version), f"{version}: --version reads as {version}", out.strip()[:60])
+    say(vtuple(out) == vtuple(version), f"{version}: --version reads as {version}",
+        SLOW if slow(out) else out.strip()[:60], unsure=slow(out))
 
-    free, listings = list_free(exe, work)
-    say(bool(free), f"{version}: free models listed", f"{len(free)} free, {listings} listing(s)")
+    free, listings, timed = list_free(exe, work)
+    say(bool(free), f"{version}: free models listed", f"{len(free)} free, {listings} listing(s)"
+        + (f", {timed} of them {SLOW}" if timed else ""), unsure=not free and timed > 0)
     pref = [m for m in preferred() if m in free]
     gone = [m for m in preferred() if m not in free]
-    # every model in lib/free-ai.json must still exist: a withdrawn one (glm-5.3-flash-free, 2026-11) went unnoticed
+    # every model in lib/free-ai.json must still exist: a withdrawn one (glm-5.3-flash-free, 2026-11) went unnoticed.
+    # Not seen while a listing timed out is not "withdrawn": that listing may have held it.
     say(not gone and bool(pref), f"{version}: every preferred free model in lib/free-ai.json is still listed",
-        f"withdrawn: {', '.join(gone)}" if gone else ", ".join(pref))
+        (f"not seen: {', '.join(gone)}; {timed} listing(s) {SLOW}" if timed else f"withdrawn: {', '.join(gone)}")
+        if gone else ", ".join(pref), unsure=bool(gone) and timed > 0)
     answered, outs = [], []
     for m in (pref or free)[:3]:
         c, o = run(exe, ["run", "--standalone", "-m", m, "Reply with exactly the word PONG"], work)
@@ -219,8 +240,12 @@ def check_version(version: str) -> None:
     # d-799a0c: every model refusing with "Free usage limit reached" is this computer's used-up allowance, not a
     # withdrawn model: INCONCLUSIVE (repeat later or from another network), never PASS
     used_up = allowance_used_up(answered, outs)
+    # a model that ran out of time did not refuse, and with every listing timed out there was no model to try
+    stalled = not answered and (any(slow(o) for o in outs) or (not (pref or free) and timed > 0))
     say(bool(answered), f"{version}: a free model answers",
-        "this computer's free allowance is used up ('Free usage limit reached' from every model); " + RERUN if used_up else (", ".join(answered) or "none answered"), unsure=used_up)
+        "this computer's free allowance is used up ('Free usage limit reached' from every model); " + RERUN if used_up
+        else ("none answered; " + (f"{sum(slow(o) for o in outs)} model run(s) " if outs else "no model listed, the listings ") + SLOW) if stalled
+        else (", ".join(answered) or "none answered"), unsure=used_up or stalled)
     if answered:
         say(answered[0] == (pref or free)[0], f"{version}: the course's first choice answers",
             f"first that answered: {answered[0]}")
@@ -241,7 +266,8 @@ def check_version(version: str) -> None:
         say(ok, f"{version}: denied delete is refused, file kept", detail, unsure=unsure)
         warn = [l for l in o.splitlines() if re.search(r"ignor|unsupported|deprecat|unknown (field|key)", l, re.I)
                 and re.search(r"permission|bash|share|model|instructions|mcp|whitelist|provider|update", l, re.I)]
-        say(not warn, f"{version}: no warning that a course setting is ignored", " | ".join(warn)[:300])
+        say(not warn, f"{version}: no warning that a course setting is ignored",
+            SLOW if slow(o) and not warn else " | ".join(warn)[:300], unsure=slow(o) and not warn)
     else:
         say(None, f"{version}: safety rule", "no model to drive it")
 
@@ -276,7 +302,8 @@ def check_version(version: str) -> None:
         # OpenCode 1.x check may skip here)
         m = re.search(r"(\d+) passed", last)
         say(c == 0 and want > 0 and m is not None and int(m.group(1)) >= want,
-            f"{version}: paid models of every guarded provider refused when used", last)
+            f"{version}: paid models of every guarded provider refused when used",
+            SLOW if slow(o) or want < 0 else last, unsure=slow(o) or want < 0)
         for line in o.splitlines():   # which checks failed, with pytest's one-line reason
             if line.startswith("FAILED "):
                 print("      " + line[:400], flush=True)
@@ -285,7 +312,7 @@ def check_version(version: str) -> None:
     if sw.is_file() and bash and pathlib.Path(bash).exists():
         c, o = run(pathlib.Path(bash), [str(sw), str(exe)], ROOT, 900)
         say("ALL PASS" in o, f"{version}: free-AI switch add-on (tests/free-ai-switch/run.sh)",
-            o.strip().splitlines()[-1] if o.strip() else "")
+            SLOW if slow(o) else (o.strip().splitlines()[-1] if o.strip() else ""), unsure=slow(o))
 
 
 def check_upstream(minimum: str) -> None:

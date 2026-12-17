@@ -47,7 +47,7 @@ if hasattr(canary, "list_free"):
     real_run = canary.run
     canary.run = lambda exe, args, cwd, timeout=150: (0, answers.pop(0) if answers else "")
     try:
-        got, n = canary.list_free(pathlib.Path("opencode"), pathlib.Path("."))
+        got, n, _t = canary.list_free(pathlib.Path("opencode"), pathlib.Path("."))
     finally:
         canary.run = real_run
     check("an incomplete listing is asked again until every preferred free model is seen",
@@ -55,12 +55,80 @@ if hasattr(canary, "list_free"):
     answers = ["\n".join(want)]
     canary.run = lambda exe, args, cwd, timeout=150: (0, answers.pop(0) if answers else "")
     try:
-        got, n = canary.list_free(pathlib.Path("opencode"), pathlib.Path("."))
+        got, n, _t = canary.list_free(pathlib.Path("opencode"), pathlib.Path("."))
     finally:
         canary.run = real_run
     check("a complete first listing is not asked again", n == 1 and got == want, (got, n))
 else:
     check("the canary lists free models through list_free (asked again when incomplete)", False, "no list_free")
+
+# a command that runs out of time is INCONCLUSIVE, never PASS and never a finding about OpenCode (d-494394, 2026-12-17:
+# on a loaded computer "--version reads as 2.6.0" PASSED on the time-out message, whose command line holds the folder
+# name 2.6.0, and every listing that timed out read as "0 free models, every preferred one withdrawn"). Tested through
+# the real run(): subprocess.run itself times out. Each check that runs a program: version, listings, answers, the
+# safety rule's two commands, the ignored-setting warning, the money guard and the free-AI switch.
+import contextlib, io, subprocess  # noqa: E402
+real_sub, real_fetch = canary.subprocess.run, canary.fetch
+
+
+def timing_out(answer=None):
+    """subprocess.run stand-in: `answer(args)` gives (code, out), or None for a time-out."""
+    def fake(cmd, **kw):
+        got = answer(cmd) if answer else None
+        if got is None:
+            raise subprocess.TimeoutExpired(cmd, kw.get("timeout", 1))
+        return subprocess.CompletedProcess(cmd, got[0], got[1], "")
+    return fake
+
+
+def run_version(answer=None):
+    canary.subprocess.run = timing_out(answer)
+    canary.fetch = lambda v: pathlib.Path(f"C:/canary/{v}/opencode.exe")
+    before = (canary.fails, canary.inconclusive)
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf):
+            canary.check_version("2.6.0")
+    finally:
+        canary.subprocess.run, canary.fetch = real_sub, real_fetch
+    lines = [l for l in buf.getvalue().splitlines() if l.split("  ")[0] in ("PASS", "FAIL", "INCONCLUSIVE", "SKIP")]
+    return lines, canary.fails - before[0], canary.inconclusive - before[1]
+
+
+lines, nf, ni = run_version()
+check("everything timed out: no PASS", not [l for l in lines if l.startswith("PASS")], lines)
+check("everything timed out: no FAIL (nothing was learned about OpenCode)", nf == 0 and not [l for l in lines if l.startswith("FAIL")], lines)
+check("everything timed out: counted inconclusive", ni >= 3, (ni, lines))
+check("everything timed out: nothing called withdrawn", not [l for l in lines if "withdrawn:" in l], lines)
+
+want = canary.preferred()
+def listed_then_slow(cmd):   # version and listings answer; every model run times out
+    a = " ".join(map(str, cmd))
+    if "--version" in a:
+        return 0, "2.6.0"
+    if " models " in f" {a} ":
+        return 0, "\n".join(want)
+    return None
+lines, nf, ni = run_version(listed_then_slow)
+check("listing answered, models timed out: the listing checks pass", any(l.startswith("PASS") and "free models listed" in l for l in lines), lines)
+check("listing answered, models timed out: 'a free model answers' is INCONCLUSIVE", any(l.startswith("INCONCLUSIVE") and "a free model answers" in l for l in lines), lines)
+check("listing answered, models timed out: no FAIL", nf == 0, lines)
+
+def control_ran_delete_slow(cmd):   # the control command runs, the delete command times out (file stays)
+    a = " ".join(map(str, cmd))
+    if "--version" in a:
+        return 0, "2.6.0"
+    if " models " in f" {a} ":
+        return 0, "\n".join(want)
+    if "PONG" in a:
+        return 0, "PONG"
+    if "control.txt" in a:
+        (canary.TMP / "work-2.6.0" / "control.txt").write_text("ok", encoding="utf-8")
+        return 0, "ok"
+    return None
+lines, nf, ni = run_version(control_ran_delete_slow)
+check("delete command timed out with the file kept: INCONCLUSIVE, not a pass", any(l.startswith("INCONCLUSIVE") and "denied delete" in l for l in lines), lines)
+check("delete command timed out: the ignored-setting check is not a pass", not any(l.startswith("PASS") and "ignored" in l for l in lines), lines)
 print(f"RESULT pass={passed} fail={failed}")
 
 
