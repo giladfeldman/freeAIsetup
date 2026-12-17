@@ -1148,8 +1148,11 @@ install_r_packages() {
 fix_pandoc() { # R needs a working pandoc for reports; if the first one on PATH is broken, use Quarto's own
   [ "$DRY_RUN" = 1 ] && return 0
   have Rscript && is_tool quarto || return 0
-  local out; out="$(Rscript "$SCRIPT_DIR/lib/fix_pandoc.R" "$(dirname "$(command -v quarto)")" 2>&1)"
+  # its verdict (OK / FIXED / FAIL) is the start of what it prints; R's warnings go to the log only, or a start-up
+  # warning printed first turned a working pandoc into FAIL (production 2026-12-03, Windows twin of this step)
+  local out; out="$(Rscript "$SCRIPT_DIR/lib/fix_pandoc.R" "$(dirname "$(command -v quarto)")" 2>>"$LOG_FILE")"
   echo "fix_pandoc: $out" >> "$LOG_FILE"
+  [ -n "$out" ] || out="R gave no answer; see $LOG_FILE"
   case "$out" in FIXED*) ok "Pandoc for R" "a broken pandoc was in the way; R now uses Quarto's own copy" ;;
                  OK*) ok "Pandoc for R" "works" ;; *) fail "Pandoc for R" "$out" ;; esac
 }

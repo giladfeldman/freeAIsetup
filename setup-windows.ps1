@@ -1586,6 +1586,19 @@ function Install-Extras {
 }
 
 # ---------- 5. R packages ------------------------------------------------------
+function R-Verdict([string]$what, [string[]]$argv) {
+  # Runs one of our R helpers and returns only what it printed (stdout), trimmed; R's warnings (stderr) go to the log.
+  # The verdict (OK / FIXED / SKIP / FAIL) is the start of stdout: read together with stderr, a start-up warning came
+  # first and a working pandoc was reported as FAIL (production 2026-12-03, Chinese Windows: "Rscript.exe : During
+  # startup - Warning messages").
+  $all = @(& Rscript @argv 2>&1)
+  $err = @($all | Where-Object { $_ -is [Management.Automation.ErrorRecord] } | ForEach-Object { "$_" })
+  $std = (@($all | Where-Object { $_ -isnot [Management.Automation.ErrorRecord] } | ForEach-Object { "$_" }) -join "`n").Trim()
+  Log "${what}: $std"
+  if ($err.Count) { Log "${what}, R's warnings: $($err -join ' | ')" }
+  if (-not $std) { $std = "R gave no answer (exit $LASTEXITCODE); see $LogFile" }
+  $std
+}
 function Use-PlainRLib {
   # Accounts whose name has non-English letters: R's package folder sits under that name and pandoc cannot read it, so
   # R Markdown (RStudio's Knit) fails (d-b27948). lib/fix_rlib.R then puts a plain-letter folder of this account first
@@ -1598,8 +1611,7 @@ function Use-PlainRLib {
   if (-not $own -and -not $home2) { Warn 'R packages' 'their folder name has non-English letters, where R Markdown cannot make reports, and no plain-letter folder could be made'; return }
   $argv = @((Join-Path $ScriptDir 'lib\fix_rlib.R'), ("$home2" -replace '\\', '/'))
   if ($own) { $argv += 'own' }
-  $out = (& Rscript @argv) 2>&1 | Out-String
-  Log "fix_rlib: $out"
+  $out = R-Verdict 'fix_rlib' $argv
   if ($out -match '^FIXED') { Record-Install 'r' 'renviron' 'R_LIBS_USER'; Ok 'R package folder' 'moved to a folder with plain letters (R Markdown cannot use one with non-English letters)' }
   elseif ($out -notmatch '^(OK|SKIP)') { Warn 'R package folder' $out.Trim() }
 }
@@ -1647,8 +1659,7 @@ function Fix-Pandoc {
   # account (e.g. a shortcut to another user's copy), R is pointed at Quarto's own pandoc instead.
   if ($DryRun -or -not (Have 'Rscript') -or -not (Have 'quarto')) { return }
   $qbin = Split-Path -Parent (Get-Command quarto).Source
-  $out = (& Rscript (Join-Path $ScriptDir 'lib\fix_pandoc.R') $qbin) 2>&1 | Out-String
-  Log "fix_pandoc: $out"
+  $out = R-Verdict 'fix_pandoc' @((Join-Path $ScriptDir 'lib\fix_pandoc.R'), $qbin)
   if ($out -match '^FIXED') { Ok 'Pandoc for R' 'a broken pandoc was in the way; R now uses Quarto''s own copy' }
   elseif ($out -match '^OK') { Ok 'Pandoc for R' 'works' }
   else { Fail 'Pandoc for R' $out.Trim() }

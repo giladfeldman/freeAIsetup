@@ -6,7 +6,18 @@ import matplotlib    # noqa: F401
 import pymupdf       # noqa: F401
 
 out = pathlib.Path(__file__).parent / "out"
-rows = {r["field"].strip(): r["value"].strip() for r in csv.DictReader(open(out / "extract.csv", encoding="utf-8"))}
+# utf-8-sig: a file that starts with a byte-order mark still has "field" as its first column name; the column names are
+# read without case or spaces. A file without the two columns gets a plain message, not a Python traceback (production
+# 2026-12-03, Mac: the Python step showed only "KeyError: 'field'").
+with open(out / "extract.csv", encoding="utf-8-sig", newline="") as f:
+    reader = csv.reader(f)
+    header = [h.strip().lower() for h in next(reader, [])]
+    if "field" not in header or "value" not in header:
+        print(f"PYTHON CHECK: the AI's extract.csv does not have the columns field,value,quote "
+              f"(its first line: {','.join(header)[:60]!r})")
+        sys.exit(1)
+    fi, vi = header.index("field"), header.index("value")
+    rows = {r[fi].strip().lower(): r[vi].strip() for r in reader if len(r) > max(fi, vi)}
 expected = {"sample_size": "412", "preregistered": "yes", "open_data": "yes"}
 problems = [f"{k}: expected {v!r}, got {rows.get(k)!r}" for k, v in expected.items() if rows.get(k, "").lower() != v]
 if "t(410)" not in rows.get("test_statistic", "").replace(" ", ""):
