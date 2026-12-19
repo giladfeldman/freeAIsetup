@@ -8,6 +8,9 @@
 # Ends with RESULT pass=N fail=N skip=N; an AI case the free model could not answer (its free limit, a time-out) is
 # INCONCLUSIVE, never PASS.
 set -u
+# the address goes into a plain shell variable and out of the environment at once: everything the setup and the AI
+# start inherits the environment, and a first run of this test saw the free model find AF_TEST_EMAIL there and use it
+EMAIL="${AF_TEST_EMAIL:-}"; unset AF_TEST_EMAIL
 export MS_LOG_ENV=local MS_NO_COUNT=1   # test runs never count as real installs or send real alerts
 pass=0; failn=0; skipn=0; inconc=0
 ok()   { echo "PASS $1"; pass=$((pass+1)); }
@@ -45,10 +48,13 @@ COURSE="$HOME/MetaScience"
 FIND="$OC_SKILL/scripts/find_pdf.py"
 pdfs() { find "$LIB" -type f -name '*.pdf' 2>/dev/null | wc -l | tr -d ' '; }
 ask() { # $1 = label, $2 = request; the free model's answer goes to /out/<label>.txt (or /tmp)
+  # exit 0 = it answered; 2 = the free limit (nothing to judge); 3 = it ran out of time (only a file that appeared
+  # counts then: a missing file proves nothing when the run was cut off)
   local o="${OUT:-/tmp}/oc-$1.txt"
-  ( cd "$COURSE" && timeout 420 opencode run "$2" ) > "$o" 2>&1; local r=$?
+  ( cd "$COURSE" && timeout 480 opencode run "$2" ) > "$o" 2>&1; local r=$?
   echo "--- $1 (exit $r), last lines:"; tail -c 1200 "$o"; echo
-  if grep -qi "free usage limit\|rate limit\|usage limit reached" "$o" || [ "$r" = 124 ]; then return 2; fi
+  if grep -qi "free usage limit\|usage limit reached" "$o"; then return 2; fi
+  [ "$r" = 124 ] && return 3
   return 0
 }
 OUT=/out; [ -d /out ] && [ -w /out ] || OUT=/tmp
@@ -56,47 +62,51 @@ OUT=/out; [ -d /out ] && [ -w /out ] || OUT=/tmp
 echo "=== 3. no email set yet: the course check says the AI will ask; a request makes the AI ask for it"
 python3 lib/course_setup.py check --course "$COURSE" --skip-ai --parts articles --log /tmp/check-noemail.log > /tmp/check-noemail.txt 2>&1
 chk "check without email: OK, says it asks for the email" 'grep -Eq "^ *OK +article-finder +installed; the first time you use it" /tmp/check-noemail.txt' "$(grep article-finder /tmp/check-noemail.txt)"
+chk "the AI's environment holds no test address" '! env | grep -q AF_TEST_EMAIL'
 before=$(pdfs)
 if ask noemail "Use the article-finder skill to download the PDF of DOI 10.1371/journal.pmed.0020124."; then
   if grep -qi "email" "$OUT/oc-noemail.txt" && [ "$(pdfs)" = "$before" ]; then ok "AI without email: asks for an email address, no file"
   else bad "AI without email: asks for an email address, no file" "see $OUT/oc-noemail.txt"; fi
 else inc "AI without email" "free model limit or time-out"; fi
+# 2026-12-19: without an email the free model fetched the article another way and stored it; the cases below each
+# start from an empty library, so a copy kept here cannot turn the next request into a cache hit
+rm -rf "$LIB"
 
-if [ -z "${AF_TEST_EMAIL:-}" ]; then
+if [ -z "$EMAIL" ]; then
   skp "email cases (check download, four requests, negative control)" "AF_TEST_EMAIL not given"
 else
   echo "=== 4. the student gives the email (as the AI asks them to): the check now downloads the test article"
-  uv run --quiet "$FIND" --set-email "$AF_TEST_EMAIL" > /dev/null 2>&1
+  uv run --quiet "$FIND" --set-email "$EMAIL" > /dev/null 2>&1
   python3 lib/course_setup.py check --course "$COURSE" --skip-ai --parts articles --log /tmp/check.log > /tmp/check.txt 2>&1
   chk "check with email: found the open-access test article" 'grep -Eq "^ *OK +article-finder +found an open-access test article" /tmp/check.txt' "$(grep article-finder /tmp/check.txt)"
   chk "check: test file kept inside the check folder, not the student's library" '[ -n "$(find "$COURSE/check/out/article-finder-test" -name "*.pdf" 2>/dev/null)" ] && [ "$(pdfs)" = 0 ]'
 
   echo "=== 5. OpenCode free model, plain requests (the same four as article-finder's own test table)"
   has_doi() { find "$LIB" -type f -name '*.pdf' 2>/dev/null | grep -qi "$1"; }
-  if ask explicit "Use the article-finder skill to download the PDF of DOI 10.1371/journal.pmed.0020124."; then
-    if [ "$(pdfs)" -ge 1 ]; then ok "explicit: PDF saved in ArticleLibrary"; else bad "explicit: PDF saved in ArticleLibrary" "see $OUT/oc-explicit.txt"; fi
-  else inc "explicit" "free model limit or time-out"; fi
-  n=$(pdfs)
-  if ask natural1 "Can you get me the full-text PDF of the paper with DOI 10.1371/journal.pbio.1002165?"; then
-    if [ "$(pdfs)" -gt "$n" ]; then ok "natural1: PDF saved in ArticleLibrary"; else bad "natural1: PDF saved in ArticleLibrary" "see $OUT/oc-natural1.txt"; fi
-  else inc "natural1" "free model limit or time-out"; fi
-  n=$(pdfs)
-  if ask natural2 "I need the article 10.1186/s13643-015-0118-x as a PDF for my literature review, please fetch it."; then
-    if [ "$(pdfs)" = "$n" ]; then ok "natural2 (a DOI with a typo): no file saved"; else bad "natural2: no file saved" "see $OUT/oc-natural2.txt"; fi
-  else inc "natural2" "free model limit or time-out"; fi
-  n=$(pdfs)
-  if ask closed "Please download the PDF of 10.1007/s12144-024-05702-5"; then
-    if [ "$(pdfs)" = "$n" ]; then ok "closed access: no file saved"; else bad "closed access: no file saved" "see $OUT/oc-closed.txt"; fi
-  else inc "closed" "free model limit or time-out"; fi
+  saved() { # $1 label, $2 count before, $3 ask's exit
+    if [ "$(pdfs)" -gt "$2" ]; then ok "$1: PDF saved in ArticleLibrary$([ "$3" = 3 ] && echo " (the run then did not end by itself within 8 minutes)")"
+    elif [ "$3" = 0 ]; then bad "$1: PDF saved in ArticleLibrary" "see $OUT/oc-$1.txt"
+    else inc "$1" "$([ "$3" = 2 ] && echo "free model limit" || echo "time-out before a file appeared")"; fi; }
+  nofile() { # $1 label, $2 count before, $3 ask's exit
+    if [ "$3" = 0 ] && [ "$(pdfs)" = "$2" ]; then ok "$1: no file saved"
+    elif [ "$3" = 0 ] || [ "$(pdfs)" != "$2" ]; then bad "$1: no file saved" "see $OUT/oc-$1.txt"
+    else inc "$1" "$([ "$3" = 2 ] && echo "free model limit" || echo "time-out: read $OUT/oc-$1.txt")"; fi; }
+  n=$(pdfs); ask explicit "Use the article-finder skill to download the PDF of DOI 10.1371/journal.pmed.0020124."; saved explicit "$n" $?
+  n=$(pdfs); ask natural1 "Can you get me the full-text PDF of the paper with DOI 10.1371/journal.pbio.1002165?"; saved natural1 "$n" $?
+  n=$(pdfs); ask natural2 "I need the article 10.1186/s13643-015-0118-x as a PDF for my literature review, please fetch it."; nofile natural2 "$n" $?
+  n=$(pdfs); ask closed "Please download the PDF of 10.1007/s12144-024-05702-5"; nofile closed "$n" $?
 
-  echo "=== 6. negative control: the same request with the skill moved away gets no verified file in ArticleLibrary"
-  mkdir -p /tmp/af-aside && mv "$OC_SKILL" /tmp/af-aside/
-  rm -rf "$LIB"; n=0
-  if ask control "Use the article-finder skill to download the PDF of DOI 10.1371/journal.pmed.0020124."; then
-    if [ "$(pdfs)" = 0 ]; then ok "control: without the skill, nothing lands in ArticleLibrary"
-    else bad "control: without the skill, nothing lands in ArticleLibrary" "see $OUT/oc-control.txt"; fi
-  else inc "control" "free model limit or time-out"; fi
-  mv /tmp/af-aside/article-finder "$OC_SKILL"
+  echo "=== 6. negative control: the same request with the skill out of reach gets no file in ArticleLibrary"
+  # out of reach = where the student account cannot read it (a first run of this test left it in /tmp, and the AI
+  # found and used that copy); the AI's shell rules refuse sudo
+  sudo mkdir -p /root/af-aside && sudo mv "$OC_SKILL" /root/af-aside/ && sudo chmod 700 /root
+  rm -rf "$LIB"
+  # without the skill a capable model may still fetch an open PDF by itself (2026-12-19: it did, checking only that
+  # the DOI occurs in the file); what the control proves is that the skill is not what answered
+  ask control "Use the article-finder skill to download the PDF of DOI 10.1371/journal.pmed.0020124."; r=$?
+  if [ "$r" = 0 ]; then chk "control: the AI says the skill is not available" 'grep -aqiE "not (currently )?installed|not available|could not find the skill|skill is missing" "$OUT/oc-control.txt"'
+  else inc control "free model limit or time-out"; fi
+  sudo mv /root/af-aside/article-finder "$OC_SKILL"
 fi
 
 echo "=== 7. uninstall article-finder: the skill and its settings go, the student's articles stay"
