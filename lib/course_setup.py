@@ -6,6 +6,8 @@ The shell scripts (setup-windows.ps1, setup-mac.sh) install the base tools; this
   keys        guided clickthrough to add optional free AI keys
   check       real end-to-end task that uses every installed tool, and prints a green/red table
   free-model  prints the first OpenCode free model that answers a short test (nothing, exit 1, when none does)
+  article-finder  downloads the optional AI skill article-finder (pinned version, checksum checked) and installs it
+              for OpenCode, and Claude Code / Codex when chosen (--agents); exit 0 ok, 1 failed, 3 left alone
 
 Python 3.10 or newer (the setups run it with uv's Python 3.12; the Codespace start page with the system Python).
 
@@ -1018,6 +1020,159 @@ def key_wizard(course: pathlib.Path) -> None:
     write_config(course)
 
 
+# ----------------------------------------------------------------------------- article-finder
+# The optional AI skill article-finder (finds legal open-access PDFs of papers by DOI), from its public release.
+# Pinned: this version's file and the SHA-256 published in that release's SHA256SUMS. A download that does not match
+# is never unpacked or installed. A newer article-finder comes only with a new version of this pack.
+AF_VERSION = "1.1.0"
+AF_URL = (f"https://github.com/giladfeldman/article-finder/releases/download/v{AF_VERSION}/"
+          f"article-finder-v{AF_VERSION}.tar.gz")
+AF_SHA256 = "f05b63199c8c5945ca2267fdc9e747fd58e2f09f381e7ef14007e68a691c7551"
+AF_MAX_BYTES = 20 * 1024 * 1024    # the 1.1.0 file is 161 KB; anything this big is not it
+AF_NAME = "article-finder"
+AF_MARKER = ".article-finder-install"   # written by article-finder's own installer into the folder it made
+# An open-access article (PLOS Medicine) the course check asks article-finder for.
+AF_TEST_DOI = "10.1371/journal.pmed.0020124"
+
+
+def af_skill_dirs(home: pathlib.Path | None = None) -> list[pathlib.Path]:
+    """Where article-finder's installer puts the skill (its install.ps1/install.sh): Claude Code, Codex, OpenCode.
+    OpenCode also reads the first two, so with Claude Code or Codex chosen it uses that copy."""
+    h = home or pathlib.Path.home()
+    return [h / ".claude" / "skills" / AF_NAME, h / ".agents" / "skills" / AF_NAME,
+            h / ".config" / "opencode" / "skills" / AF_NAME]
+
+
+def af_installed(home: pathlib.Path | None = None) -> pathlib.Path | None:
+    """The first skill folder that article-finder's installer made (its marker file), or None."""
+    for d in af_skill_dirs(home):
+        if (d / "SKILL.md").is_file() and (d / AF_MARKER).is_file():
+            return d
+    return None
+
+
+def af_download(dest: pathlib.Path, url: str = AF_URL, sha256: str = AF_SHA256,
+                timeout: int = 120) -> tuple[bool, str]:
+    """Download the release file to dest and check its SHA-256. (ok, why-not). A mismatch removes the file."""
+    import hashlib
+    import urllib.request
+    h = hashlib.sha256()
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "MetaScience-setup"})
+        with urllib.request.urlopen(req, timeout=timeout) as r, open(dest, "wb") as f:
+            size = 0
+            while True:
+                block = r.read(65536)
+                if not block:
+                    break
+                size += len(block)
+                if size > AF_MAX_BYTES:
+                    raise ValueError(f"the download is larger than {AF_MAX_BYTES} bytes")
+                h.update(block)
+                f.write(block)
+    except Exception as e:   # noqa: BLE001 - any network or disk failure is reported, never raised
+        dest.unlink(missing_ok=True)
+        return False, f"download failed: {type(e).__name__}: {e}"
+    if h.hexdigest() != sha256.lower():
+        dest.unlink(missing_ok=True)
+        return False, (f"the download does not match its published checksum (got {h.hexdigest()}, expected "
+                       f"{sha256}), so it was not installed")
+    return True, ""
+
+
+def af_unpack(archive: pathlib.Path, into: pathlib.Path) -> pathlib.Path:
+    """Unpack the checked release file into an empty folder; returns the article-finder folder inside it.
+    Only plain files and folders under article-finder/ are accepted (no links, no absolute or '..' paths)."""
+    import tarfile
+    with tarfile.open(archive, "r:gz") as tf:
+        members = tf.getmembers()
+        for m in members:
+            parts = pathlib.PurePosixPath(m.name).parts
+            if (m.name.startswith(("/", "\\")) or ".." in parts or not parts or parts[0] != AF_NAME
+                    or not (m.isfile() or m.isdir()) or ":" in m.name):
+                raise ValueError(f"unexpected entry in the release file: {m.name!r}")
+        if hasattr(tarfile, "data_filter"):
+            tf.extractall(into, members=members, filter="data")
+        else:   # Python before 3.12 (3.10.12/3.11.4 have the filter too); every entry was checked above
+            tf.extractall(into, members=members)
+    src = into / AF_NAME
+    if not (src / "SKILL.md").is_file():
+        raise ValueError("the release file has no article-finder/SKILL.md")
+    return src
+
+
+def af_installer_cmd(src: pathlib.Path, agents: list[str]) -> list[str]:
+    """article-finder's own installer (copies the skill, never overwrites a different skill of that name)."""
+    if IS_WIN:
+        return ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(src / "install.ps1"),
+                "-Agents", ",".join(agents)]
+    return ["bash", str(src / "install.sh"), "--agents", ",".join(agents)]
+
+
+def install_article_finder(agents: list[str], log=print, url: str = AF_URL, sha256: str = AF_SHA256) -> int:
+    """Download (pinned, checksum checked), unpack and install article-finder for these agents.
+    Exit: 0 installed or already up to date; 1 failed; 3 left alone (a different skill of that name is there)."""
+    agents = [a for a in agents if a in ("opencode", "claude", "codex")] or ["opencode"]
+    with tempfile.TemporaryDirectory(prefix="ms-article-finder-", ignore_cleanup_errors=True) as tmp:
+        t = pathlib.Path(tmp)
+        archive = t / f"article-finder-v{AF_VERSION}.tar.gz"
+        ok, why = af_download(archive, url, sha256)
+        if not ok:
+            log(f"  article-finder {AF_VERSION}: {why}")
+            return 1
+        log(f"  article-finder {AF_VERSION}: downloaded, checksum matches the published one")
+        try:
+            src = af_unpack(archive, t / "x")
+        except Exception as e:   # noqa: BLE001 - a damaged or unexpected file is reported, never installed
+            log(f"  article-finder: not installed: {e}")
+            return 1
+        code, out = sh(af_installer_cmd(src, agents), timeout=300)
+        for line in out.strip().splitlines():
+            log(f"    {line}")
+        if code == 0:
+            return 0
+        if "NOT INSTALLED" in out and "different skill" in out:
+            log("  article-finder: a different skill called article-finder is already there; it was left as it is.")
+            return 3
+        log(f"  article-finder: its installer stopped (exit {code})")
+        return 1
+
+
+def af_check_row(out_dir: pathlib.Path, record, home: pathlib.Path | None = None) -> tuple[str, str]:
+    """The check's article-finder row: ask the installed skill for one open-access article (status, detail)."""
+    d = af_installed(home)
+    if d is None:
+        return "FAIL", "not installed; run the setup again"
+    target = out_dir / "article-finder-test"
+    library = target / "library"   # an empty library of its own: a copy kept earlier must not stand in for a download
+    library.mkdir(parents=True, exist_ok=True)
+    script = str(d / "scripts" / "find_pdf.py")
+    saved = os.environ.get("ARTICLE_REPOSITORY")
+    os.environ["ARTICLE_REPOSITORY"] = str(library)
+    try:
+        # uv reads the script's own list of what it needs (pypdf), so it never touches the course's Python environment
+        code, out = sh(["uv", "run", "--quiet", script, AF_TEST_DOI, "--output", str(target), "--no-zotero",
+                        "--no-log"], timeout=300)
+    finally:
+        if saved is None:
+            os.environ.pop("ARTICLE_REPOSITORY", None)
+        else:
+            os.environ["ARTICLE_REPOSITORY"] = saved
+    record(f"article-finder {AF_TEST_DOI}", code, out)
+    status = ""
+    try:
+        status = json.loads(out[out.index("{"):out.rindex("}") + 1]).get("status", "")
+    except (ValueError, AttributeError):
+        pass
+    if code == 0 and status in ("found", "found_unverified"):
+        return "OK", "found an open-access test article" + (" (not verified)" if status == "found_unverified" else "")
+    if code == 2 and "no email address configured" in out.lower():
+        return "OK", "installed; the first time you use it, the AI asks for your email address"
+    if code in (1, 3, 124):
+        return "WARN", "installed, but the article services did not answer now; try again later (see log)"
+    return "FAIL", "it did not run; see log"
+
+
 # ----------------------------------------------------------------------------- check
 class Table:
     def __init__(self) -> None:
@@ -1036,7 +1191,7 @@ class Table:
 # Parts a student may leave out (setup -Components / --components); the AI assistant, Git and uv are always installed.
 PARTS = ("r", "rstudio", "quarto", "python", "node", "vscode")
 # optional extras (owner request 2026-11-16): checked only when chosen
-EXTRA_PARTS = ("web", "codex", "claude")
+EXTRA_PARTS = ("web", "codex", "claude", "articles")
 EXTRA_TOOLS = (("gh", "web"), ("vercel", "web"), ("neonctl", "web"), ("railway", "web"),
                ("codex", "codex"), ("claude", "claude"))
 # what a check without --parts covers: the parts of every setup before VS Code was added (2026-11-16)
@@ -1596,6 +1751,10 @@ def check(course: pathlib.Path, skip_ai: bool, log_file: pathlib.Path, parts: tu
 
     test_keys(course, t, record)
 
+    if "articles" in parts:   # the optional AI skill (its own row only when chosen, like the other extras)
+        status, detail = af_check_row(out_dir, record)
+        t.add(status, "article-finder", detail)
+
     code, out = sh(oc(["mcp", "list"]), cwd=course, timeout=60)
     record("mcp list", code, out)
     t.add("OK" if code == 0 else "WARN", "MCP tools", f"{len(MCP_SERVERS)} configured, all switched off" if code == 0 else "could not list")
@@ -1630,9 +1789,11 @@ def check(course: pathlib.Path, skip_ai: bool, log_file: pathlib.Path, parts: tu
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("command", choices=["config", "keys", "check", "backups", "free-model"])
+    ap.add_argument("command", choices=["config", "keys", "check", "backups", "free-model", "article-finder"])
     ap.add_argument("--course", default=None, help="the course folder (all commands but free-model)")
     ap.add_argument("--skip-ai", action="store_true")
+    ap.add_argument("--agents", default="opencode",
+                    help="article-finder: the AI assistants to install it for (opencode,claude,codex)")
     ap.add_argument("--log", default=None)
     ap.add_argument("--parts", default=" ".join(DEFAULT_PARTS),
                     help="the optional parts this computer has, separated by spaces or commas "
@@ -1645,6 +1806,8 @@ def main() -> int:
         if won:
             print(won)
         return 0 if won else 1
+    if a.command == "article-finder":   # the optional AI skill (setup-windows.ps1 / setup-mac.sh read the exit code)
+        return install_article_finder(a.agents.replace(" ", ",").split(","))
     if not a.course:
         ap.error("--course is required")
     course = pathlib.Path(a.course).expanduser()

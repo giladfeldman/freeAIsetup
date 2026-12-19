@@ -1065,12 +1065,14 @@ function Install-RDirect {   # the current R from CRAN, for this account only; r
 
 # ---------- parts the student chooses (owner request 2026-11-12) ---------------------
 # The AI assistant (OpenCode), Git and uv (which runs the setup's own Python helper) are always installed.
-$AllParts = @('r', 'rstudio', 'quarto', 'python', 'node', 'vscode', 'web', 'codex', 'claude')
+$AllParts = @('r', 'rstudio', 'quarto', 'python', 'node', 'vscode', 'web', 'codex', 'claude', 'articles')
 $MenuParts = @('r', 'rstudio', 'quarto', 'python', 'node', 'vscode')   # the numbered list; Enter = all of these
 # Owner request 2026-11-16: these three are each explained and asked on their own, and only a typed yes or no counts
 # (Enter alone does not). Recommended answers: web yes; codex and claude no (they need a ChatGPT or Claude plan).
-$AskParts = @('web', 'codex', 'claude')
-$DefaultParts = @('r', 'rstudio', 'quarto', 'python', 'node', 'vscode', 'web')   # unattended runs (-Yes)
+# article-finder (added 2026-12-19, recommended yes) is asked the same way; a student who answered the first three
+# with an older setup is asked only this one, once (never by an update).
+$AskParts = @('web', 'codex', 'claude', 'articles')
+$DefaultParts = @('r', 'rstudio', 'quarto', 'python', 'node', 'vscode', 'web', 'articles')   # unattended runs (-Yes)
 # The parts of a setup from before the student could choose (no parts.txt). An update never adds a part the student
 # did not choose: VS Code and the three extras (added 2026-11-16) come only when they run the setup themselves.
 $LegacyParts = @('r', 'rstudio', 'quarto', 'python', 'node')
@@ -1089,6 +1091,7 @@ $PartInfo = @{
   web     = @{ name = 'Website tools (GitHub CLI, Vercel, Neon, Railway)'; gb = 0.5 }
   codex   = @{ name = 'Codex (OpenAI; for a ChatGPT plan)';       gb = 0.5 }
   claude  = @{ name = 'Claude Code (Anthropic; for a paid Claude plan)'; gb = 0.4 }
+  articles = @{ name = 'article-finder (an AI skill: finds open-access papers)'; gb = 0.1 }   # 1 MB, and its PDF reader via uv
 }
 # Pinned versions (checked 2026-11-16), installed with npm into a folder of their own per part; the GitHub CLI comes
 # as its official zip. A tool already on this computer is used as it is (never upgraded).
@@ -1126,6 +1129,7 @@ function Part-Gb($p) {   # what a part still needs on this computer: 0 when it i
     'web'     { if ((Is-Tool 'gh') -and -not @($WebTools | Where-Object { -not (Is-Tool $_.cmd) }).Count) { return 0 } }   # by their answer (d-d6c02f)
     'codex'   { if (Is-Tool 'codex') { return 0 } }
     'claude'  { if (Is-Tool 'claude') { return 0 } }
+    'articles' { if (@(AF-Dirs | Where-Object { Test-Path -LiteralPath (Join-Path $_ '.article-finder-install') }).Count) { return 0 } }
   }
   return $PartInfo[$p].gb
 }
@@ -1158,8 +1162,9 @@ function Ask-YesNo($prompt) {   # only a typed yes or no counts; Enter alone ask
   Say '  No answer, so it is not installed. To choose again later: install-windows.cmd -Choose'
   return $false
 }
-function Ask-Extras {   # the three optional extras, each explained and answered with a typed yes or no
+function Ask-Extras([string[]]$only = $AskParts) {   # the optional extras, each explained and answered with a typed yes or no
   $want = @()
+  if ($only -contains 'web') {
   Say ''
   Say '--- Optional: publishing your tools as websites  (recommended: yes; about 0.5 GB) ---'
   Say '  Installs four free command-line tools that the AI assistant can use for you:'
@@ -1168,6 +1173,8 @@ function Ask-Extras {   # the three optional extras, each explained and answered
   Say '  Each needs its own free account, which you create only when you want to publish something.'
   Say '  Their free plans need no payment card: never enter a card on any of these sites.'
   if (Ask-YesNo '  Install the website tools?') { $want += 'web' }
+  }
+  if ($only -contains 'codex') {
   Say ''
   Say '--- Optional: Codex, the AI assistant from OpenAI  (recommended: no, unless you have ChatGPT; about 0.5 GB) ---'
   Say '  Codex signs in with your ChatGPT account and uses that plan''s AI, which is stronger than the free models.'
@@ -1175,15 +1182,32 @@ function Ask-Extras {   # the three optional extras, each explained and answered
   Say '  without Codex: in OpenCode type /connect, choose OpenAI, then "ChatGPT Plus/Pro".'
   Say '  The course itself needs only the free AI. Without a ChatGPT plan, answer no.'
   if (Ask-YesNo '  Install Codex?') { $want += 'codex' }
+  }
+  if ($only -contains 'claude') {
   Say ''
   Say '--- Optional: Claude Code, the AI assistant from Anthropic  (recommended: no, unless you pay for Claude; about 0.4 GB) ---'
   Say '  Claude Code signs in with a paid Claude plan (Pro, Max or Ultra); it does not work with the free Claude plan.'
   Say '  It is the way Anthropic allows a Claude plan to be used for this kind of work: a Claude plan cannot be'
   Say '  connected to OpenCode. The course itself needs only the free AI. Without a paid Claude plan, answer no.'
   if (Ask-YesNo '  Install Claude Code?') { $want += 'claude' }
+  }
+  if ($only -contains 'articles') {
+  Say ''
+  Say '--- Optional: article-finder, an AI skill that finds research articles  (recommended: yes; about 0.1 GB) ---'
+  Say '  Ask the AI assistant for an article by its DOI and it downloads a free, legal copy (open access only:'
+  Say '  it never gets around a paywall), checks it is the right article, and keeps it in a folder ArticleLibrary.'
+  Say '  The first time you use it, the AI asks for your email address: Unpaywall, Crossref and OpenAlex (the'
+  Say '  services it asks) want one. It is kept only on this computer and sent only to those three services.'
+  if (Ask-YesNo '  Install article-finder?') { $want += 'articles' }
+  }
   return , $want
 }
-function Save-Asked {   # remembers that the student answered the three extras questions (an update never asks)
+function Asked-Parts {   # the extras the student has answered (asked.txt), or none
+  $f = Join-Path $StateDir 'asked.txt'
+  if (-not (Test-Path -LiteralPath $f)) { return @() }
+  return @("$(Get-Content -LiteralPath $f -Raw)" -split '\s+' | Where-Object { $_ })
+}
+function Save-Asked {   # remembers that the student answered the extras questions (an update never asks)
   if ($DryRun) { return }
   try { New-Item -ItemType Directory -Force -Path $StateDir | Out-Null
         Set-Content -LiteralPath (Join-Path $StateDir 'asked.txt') -Value ($AskParts -join ' ') -Encoding ASCII } catch { Log "could not save the answers: $_" }
@@ -1201,6 +1225,8 @@ function Load-Parts {   # the parts chosen last time; when nothing was chosen, w
   # must be a typed yes): "all" saved by an older setup meant the parts of that time. The website tools (default yes)
   # stay when an unattended run saved them.
   if (-not (Test-Path -LiteralPath (Join-Path $StateDir 'asked.txt'))) { $script:Parts = @($script:Parts | Where-Object { $_ -notin 'codex', 'claude' }) }
+  # article-finder (added 2026-12-19): an "all" saved by an older setup meant the parts of that time, never this one
+  if ((Test-Path -LiteralPath $f) -and ("$(Get-Content -LiteralPath $f -Raw)" -match '\ball\b') -and ((Asked-Parts) -notcontains 'articles')) { $script:Parts = @($script:Parts | Where-Object { $_ -ne 'articles' }) }
   if ($NoGui) { $script:Parts = @($script:Parts | Where-Object { $GuiParts -notcontains $_ }) }
 }
 function Choose-Parts {
@@ -1212,10 +1238,11 @@ function Choose-Parts {
   } elseif ((Test-Path -LiteralPath $f) -and -not $Choose) {
     Load-Parts
     # chosen with a setup from before 2026-11-16: the three newer extras are asked once (never by an update)
-    if (-not (Test-Path -LiteralPath (Join-Path $StateDir 'asked.txt')) -and -not ($Yes -or $FromUpdate -or $DryRun)) {
-      Say ''; Say 'This version of the setup offers three more optional parts.'
-      $extra = Ask-Extras
-      $base = @($script:Parts | Where-Object { $AskParts -notcontains $_ })   # the answers decide these three
+    $new = @($AskParts | Where-Object { (Asked-Parts) -notcontains $_ })   # extras added since the student last answered
+    if ($new.Count -and -not ($Yes -or $FromUpdate -or $DryRun)) {
+      Say ''; Say $(if ($new.Count -eq 1) { 'This version of the setup offers one more optional part.' } else { "This version of the setup offers $($new.Count) more optional parts." })
+      $extra = Ask-Extras $new
+      $base = @($script:Parts | Where-Object { $new -notcontains $_ })   # the answers decide only the parts just asked
       $script:Parts = (Parse-Parts ((@($base) + @($extra)) -join ' ')).want; Save-Parts; Save-Asked
     }
   }
@@ -1239,7 +1266,7 @@ function Choose-Parts {
       break
     }
     $extra = Ask-Extras
-    if ($extra.Count -and $picked -notcontains 'node') { Say '  Node.js is installed too: the tools you chose need it.' }
+    if (@($extra | Where-Object { $_ -ne 'articles' }).Count -and $picked -notcontains 'node') { Say '  Node.js is installed too: the tools you chose need it.' }
     $script:Parts = (Parse-Parts ((@($picked) + @($extra)) -join ' ')).want
     Save-Parts; Save-Asked
   }
@@ -1560,7 +1587,7 @@ function Install-NpmTools($part, $tools, $minNode) {   # $tools: @{ pkg; cmd; na
 }
 function Install-Extras {
   Step '4b/9  Optional: website tools, Codex, Claude Code'
-  foreach ($p in $AskParts) { if (-not (Has-Part $p)) { Skip $PartInfo[$p].name } }
+  foreach ($p in 'web', 'codex', 'claude') { if (-not (Has-Part $p)) { Skip $PartInfo[$p].name } }
   if (Has-Part 'web') {
     # their sign-ins (paths read from each tool's own code, 2026-11-16), recorded only for a tool this setup installs
     # and only when the folder is not there yet, so a student's existing sign-in is never removed
@@ -1583,6 +1610,31 @@ function Install-Extras {
   if (Has-Part 'web')    { Say '  Website tools: nothing to sign in to now. When you want to publish, follow Part 6 of the student guide.' }
   if (Has-Part 'codex')  { Say '  Codex: type codex in a terminal, choose "Sign in with ChatGPT", and sign in in the browser.' }
   if (Has-Part 'claude') { Say '  Claude Code: type claude in a terminal and sign in with your Claude account in the browser.' }
+}
+
+# ---------- 6b. optional: article-finder, an AI skill (added 2026-12-19) ------------------------------------------
+# Downloaded by the course helper from article-finder's public release (pinned version, SHA-256 checked there:
+# lib\course_setup.py AF_VERSION/AF_SHA256) and installed by article-finder's own installer, which copies it into the
+# AI assistants' skill folders and never overwrites a different skill of that name.
+function AF-Dirs {   # where article-finder's installer puts it (Claude Code, Codex, OpenCode)
+  @((Join-Path $env:USERPROFILE '.claude\skills\article-finder'), (Join-Path $env:USERPROFILE '.agents\skills\article-finder'),
+    (Join-Path $env:USERPROFILE '.config\opencode\skills\article-finder'))
+}
+function Install-ArticleFinder {
+  Step '6b/9  Optional: article-finder (an AI skill that finds open-access articles)'
+  if (-not (Has-Part 'articles')) { Skip $PartInfo['articles'].name; return }
+  if ($DryRun) { Say '  [dry-run] download article-finder (checksum checked) and install it for the AI assistant'; return }
+  if ($script:Blocked -contains 'github.com') { Warn 'article-finder' 'GitHub is blocked on this network; run the setup again on another network to add it'; return }
+  if (-not (Have 'uv')) { Fail 'article-finder' 'uv is not installed, so it cannot be installed'; return }
+  $agents = @('opencode'); if (Has-Part 'claude') { $agents += 'claude' }; if (Has-Part 'codex') { $agents += 'codex' }
+  $before = @(AF-Dirs | Where-Object { Test-Path -LiteralPath $_ })
+  $cfg = Join-Path $env:APPDATA 'article-finder'   # its settings (the email address), made the first time it is used
+  if (-not (Test-Path -LiteralPath $cfg)) { Record-Install 'articles' 'dir' $cfg }
+  $rc = Py @('article-finder', '--agents', ($agents -join ','))
+  foreach ($d in (AF-Dirs)) { if (($before -notcontains $d) -and (Test-Path -LiteralPath $d)) { Record-Install 'articles' 'dir' $d } }
+  if ($rc -eq 0) { Ok 'article-finder' 'installed; ask the AI assistant to find an article by its DOI' }
+  elseif ($rc -eq 3) { Warn 'article-finder' 'a different skill called article-finder is already there; it was left as it is' }
+  else { Fail 'article-finder' "could not be installed; see the lines above and $LogFile" }
 }
 
 # ---------- 5. R packages ------------------------------------------------------
@@ -2029,7 +2081,7 @@ try {
     Choose-Parts
     if (Precheck) {
       Record-Side 'before'
-      Install-Tools; Install-OpenCode; Install-Extras; Use-PlainRLib; Install-RPackages; Fix-Pandoc; Setup-CourseFolder
+      Install-Tools; Install-OpenCode; Install-Extras; Use-PlainRLib; Install-RPackages; Fix-Pandoc; Setup-CourseFolder; Install-ArticleFinder
       if (-not $FromUpdate) { Install-Pack }
       if (-not $DryRun -and -not $FromUpdate) {
         if (-not $Yes) {

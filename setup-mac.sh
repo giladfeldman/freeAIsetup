@@ -350,12 +350,14 @@ setup_network() {
 # ---------- 1. pre-checks ----------------------------------------------------
 # ---------- parts the student chooses (owner request 2026-11-12) ---------------------
 # The AI assistant (OpenCode), Git and uv (which runs the setup's own Python helper) are always installed.
-ALL_PARTS="r rstudio quarto python node vscode web codex claude"
+ALL_PARTS="r rstudio quarto python node vscode web codex claude articles"
 MENU_PARTS="r rstudio quarto python node vscode"   # the numbered list; Enter = all of these (that this computer is offered)
 # Owner request 2026-11-16: these three are each explained and asked on their own, and only a typed yes or no counts
 # (Enter alone does not). Recommended answers: web yes; codex and claude no (they need a ChatGPT or Claude plan).
-ASK_PARTS="web codex claude"
-DEFAULT_PARTS="r rstudio quarto python node vscode web"   # unattended runs (--yes, a new Codespace)
+# article-finder (added 2026-12-19, recommended yes) is asked the same way; a student who answered the first three
+# with an older setup is asked only this one, once (never by an update).
+ASK_PARTS="web codex claude articles"
+DEFAULT_PARTS="r rstudio quarto python node vscode web articles"   # unattended runs (--yes, a new Codespace)
 # The parts of a setup from before the student could choose (no parts.txt). An update never adds a part the student
 # did not choose: VS Code and the three extras (added 2026-11-16) come only when they run the setup themselves.
 LEGACY_PARTS="r rstudio quarto python node"
@@ -379,8 +381,15 @@ part_name() {
     quarto) echo "Quarto (turns an analysis into a report)" ;; python) echo "Python course packages" ;;
     node) echo "Node.js (a few optional AI tools need it)" ;; vscode) echo "VS Code (code editor; OpenCode, Python and R add-ons)" ;;
     web) echo "Website tools (GitHub CLI, Vercel, Neon, Railway)" ;; codex) echo "Codex (OpenAI; for a ChatGPT plan)" ;;
-    claude) echo "Claude Code (Anthropic; for a paid Claude plan)" ;; esac
+    claude) echo "Claude Code (Anthropic; for a paid Claude plan)" ;;
+    articles) echo "article-finder (an AI skill: finds open-access papers)" ;; esac
 }
+# where article-finder's installer puts the skill (Claude Code, Codex, OpenCode); part_gb and step 6b use these
+af_dirs() { printf '%s\n' "$HOME/.claude/skills/article-finder" "$HOME/.agents/skills/article-finder" "$HOME/.config/opencode/skills/article-finder"; }
+af_here() { local d; while IFS= read -r d; do [ -f "$d/.article-finder-install" ] && return 0; done <<EOF_AF
+$(af_dirs)
+EOF_AF
+  return 1; }
 r_current() { # R 4.5 or newer is here (an older R gets a current one next to it)
   local rv; have R || return 1; rv="$(R --version 2>/dev/null | head -1 | sed -n 's/^R version \([0-9]*\.[0-9]*\).*/\1/p')"
   [ -n "$rv" ] && [ "$(printf '%s\n4.5\n' "$rv" | sort -t. -k1,1n -k2,2n | head -1)" = 4.5 ]
@@ -400,6 +409,7 @@ part_gb() {
     web) if is_tool gh && is_tool vercel && is_tool neonctl && is_tool railway; then echo 0; else echo 0.5; fi ;;
     codex) if is_tool codex; then echo 0; else echo 0.5; fi ;;
     claude) if is_tool claude; then echo 0; else echo 0.4; fi ;;
+    articles) if af_here; then echo 0; else echo 0.1; fi ;;   # 1 MB, and its PDF reader via uv
   esac
 }
 estimate_gb() { # disk space this run will use: only the chosen parts that are not on this computer yet
@@ -418,7 +428,7 @@ PARSED=""; BAD_PARTS=""
 parse_parts() { # $1 = text -> PARSED (valid parts, in order) and BAD_PARTS (unknown words)
   local w want="" p; BAD_PARTS=""
   for w in $(printf '%s' "$1" | tr ',;' '  ' | tr 'A-Z' 'a-z'); do
-    case "$w" in all) want="$want $ALL_PARTS" ;; none) ;; r|rstudio|quarto|python|node|vscode|web|codex|claude) want="$want $w" ;; *) BAD_PARTS="$BAD_PARTS $w" ;; esac
+    case "$w" in all) want="$want $ALL_PARTS" ;; none) ;; r|rstudio|quarto|python|node|vscode|web|codex|claude|articles) want="$want $w" ;; *) BAD_PARTS="$BAD_PARTS $w" ;; esac
   done
   case " $want " in *" rstudio "*) case " $want " in *" r "*) ;; *) want="$want r" ;; esac ;; esac   # RStudio needs R
   case " $want " in *" web "*|*" codex "*|*" claude "*) want="$want node" ;; esac   # these come with npm, part of Node.js
@@ -437,26 +447,39 @@ ask_yes_no() { # $1 = question; only a typed yes or no counts, Enter alone asks 
   say "  No answer, so it is not installed. To choose again later: bash setup-mac.sh --choose"; return 1
 }
 EXTRA=""
-ask_extras() { # the three optional extras, each explained and answered with a typed yes or no -> EXTRA
+asked_parts() { [ -f "$STATE_DIR/asked.txt" ] && tr -s ' \t\r\n' '    ' < "$STATE_DIR/asked.txt"; return 0; }   # the extras answered
+new_asks() { without "$ASK_PARTS" "$(asked_parts)"; }   # extras added since the student last answered
+ask_extras() { # the optional extras ($1: which, default all), each explained and answered with a typed yes or no -> EXTRA
+  local only=" ${1:-$ASK_PARTS} "
   EXTRA=""
+  case "$only" in *" web "*)
   say ""; say "--- Optional: publishing your tools as websites  (recommended: yes; about 0.5 GB) ---"
   say "  Installs four free command-line tools that the AI assistant can use for you:"
   say "    GitHub CLI (gh) - keeps your code on GitHub     Vercel - puts your tool online as a website"
   say "    Neon - a database for it                        Railway - a small server, if your tool needs one"
   say "  Each needs its own free account, which you create only when you want to publish something."
   say "  Their free plans need no payment card: never enter a card on any of these sites."
-  ask_yes_no "  Install the website tools?" && EXTRA="$EXTRA web"
+  ask_yes_no "  Install the website tools?" && EXTRA="$EXTRA web" ;; esac
+  case "$only" in *" codex "*)
   say ""; say "--- Optional: Codex, the AI assistant from OpenAI  (recommended: no, unless you have ChatGPT; about 0.5 GB) ---"
   say "  Codex signs in with your ChatGPT account and uses that plan's AI, which is stronger than the free models."
   say "  It is meant for a paid ChatGPT plan (Plus or higher). If you have one, you can ALSO use it inside OpenCode"
   say "  without Codex: in OpenCode type /connect, choose OpenAI, then \"ChatGPT Plus/Pro\"."
   say "  The course itself needs only the free AI. Without a ChatGPT plan, answer no."
-  ask_yes_no "  Install Codex?" && EXTRA="$EXTRA codex"
+  ask_yes_no "  Install Codex?" && EXTRA="$EXTRA codex" ;; esac
+  case "$only" in *" claude "*)
   say ""; say "--- Optional: Claude Code, the AI assistant from Anthropic  (recommended: no, unless you pay for Claude; about 0.4 GB) ---"
   say "  Claude Code signs in with a paid Claude plan (Pro, Max or Ultra); it does not work with the free Claude plan."
   say "  It is the way Anthropic allows a Claude plan to be used for this kind of work: a Claude plan cannot be"
   say "  connected to OpenCode. The course itself needs only the free AI. Without a paid Claude plan, answer no."
-  ask_yes_no "  Install Claude Code?" && EXTRA="$EXTRA claude"
+  ask_yes_no "  Install Claude Code?" && EXTRA="$EXTRA claude" ;; esac
+  case "$only" in *" articles "*)
+  say ""; say "--- Optional: article-finder, an AI skill that finds research articles  (recommended: yes; about 0.1 GB) ---"
+  say "  Ask the AI assistant for an article by its DOI and it downloads a free, legal copy (open access only:"
+  say "  it never gets around a paywall), checks it is the right article, and keeps it in a folder ArticleLibrary."
+  say "  The first time you use it, the AI asks for your email address: Unpaywall, Crossref and OpenAlex (the"
+  say "  services it asks) want one. It is kept only on this computer and sent only to those three services."
+  ask_yes_no "  Install article-finder?" && EXTRA="$EXTRA articles" ;; esac
   return 0
 }
 without() { # $1 minus the words in $2
@@ -468,20 +491,26 @@ load_parts() { # the parts chosen last time; everything when nothing was chosen 
   # must be a typed yes): "all" saved by an older setup meant the parts of that time. The website tools (default yes)
   # stay when an unattended run saved them.
   if [ ! -f "$STATE_DIR/asked.txt" ]; then PARTS="$(without "$PARTS" "codex claude")"; fi
+  # article-finder (added 2026-12-19): an "all" saved by an older setup meant the parts of that time, never this one
+  if [ -f "$STATE_DIR/parts.txt" ] && grep -qw all "$STATE_DIR/parts.txt" && ! case " $(asked_parts) " in *" articles "*) true ;; *) false ;; esac; then
+    PARTS="$(without "$PARTS" articles)"; fi
   only_offered; return 0
 }
 choose_parts() {
   local offer; offer="$(offered_parts)"
   if [ -n "$COMPONENTS" ]; then
     parse_parts "$COMPONENTS"
-    [ -n "$BAD_PARTS" ] && { say "Unknown part: $BAD_PARTS. Use any of: r, rstudio, quarto, python, node, vscode, web, codex, claude, or all, or none."; FINISHED=1; exit 2; }
+    [ -n "$BAD_PARTS" ] && { say "Unknown part: $BAD_PARTS. Use any of: r, rstudio, quarto, python, node, vscode, web, codex, claude, articles, or all, or none."; FINISHED=1; exit 2; }
     PARTS="$PARSED"; save_parts; save_asked
   elif [ -f "$STATE_DIR/parts.txt" ] && [ "$CHOOSE" = 0 ]; then
     load_parts
-    # chosen with a setup from before 2026-11-16: the three newer extras are asked once (never by an update)
-    if [ ! -f "$STATE_DIR/asked.txt" ] && [ "$ASSUME_YES" = 0 ] && [ "$FROM_UPDATE" = 0 ] && [ "$DRY_RUN" = 0 ] && [ -t 0 ]; then
-      say ""; say "This version of the setup offers three more optional parts."
-      ask_extras; parse_parts "$(without "$PARTS" "$ASK_PARTS") $EXTRA"; PARTS="$PARSED"; only_offered; save_parts; save_asked   # the answers decide these three
+    # extras added since the student last answered (all of them for a setup from before 2026-11-16) are asked once,
+    # never by an update
+    local new; new="$(new_asks)"
+    if [ -n "$new" ] && [ "$ASSUME_YES" = 0 ] && [ "$FROM_UPDATE" = 0 ] && [ "$DRY_RUN" = 0 ] && [ -t 0 ]; then
+      if [ "$(echo $new | wc -w | tr -d ' ')" = 1 ]; then say ""; say "This version of the setup offers one more optional part."
+      else say ""; say "This version of the setup offers $(echo $new | wc -w | tr -d ' ') more optional parts."; fi
+      ask_extras "$new"; parse_parts "$(without "$PARTS" "$new") $EXTRA"; PARTS="$PARSED"; only_offered; save_parts; save_asked   # the answers decide only the parts just asked
     fi
   elif [ "$FROM_UPDATE" = 1 ]; then PARTS="$LEGACY_PARTS"   # an update never adds a part (see LEGACY_PARTS)
   elif [ "$ASSUME_YES" = 1 ] || [ ! -t 0 ]; then PARTS="$DEFAULT_PARTS"; only_offered; save_parts   # saved, so a later check and update know them
@@ -505,7 +534,7 @@ choose_parts() {
       break
     done
     ask_extras
-    if [ -n "$EXTRA" ]; then case " $picked " in *" node "*) ;; *) say "  Node.js is installed too: the tools you chose need it." ;; esac; fi
+    if [ -n "$(without "$EXTRA" articles)" ]; then case " $picked " in *" node "*) ;; *) say "  Node.js is installed too: the tools you chose need it." ;; esac; fi
     parse_parts "$picked $EXTRA"; PARTS="$PARSED"
     save_parts; save_asked
   fi
@@ -1088,7 +1117,7 @@ npm_tools() { # $1 = part, $2 = minimum Node.js (major.minor), $3 = name for mes
 }
 install_extras() {
   step "4b/9  Optional: website tools, Codex, Claude Code"
-  local p; for p in $ASK_PARTS; do has_part "$p" || skip "$(part_name "$p")"; done
+  local p; for p in web codex claude; do has_part "$p" || skip "$(part_name "$p")"; done
   if has_part web; then
     # their sign-ins (paths read from each tool's own code, 2026-11-16), recorded only for a tool this setup installs
     # and only when the folder is not there yet, so a student's existing sign-in is never removed
@@ -1158,6 +1187,33 @@ fix_pandoc() { # R needs a working pandoc for reports; if the first one on PATH 
 }
 
 # ---------- 6. course folder + Python environment ----------------------------
+# ---------- 6b. optional: article-finder, an AI skill (added 2026-12-19) ------------------------------------------
+# Downloaded by the course helper from article-finder's public release (pinned version, SHA-256 checked there:
+# lib/course_setup.py AF_VERSION/AF_SHA256) and installed by article-finder's own installer, which copies it into the
+# AI assistants' skill folders and never overwrites a different skill of that name.
+install_article_finder() {
+  step "6b/9  Optional: article-finder (an AI skill that finds open-access articles)"
+  has_part articles || { skip "$(part_name articles)"; return 0; }
+  [ "$DRY_RUN" = 1 ] && { say "  [dry-run] download article-finder (checksum checked) and install it for the AI assistant"; return 0; }
+  case "$BLOCKED" in *" github.com "*) warn "article-finder" "GitHub is blocked on this network; run the setup again on another network to add it"; return 0 ;; esac
+  have uv || { fail "article-finder" "uv is not installed, so it cannot be installed"; return 0; }
+  local agents=opencode before="" d rc cfg="${XDG_CONFIG_HOME:-$HOME/.config}/article-finder"
+  has_part claude && agents="$agents,claude"; has_part codex && agents="$agents,codex"
+  while IFS= read -r d; do [ -e "$d" ] && before="$before|$d|"; done <<EOF_AF
+$(af_dirs)
+EOF_AF
+  [ -e "$cfg" ] || record_install articles dir "$cfg"   # its settings (the email address), made the first time it is used
+  py article-finder --agents "$agents"; rc=$?
+  while IFS= read -r d; do case "$before" in *"|$d|"*) ;; *) [ -e "$d" ] && record_install articles dir "$d" ;; esac; done <<EOF_AF
+$(af_dirs)
+EOF_AF
+  case "$rc" in
+    0) ok "article-finder" "installed; ask the AI assistant to find an article by its DOI" ;;
+    3) warn "article-finder" "a different skill called article-finder is already there; it was left as it is" ;;
+    *) fail "article-finder" "could not be installed; see the lines above and $LOG_FILE" ;;
+  esac
+  return 0
+}
 setup_course_folder() {
   step "6/9  Course folder: $COURSE_DIR"
   [ -d "$KIT_DIR" ] || { fail "Course kit" "folder course-kit is missing next to this script"; return 1; }
@@ -1455,7 +1511,7 @@ case "$MODE" in
          choose_parts
          if precheck && pkg_manager; then
            record_side before
-           install_tools; install_opencode; install_extras; install_r_packages; fix_pandoc; setup_course_folder
+           install_tools; install_opencode; install_extras; install_r_packages; fix_pandoc; setup_course_folder; install_article_finder
            [ "$FROM_UPDATE" = 1 ] || install_pack
            if [ "$DRY_RUN" = 0 ] && [ "$FROM_UPDATE" = 0 ]; then
              if [ "$ASSUME_YES" = 0 ] && [ -t 0 ]; then

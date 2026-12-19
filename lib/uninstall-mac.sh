@@ -7,7 +7,7 @@
 #
 #  Start it with:  bash setup-mac.sh --uninstall     (from the pack folder ~/Library/Application Support/MetaScience/pack)
 #  or:             bash lib/uninstall-mac.sh [--components=rstudio,quarto|all] [--yes [--remove-course]] [--dry-run]   (--parts= is the same)
-#  Parts: rstudio, r, quarto, node, vscode, web, codex, claude, ai (the AI assistant, Git, uv, this pack and the daily update check of older setups), all.
+#  Parts: rstudio, r, quarto, node, vscode, web, codex, claude, articles, ai (the AI assistant, Git, uv, this pack and the daily update check of older setups), all.
 #  Written for bash 3.2 (the macOS default).
 # =============================================================================
 set -u
@@ -31,12 +31,13 @@ LOG_FILE="${TMPDIR:-/tmp}/metascience-uninstall-$(date +%Y%m%d-%H%M%S).log"
 FAKE="${MS_TEST_FAKE_UNINSTALL:-}"     # tests: other programs' uninstallers are only named, never run
 SUDO=""; [ "$(id -u)" != 0 ] && SUDO="sudo"
 TAB="$(printf '\t')"
-GROUPS_ORDER="rstudio r quarto node vscode web codex claude core"
+GROUPS_ORDER="rstudio r quarto node vscode web codex claude articles core"
 group_name() {
   case "$1" in rstudio) echo "RStudio" ;; r) echo "R and the course R packages" ;; quarto) echo "Quarto" ;; node) echo "Node.js" ;;
     vscode) echo "VS Code and the add-ons the setup added to it (OpenCode, Python)" ;;
     web) echo "Website tools (GitHub CLI, Vercel, Neon, Railway) and their sign-ins" ;; codex) echo "Codex and its sign-in" ;;
     claude) echo "Claude Code and its sign-in" ;;
+    articles) echo "article-finder (the AI skill) and its settings (your ArticleLibrary folder of articles is kept)" ;;
     core) echo "The AI assistant and the setup's own tools (OpenCode, Git, uv, this course pack, and the daily update check of older setups)" ;; esac
 }
 FAILED=0
@@ -73,8 +74,8 @@ fi
 CHOSEN=""
 if [ -n "$PARTS_ARG" ]; then
   for w in $(printf '%s' "$PARTS_ARG" | tr ',;' '  ' | tr 'A-Z' 'a-z'); do
-    case "$w" in all) CHOSEN="$CHOSEN $PRESENT" ;; ai|core) CHOSEN="$CHOSEN core" ;; rstudio|r|quarto|node|vscode|web|codex|claude) CHOSEN="$CHOSEN $w" ;; python) ;;
-      *) say "Unknown part: $w. Use any of: rstudio, r, quarto, node, vscode, web, codex, claude, ai, all."; exit 2 ;; esac
+    case "$w" in all) CHOSEN="$CHOSEN $PRESENT" ;; ai|core) CHOSEN="$CHOSEN core" ;; rstudio|r|quarto|node|vscode|web|codex|claude|articles) CHOSEN="$CHOSEN $w" ;; python) ;;
+      *) say "Unknown part: $w. Use any of: rstudio, r, quarto, node, vscode, web, codex, claude, articles, ai, all."; exit 2 ;; esac
   done
 elif [ "$YES" = 1 ]; then say "Say what to remove with --components (for example --components=rstudio,quarto, or --components=all)."; exit 2
 else

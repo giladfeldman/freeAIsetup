@@ -8,7 +8,7 @@
 #  (setup-windows.ps1 runs a copy of this file from the temp folder, because Windows cannot delete the pack folder
 #  while a program runs from it). Options: [-Components rstudio,quarto|all] [-Yes] [-DryRun] [-RemoveCourse]
 #  (-Parts is the same as -Components, in both places: before 2026-11-13 the setup ignored -Parts)
-#  Parts: rstudio, r, quarto, node, vscode, web, codex, claude, ai (the AI assistant, Git, uv, this pack and the daily update check of older setups), all.
+#  Parts: rstudio, r, quarto, node, vscode, web, codex, claude, articles, ai (the AI assistant, Git, uv, this pack and the daily update check of older setups), all.
 # =============================================================================
 param(
   [Alias('Components')][string]$Parts = '',   # what to remove without asking for the list (all = everything except the course folder)
@@ -33,6 +33,7 @@ $Groups = [ordered]@{
   web     = 'Website tools (GitHub CLI, Vercel, Neon, Railway) and their sign-ins'
   codex   = 'Codex and its sign-in'
   claude  = 'Claude Code and its sign-in'
+  articles = 'article-finder (the AI skill) and its settings (your ArticleLibrary folder of articles is kept)'
   core    = 'The AI assistant and the setup''s own tools (OpenCode, Git, uv, this course pack, and the daily update check of older setups)'
 }
 
@@ -122,7 +123,7 @@ if ($Parts) {
     elseif ($w -eq 'ai') { $chosen += 'core' }
     elseif ($Groups.Contains($w)) { $chosen += $w }
     elseif ($w -eq 'python') { }   # the Python course packages live in the course folder (asked separately)
-    else { Say "Unknown part: $w. Use any of: rstudio, r, quarto, node, vscode, web, codex, claude, ai, all."; exit 2 }
+    else { Say "Unknown part: $w. Use any of: rstudio, r, quarto, node, vscode, web, codex, claude, articles, ai, all."; exit 2 }
   }
   $chosen = @($present | Where-Object { $chosen -contains $_ })
 } elseif ($Yes) { Say 'Say what to remove with -Components (for example -Components rstudio,quarto, or -Components all).'; exit 2 }

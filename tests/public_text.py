@@ -23,7 +23,8 @@ PATTERNS = [(re.compile(r"\bLectures/\d\d-"), "a course lecture folder")] + [
     (re.compile(r"Users[\\/]" + re.escape(HOME) + r"(?![\w.-])", re.I), "this computer's home folder"),
     # Git's bash turns a typed "/release" into "C:/Program Files/Git/release" (d-9a7e50); its own programs are fine
     (re.compile(r"Program Files/Git/(?!bin/|usr/|cmd/|mingw)[a-z]"), "a command name turned into a local path"),
-    (re.compile(r"\bcoord\.py\b|deploy-drift-check|hosting-hygiene-check|\.claude/skills"),
+    # (the student's own Claude Code skill folder for article-finder, where the setup installs it, is not private)
+    (re.compile(r"\bcoord\.py\b|deploy-drift-check|hosting-hygiene-check|\.claude/skills(?!/article-finder(?![\w-]))"),
      "the maintainer's private release tooling"),
 ]
 SELF = pathlib.Path(__file__).resolve()
@@ -55,7 +56,10 @@ def main():
     # control: each pattern must fire on a planted example, so a broken pattern cannot pass silently
     planted = ["see Lectures/05-Week/x.md"] + [f"in {d}/x" for d in OUTER] + ["C:\\Users\\" + HOME + "\\x"] + [
         "(src: C:/Program Files/Git/release 2026)", "run coord.py attest"]
-    dead = [what for (rx, what), s in zip(PATTERNS, planted) if not rx.search(s)]
+    # the article-finder exception must not open the rest of .claude/skills
+    dead_extra = [] if PATTERNS[-1][0].search("see .claude/skills/article-finder-qa/SKILL.md") and \
+        PATTERNS[-1][0].search("see .claude/skills/freeaisetup-qa") else ["the private tooling's skills folder"]
+    dead = [what for (rx, what), s in zip(PATTERNS, planted) if not rx.search(s)] + dead_extra
     hits = scan(paths)
     for h in hits:
         print("FAIL", h)
