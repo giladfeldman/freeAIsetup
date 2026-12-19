@@ -53,7 +53,9 @@ ask() { # $1 = label, $2 = request; the free model's answer goes to /out/<label>
   local o="${OUT:-/tmp}/oc-$1.txt"
   ( cd "$COURSE" && timeout 480 opencode run "$2" ) > "$o" 2>&1; local r=$?
   echo "--- $1 (exit $r), last lines:"; tail -c 1200 "$o"; echo
-  if grep -qi "free usage limit\|usage limit reached" "$o"; then return 2; fi
+  # [t]: the pattern must not match this script's own text, which the AI may read (2026-12-20 it did, and a correct
+  # control answer was counted as the free limit)
+  if grep -qiE "free usage limi[t]|usage limi[t] reached" "$o"; then return 2; fi
   [ "$r" = 124 ] && return 3
   return 0
 }
