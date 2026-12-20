@@ -391,7 +391,8 @@ example: *"Get me the PDF of the article with DOI 10.1371/journal.pmed.0020124."
 
 If you said yes to consult, you can ask the AI assistant to have another AI model check its work, for example:
 *"Get a second opinion from the free model on the analysis script you just wrote."* With the free AI, say **the free
-model**: consult then asks one of OpenCode's other free models.
+model**: consult then asks OpenCode's free model. That can be the same model the assistant itself uses: then it is a
+careful re-check of the work, not an independent second opinion. Ask the AI which model answered.
 
 - ✋ **The first time**, the AI shows you exactly what would be sent where (your request and the files it names, to
   the free model's host) and sends nothing until you say yes. Your answer is remembered.

@@ -1208,7 +1208,8 @@ function Ask-Extras([string[]]$only = $AskParts) {   # the optional extras, each
   Say '--- Optional: consult, an AI skill for a second opinion  (recommended: no, unless you want it; about 0.1 GB) ---'
   Say '  Ask the AI assistant to "get a second opinion from the free model" on its work, and consult sends your'
   Say '  request to another AI model and checks that model really read the work before its answer counts.'
-  Say '  With the free AI it asks one of OpenCode''s free models (say "the free model" when you ask). The first'
+  Say '  With the free AI it asks OpenCode''s free model (say "the free model" when you ask). That can be the same'
+  Say '  model the assistant uses, so then it is a careful re-check, not an independent second opinion. The first'
   Say '  time, it shows you exactly what would be sent where, and sends nothing until you say yes.'
   if (Ask-YesNo '  Install consult?') { $want += 'consult' }
   }

@@ -123,7 +123,7 @@ try {
   $null = Run-Setup @('yes', 'n', 'n')
   $o = Get-Content (Join-Path $work 'out.txt') -Raw
   $line = [regex]::Match($o, '(?m)^\s*Installing: .*$').Value
-  Check 'answered the four earlier extras: asked only consult' (($o -match 'offers one more optional part') -and ($o -match 'Install consult') -and ($o -notmatch 'Install article-finder')) "$line"
+  Check 'answered the four earlier extras: asked only consult' (($o -match 'offers one more optional part') -and ($o -match '--- Optional: consult') -and ($o -notmatch '--- Optional: article-finder'))   # the question itself (Read-Host) is not in the output "$line"
   Check 'answered the four earlier extras, yes: consult added, the rest kept' ($line -match 'consult' -and $line -match 'Website tools') "$line"
   Set-Content -LiteralPath (Join-Path $env:MS_STATE_DIR 'asked.txt') -Value 'web codex claude' -Encoding ASCII
   $null = Run-Setup @() @('-Yes')

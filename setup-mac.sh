@@ -493,7 +493,8 @@ ask_extras() { # the optional extras ($1: which, default all), each explained an
   say ""; say "--- Optional: consult, an AI skill for a second opinion  (recommended: no, unless you want it; about 0.1 GB) ---"
   say "  Ask the AI assistant to \"get a second opinion from the free model\" on its work, and consult sends your"
   say "  request to another AI model and checks that model really read the work before its answer counts."
-  say "  With the free AI it asks one of OpenCode's free models (say \"the free model\" when you ask). The first"
+  say "  With the free AI it asks OpenCode's free model (say \"the free model\" when you ask). That can be the same"
+  say "  model the assistant uses, so then it is a careful re-check, not an independent second opinion. The first"
   say "  time, it shows you exactly what would be sent where, and sends nothing until you say yes."
   ask_yes_no "  Install consult?" && EXTRA="$EXTRA consult" ;; esac
   return 0
