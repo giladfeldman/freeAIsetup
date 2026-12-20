@@ -12,7 +12,7 @@ It installs, on Windows, Mac and Linux:
 - optionally (recommended): [article-finder](https://github.com/giladfeldman/article-finder), an AI skill that finds
   legal open-access copies of articles by DOI, checks each file is the right article, and keeps them in a folder
   `ArticleLibrary`; installed for OpenCode (and Claude Code or Codex when chosen) from its public release, version
-  1.1.0, whose download is checked against its published SHA-256 before anything is installed
+  1.1.1, whose download is checked against its published SHA-256 before anything is installed
 - optionally (opt-in): [consult](https://github.com/giladfeldman/consult), an AI skill that gets a second opinion
   from another AI model on the AI's work and checks that model really read it; with the free AI it asks OpenCode's
   free model when the student names it, which can be the same model the assistant uses (then it is a re-check, not

@@ -1027,7 +1027,7 @@ def key_wizard(course: pathlib.Path) -> None:
 # release's SHA256SUMS. A download that does not match is never unpacked or installed. A newer skill comes only with a
 # new version of this pack. Each is installed by its own installer, which copies it into the AI assistants' skill
 # folders and never overwrites a different skill of the same name.
-SKILL_MAX_BYTES = 20 * 1024 * 1024    # article-finder 1.1.0 is 161 KB, consult 1.2.0 425 KB; anything this big is not it
+SKILL_MAX_BYTES = 20 * 1024 * 1024    # article-finder 1.1.1 is 160 KB, consult 1.2.0 425 KB; anything this big is not it
 
 
 class SkillPack:
@@ -1041,7 +1041,7 @@ class SkillPack:
 
 
 # finds legal open-access PDFs of papers by DOI
-AF = SkillPack("article-finder", "1.1.0", "f05b63199c8c5945ca2267fdc9e747fd58e2f09f381e7ef14007e68a691c7551",
+AF = SkillPack("article-finder", "1.1.1", "3415d561144e7a52a277478882bc121fde27129af74f96354b4468d1be85716a",
                "finds open-access articles")
 # asks another AI model for a second opinion, and checks it really read the work
 CONSULT = SkillPack("consult", "1.2.0", "6632a0105695885727f36186cae95a2a3e4c8d6c9119f2924eac563addaeb335",
