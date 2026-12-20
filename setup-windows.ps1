@@ -9,7 +9,7 @@
 #
 #  Start it by double-clicking install-windows.cmd (recommended), or:
 #    powershell -ExecutionPolicy Bypass -File setup-windows.ps1 [-Check] [-Keys] [-Fix] [-DryRun] [-SkipAI]
-#                [-Choose] [-Components r,rstudio,quarto,python,node,vscode,web,codex,claude|all|none] [-Uninstall [-RemoveCourse]]
+#                [-Choose] [-Components r,rstudio,quarto,python,node,vscode,web,codex,claude,articles,consult|all|none] [-Uninstall [-RemoveCourse]]
 #  Written for Windows PowerShell 5.1 (the Windows default).
 # =============================================================================
 param(
@@ -25,7 +25,7 @@ param(
   [switch]$NoAutoUpdate, # accepted and ignored: there is no automatic update check any more (2026-11-24)
   [switch]$FromUpdate, # internal: run by the updater after new files arrived (quiet, no AI check)
   [switch]$Choose,    # ask again which parts to install
-  [Alias('Parts')][string]$Components = '', # the parts to install (or with -Uninstall: to remove), without asking: r,rstudio,quarto,python,node,vscode,web,codex,claude (or all / none)
+  [Alias('Parts')][string]$Components = '', # the parts to install (or with -Uninstall: to remove), without asking: r,rstudio,quarto,python,node,vscode,web,codex,claude,articles,consult (or all / none)
   [switch]$Uninstall, # remove some or all of what this setup installed (lib\uninstall-windows.ps1)
   [switch]$RemoveCourse # with -Uninstall -Yes: also delete the course folder (otherwise the student is asked)
 )
@@ -1065,13 +1065,14 @@ function Install-RDirect {   # the current R from CRAN, for this account only; r
 
 # ---------- parts the student chooses (owner request 2026-11-12) ---------------------
 # The AI assistant (OpenCode), Git and uv (which runs the setup's own Python helper) are always installed.
-$AllParts = @('r', 'rstudio', 'quarto', 'python', 'node', 'vscode', 'web', 'codex', 'claude', 'articles')
+$AllParts = @('r', 'rstudio', 'quarto', 'python', 'node', 'vscode', 'web', 'codex', 'claude', 'articles', 'consult')
 $MenuParts = @('r', 'rstudio', 'quarto', 'python', 'node', 'vscode')   # the numbered list; Enter = all of these
 # Owner request 2026-11-16: these three are each explained and asked on their own, and only a typed yes or no counts
 # (Enter alone does not). Recommended answers: web yes; codex and claude no (they need a ChatGPT or Claude plan).
 # article-finder (added 2026-12-19, recommended yes) is asked the same way; a student who answered the first three
-# with an older setup is asked only this one, once (never by an update).
-$AskParts = @('web', 'codex', 'claude', 'articles')
+# with an older setup is asked only this one, once (never by an update). consult (added 2026-12-20, recommended no:
+# opt-in) is asked the same way, and is never part of an unattended run.
+$AskParts = @('web', 'codex', 'claude', 'articles', 'consult')
 $DefaultParts = @('r', 'rstudio', 'quarto', 'python', 'node', 'vscode', 'web', 'articles')   # unattended runs (-Yes)
 # The parts of a setup from before the student could choose (no parts.txt). An update never adds a part the student
 # did not choose: VS Code and the three extras (added 2026-11-16) come only when they run the setup themselves.
@@ -1092,6 +1093,7 @@ $PartInfo = @{
   codex   = @{ name = 'Codex (OpenAI; for a ChatGPT plan)';       gb = 0.5 }
   claude  = @{ name = 'Claude Code (Anthropic; for a paid Claude plan)'; gb = 0.4 }
   articles = @{ name = 'article-finder (an AI skill: finds open-access papers)'; gb = 0.1 }   # 1 MB, and its PDF reader via uv
+  consult  = @{ name = 'consult (an AI skill: a second opinion from another AI model)'; gb = 0.1 }   # 2 MB; it runs on uv's Python
 }
 # Pinned versions (checked 2026-11-16), installed with npm into a folder of their own per part; the GitHub CLI comes
 # as its official zip. A tool already on this computer is used as it is (never upgraded).
@@ -1130,6 +1132,7 @@ function Part-Gb($p) {   # what a part still needs on this computer: 0 when it i
     'codex'   { if (Is-Tool 'codex') { return 0 } }
     'claude'  { if (Is-Tool 'claude') { return 0 } }
     'articles' { if (@(AF-Dirs | Where-Object { Test-Path -LiteralPath (Join-Path $_ '.article-finder-install') }).Count) { return 0 } }
+    'consult'  { if (@(Consult-Dirs | Where-Object { Test-Path -LiteralPath (Join-Path $_ '.consult-install') }).Count) { return 0 } }
   }
   return $PartInfo[$p].gb
 }
@@ -1200,6 +1203,15 @@ function Ask-Extras([string[]]$only = $AskParts) {   # the optional extras, each
   Say '  services it asks) want one. It is kept only on this computer and sent only to those three services.'
   if (Ask-YesNo '  Install article-finder?') { $want += 'articles' }
   }
+  if ($only -contains 'consult') {
+  Say ''
+  Say '--- Optional: consult, an AI skill for a second opinion  (recommended: no, unless you want it; about 0.1 GB) ---'
+  Say '  Ask the AI assistant to "get a second opinion from the free model" on its work, and consult sends your'
+  Say '  request to another AI model and checks that model really read the work before its answer counts.'
+  Say '  With the free AI it asks one of OpenCode''s free models (say "the free model" when you ask). The first'
+  Say '  time, it shows you exactly what would be sent where, and sends nothing until you say yes.'
+  if (Ask-YesNo '  Install consult?') { $want += 'consult' }
+  }
   return , $want
 }
 function Asked-Parts {   # the extras the student has answered (asked.txt), or none
@@ -1225,8 +1237,11 @@ function Load-Parts {   # the parts chosen last time; when nothing was chosen, w
   # must be a typed yes): "all" saved by an older setup meant the parts of that time. The website tools (default yes)
   # stay when an unattended run saved them.
   if (-not (Test-Path -LiteralPath (Join-Path $StateDir 'asked.txt'))) { $script:Parts = @($script:Parts | Where-Object { $_ -notin 'codex', 'claude' }) }
-  # article-finder (added 2026-12-19): an "all" saved by an older setup meant the parts of that time, never this one
-  if ((Test-Path -LiteralPath $f) -and ("$(Get-Content -LiteralPath $f -Raw)" -match '\ball\b') -and ((Asked-Parts) -notcontains 'articles')) { $script:Parts = @($script:Parts | Where-Object { $_ -ne 'articles' }) }
+  # article-finder (added 2026-12-19) and consult (2026-12-20): an "all" saved by an older setup meant the parts of
+  # that time, never these
+  foreach ($np in 'articles', 'consult') {
+    if ((Test-Path -LiteralPath $f) -and ("$(Get-Content -LiteralPath $f -Raw)" -match '\ball\b') -and ((Asked-Parts) -notcontains $np)) { $script:Parts = @($script:Parts | Where-Object { $_ -ne $np }) }
+  }
   if ($NoGui) { $script:Parts = @($script:Parts | Where-Object { $GuiParts -notcontains $_ }) }
 }
 function Choose-Parts {
@@ -1266,7 +1281,7 @@ function Choose-Parts {
       break
     }
     $extra = Ask-Extras
-    if (@($extra | Where-Object { $_ -ne 'articles' }).Count -and $picked -notcontains 'node') { Say '  Node.js is installed too: the tools you chose need it.' }
+    if (@($extra | Where-Object { $_ -notin 'articles', 'consult' }).Count -and $picked -notcontains 'node') { Say '  Node.js is installed too: the tools you chose need it.' }
     $script:Parts = (Parse-Parts ((@($picked) + @($extra)) -join ' ')).want
     Save-Parts; Save-Asked
   }
@@ -1635,6 +1650,31 @@ function Install-ArticleFinder {
   if ($rc -eq 0) { Ok 'article-finder' 'installed; ask the AI assistant to find an article by its DOI' }
   elseif ($rc -eq 3) { Warn 'article-finder' 'a different skill called article-finder is already there; it was left as it is' }
   else { Fail 'article-finder' "could not be installed; see the lines above and $LogFile" }
+}
+
+# ---------- 6c. optional: consult, an AI skill (added 2026-12-20) ------------------------------------------------
+# The same way as 6b: consult's public release (pinned, SHA-256 checked in lib\course_setup.py CONSULT), installed by
+# consult's own installer. Its settings and consent records go to its own folder, made the first time it is used.
+function Consult-Dirs {   # where consult's installer puts it (Claude Code, Codex, OpenCode)
+  @((Join-Path $env:USERPROFILE '.claude\skills\consult'), (Join-Path $env:USERPROFILE '.agents\skills\consult'),
+    (Join-Path $env:USERPROFILE '.config\opencode\skills\consult'))
+}
+function Install-Consult {
+  Step '6c/9  Optional: consult (an AI skill: a second opinion from another AI model)'
+  if (-not (Has-Part 'consult')) { Skip $PartInfo['consult'].name; return }
+  if ($DryRun) { Say '  [dry-run] download consult (checksum checked) and install it for the AI assistant'; return }
+  if ($script:Blocked -contains 'github.com') { Warn 'consult' 'GitHub is blocked on this network; run the setup again on another network to add it'; return }
+  if (-not (Have 'uv')) { Fail 'consult' 'uv is not installed, so it cannot be installed'; return }
+  $agents = @('opencode'); if (Has-Part 'claude') { $agents += 'claude' }; if (Has-Part 'codex') { $agents += 'codex' }
+  $before = @(Consult-Dirs | Where-Object { Test-Path -LiteralPath $_ })
+  $cfg = Join-Path $env:APPDATA 'consult'   # its settings and consent records, made the first time it is used
+  if (-not (Test-Path -LiteralPath $cfg)) { Record-Install 'consult' 'dir' $cfg }
+  $rc = Py @('consult', '--agents', ($agents -join ','))
+  foreach ($d in (Consult-Dirs)) { if (($before -notcontains $d) -and (Test-Path -LiteralPath $d)) { Record-Install 'consult' 'dir' $d } }
+  if ($rc -eq 0) { Ok 'consult' 'installed; ask the AI assistant for a second opinion from the free model' }
+  elseif ($rc -eq 3) { Warn 'consult' 'a different skill called consult is already there; it was left as it is' }
+  elseif ($rc -eq 4) { Warn 'consult' 'installed, but its installer found no Python 3.9 or newer, which it runs on' }
+  else { Fail 'consult' "could not be installed; see the lines above and $LogFile" }
 }
 
 # ---------- 5. R packages ------------------------------------------------------
@@ -2081,7 +2121,7 @@ try {
     Choose-Parts
     if (Precheck) {
       Record-Side 'before'
-      Install-Tools; Install-OpenCode; Install-Extras; Use-PlainRLib; Install-RPackages; Fix-Pandoc; Setup-CourseFolder; Install-ArticleFinder
+      Install-Tools; Install-OpenCode; Install-Extras; Use-PlainRLib; Install-RPackages; Fix-Pandoc; Setup-CourseFolder; Install-ArticleFinder; Install-Consult
       if (-not $FromUpdate) { Install-Pack }
       if (-not $DryRun -and -not $FromUpdate) {
         if (-not $Yes) {

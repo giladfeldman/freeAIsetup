@@ -13,6 +13,7 @@ subtitle: "Meta-science and open science course — step-by-step guide for stude
 - If you say yes: the **website tools** (GitHub CLI, Vercel, Neon, Railway), so the AI can put a tool you built online
   (Part 6), and, only if you pay for ChatGPT or Claude, **Codex** or **Claude Code** (Part 7).
 - If you say yes: **article-finder**, which lets the AI find free, legal copies of research articles for you (Part 8).
+- If you say yes: **consult**, which lets the AI ask another AI model for a second opinion on its work (Part 9).
 
 The setup takes **20-40 minutes**, most of it waiting. You only need to do something at a few points, marked with a hand: ✋.
 
@@ -61,11 +62,12 @@ You copy **one line** into a window and press Enter. Nothing to download or unzi
    - ✋ **If the window fills with program text** (lines starting with `#` and `$`) and nothing installs: the end of the line, ` | iex`, was missing. Nothing was installed and nothing is broken. Copy the **whole** line again, including ` | iex` at the end, and paste it.
 4. It says *"downloading the setup files"*, then *"downloaded and checked. Starting the setup"*, and shows the steps. Leave the window open.
    - ✋ It asks *"What should the setup install?"* and lists R, RStudio, Quarto, the Python course packages, Node.js and VS Code, each with the space it needs. Press **Enter** to install all of them (recommended). Leave a part out only if your teacher says you will not need it: type the numbers you want (for example `1 3`) and press Enter. The AI assistant is always installed. You are asked only once (to choose again later, see Part 5).
-   - ✋ Then it asks about four **optional extras**, one at a time. Each is explained on screen. For each one, type **yes** or **no** and press Enter (Enter alone does not count):
+   - ✋ Then it asks about five **optional extras**, one at a time. Each is explained on screen. For each one, type **yes** or **no** and press Enter (Enter alone does not count):
      - *Publishing your tools as websites*: the free website tools (Part 6). Recommended: **yes**.
      - *Codex*: only if you have a ChatGPT plan (Part 7). Otherwise: **no**.
      - *Claude Code*: only if you pay for Claude (Part 7). Otherwise: **no**.
      - *article-finder*: lets the AI find research articles for you (Part 8). Recommended: **yes**.
+     - *consult*: a second opinion from another AI model (Part 9). Recommended: **no**, unless you want it.
    - ✋ **If it says *"Smart App Control is ON"*:** this Windows protection blocks parts of R and Python that the course needs. Windows Security opens by itself. Click **Smart App Control settings**, choose **Off**, confirm (Windows asks for the computer's administrator password; on a laptop owned by your employer or school, ask its IT), then go back to the PowerShell window and press **Enter**. Your normal virus protection stays on. Windows may not let you switch it back on later without a reset; if you do not want that, type **Q** and ask your teacher about the browser-only option.
    - ✋ Windows may ask *"Do you want to allow this app to make changes to your device?"* If you know your computer's admin password, click **Yes**. If you do not, click **No**: the setup then installs that tool just for your account.
 5. ✋ Near the end it asks *"Connect a free OpenRouter account as a backup for the AI?"* Type **y** and press Enter (or **n** to do it later, Part 3). Press Enter again at *"connect now?"*. A browser page opens: sign in with Google or GitHub and press **Allow**. The setup receives the key by itself; nothing to copy. At *"other free services too?"* press Enter (no).
@@ -82,11 +84,12 @@ You copy **one line** into a window and press Enter. Nothing to download or unzi
 3. Click in the Terminal window, paste with **⌘ + V**, and press **Enter**.
    - ✋ **If the window fills with program text** and nothing installs: the end of the line, ` | bash`, was missing. Nothing was installed. Copy the **whole** line again, including ` | bash`, and paste it.
 4. ✋ It asks *"What should the setup install?"* and lists R, RStudio, Quarto, the Python course packages, Node.js and VS Code, each with the space it needs. Press **Enter** to install all of them (recommended). Leave a part out only if your teacher says you will not need it: type the numbers you want (for example `1 3`) and press Enter. The AI assistant is always installed. You are asked only once (to choose again later, see Part 5).
-   - ✋ Then it asks about four **optional extras**, one at a time. Each is explained on screen. For each one, type **yes** or **no** and press Enter (Enter alone does not count):
+   - ✋ Then it asks about five **optional extras**, one at a time. Each is explained on screen. For each one, type **yes** or **no** and press Enter (Enter alone does not count):
      - *Publishing your tools as websites*: the free website tools (Part 6). Recommended: **yes**.
      - *Codex*: only if you have a ChatGPT plan (Part 7). Otherwise: **no**.
      - *Claude Code*: only if you pay for Claude (Part 7). Otherwise: **no**.
      - *article-finder*: lets the AI find research articles for you (Part 8). Recommended: **yes**.
+     - *consult*: a second opinion from another AI model (Part 9). Recommended: **no**, unless you want it.
    - ✋ When asked for a **Password**, type your Mac login password and press Enter. **Nothing appears while you type**, which is normal.
 5. ✋ If a window asks to install *"command line developer tools"*, click **Install**, then **Agree**. This alone can take 10–40 minutes; the setup continues by itself afterwards. If the screen goes dark or locks meanwhile, log in again: the setup keeps running underneath.
    - ✋ If macOS asks whether *"Terminal"* may access your **Downloads** folder, click **Allow**.
@@ -300,7 +303,7 @@ Leaving a part out here does not remove it; the setup just stops installing and 
 - **Mac:** in Terminal, paste: `bash "$HOME/Library/Application Support/MetaScience/pack/setup-mac.sh" --uninstall`
 
 It lists what the setup itself installed (for example RStudio, R and the course R packages, Quarto, Node.js, VS Code
-and its add-ons, the website tools, Codex, Claude Code, article-finder, and the AI assistant with its tools). Type the numbers of what to remove, or **A** for all of it, and confirm with **y**.
+and its add-ons, the website tools, Codex, Claude Code, article-finder, consult, and the AI assistant with its tools). Type the numbers of what to remove, or **A** for all of it, and confirm with **y**.
 
 - It removes only what the setup installed. Programs that were on your laptop before the setup are not listed and
   are never touched.
@@ -384,6 +387,19 @@ example: *"Get me the PDF of the article with DOI 10.1371/journal.pmed.0020124."
   home folder. If it is a preprint (an earlier version), the AI says so.
 - Removing article-finder (Part 5) keeps your ArticleLibrary folder.
 
+# Part 9 — Optional: a second opinion with consult
+
+If you said yes to consult, you can ask the AI assistant to have another AI model check its work, for example:
+*"Get a second opinion from the free model on the analysis script you just wrote."* With the free AI, say **the free
+model**: consult then asks one of OpenCode's other free models.
+
+- ✋ **The first time**, the AI shows you exactly what would be sent where (your request and the files it names, to
+  the free model's host) and sends nothing until you say yes. Your answer is remembered.
+- consult counts an answer only if the other model proves it read the work. It reports what the other model found,
+  and also when it could not run.
+- A second opinion is a claim to check, not a fact: AI models are often wrong in both directions.
+- Free models are busy at times; then consult says the model could not run. Try again later.
+
 # Privacy rules
 
 **What the setup sends to the teacher, and nothing else:**
@@ -406,6 +422,9 @@ Both kinds of message are stored only in the EU (a Cloudflare store restricted t
 
 **article-finder (if you chose it)** sends nothing to the teacher. When you ask for an article, it sends the
 article's DOI to the open-access services it asks, and your email address only to Unpaywall, Crossref and OpenAlex.
+
+**consult (if you chose it)** sends nothing to the teacher. When you ask for a second opinion, it sends your request
+and the files it names to the other AI model (with the free AI: the free model's host), only after you said yes once.
 
 **What you type into the AI:**
 
