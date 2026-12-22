@@ -80,7 +80,15 @@ def main() -> int:
              {"action": "provider.use", "resource": "openrouter", "effect": "deny"} in cfg.get("policies", [])),
             ("our free-only provider lists free models only (OpenCode 2)", bool(ours) and all(m.endswith(":free") for m in ours)),
         ]
-        listed = cs.list_models(cs.catalog_id("openrouter"), course)
+        ours_id = cs.catalog_id("openrouter")
+        if cs.oc_major() >= 2:   # one running server, asked until its list is finished (settled_list.py says why)
+            sys.path.insert(0, str(ROOT / "tests" / "course-setup"))
+            from settled_list import settled_models
+            listed = [m for m in settled_models(shutil.which("opencode"), course, dict(os.environ),
+                                                lambda ms: any(m.startswith(ours_id + "/") for m in ms))
+                      if m.startswith(ours_id + "/")]
+        else:
+            listed = cs.list_models(ours_id, course)
         checks.append(("OpenCode shows OpenRouter models in the course folder", bool(listed)))
         checks.append(("every OpenRouter model shown there is a free one", bool(listed) and all(m.endswith(":free") for m in listed)))
         bad = 0
