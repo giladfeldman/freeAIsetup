@@ -91,7 +91,7 @@ try {
     if ($records.Count) { Set-Content -LiteralPath (Join-Path $c 'state\installed.tsv') -Value ($records | ForEach-Object { $_.Replace('<c>', $c) }) -Encoding UTF8 }
     $s = Join-Path $c 'step.ps1'
     Set-Content -LiteralPath $s -Encoding UTF8 -Value @"
-`$ErrorActionPreference = 'Continue'
+`$ErrorActionPreference = 'Continue'; `$ProgressPreference = 'SilentlyContinue'   # as setup-windows.ps1 sets it: the progress bar slows real downloads in PowerShell 5.1
 `$env:USERPROFILE = '$c\profile'; `$env:LOCALAPPDATA = '$c\local'; `$env:TEMP = '$c\temp'
 `$env:Path = '$up' + ';' + `$env:SystemRoot + '\System32;' + `$env:SystemRoot + '\System32\WindowsPowerShell\v1.0'
 `$StateDir = '$c\state'; `$LogFile = '$c\setup.log'; `$DryRun = `$false; `$NoGui = `$$([bool]$NoGui); `$script:Failed = 0
