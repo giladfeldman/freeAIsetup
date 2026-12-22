@@ -13,7 +13,7 @@
 #          bash setup-mac.sh --fix      start the AI setup helper on the last setup log
 #          bash setup-mac.sh --dry-run  show what would be done, change nothing
 #          bash setup-mac.sh --choose   ask again which parts to install
-#          bash setup-mac.sh --components=r,rstudio,quarto,python,node,vscode,web,codex,claude   (or all / none) the parts, without asking
+#          bash setup-mac.sh --components=r,rstudio,quarto,python,node,vscode,web,codex,claude,articles,vibe   (or all / none) the parts, without asking
 #          bash setup-mac.sh --uninstall   remove some or all of what this setup installed
 #                                          (with --yes --remove-course: the course folder too)
 #          bash setup-mac.sh --help
@@ -184,6 +184,7 @@ tool_id() { case "$1" in
   node) echo '^v[0-9]+[.][0-9]+' ;; gh) echo '^gh version [0-9]' ;; codex) echo '^codex-cli [0-9]' ;;
   vercel) echo '^Vercel CLI [0-9]' ;; neonctl) echo '^[0-9]+[.][0-9]+[.][0-9]+$' ;; railway) echo '^railway(-cli)? [0-9]' ;;
   claude) echo '^[0-9]+[.][0-9]+[.][0-9]+ [(]Claude Code[)]' ;;
+  vibe) echo '(^|[^[:alnum:]_])vibe([.]exe)? [0-9]+[.][0-9]+[.][0-9]+$' ;;   # older ones put their Python and folder first
   uv) echo '^uv [0-9]' ;; quarto) echo '^[0-9]+[.][0-9]+[.][0-9]+$' ;; esac; }
 is_tool() { # $1 = command: on PATH and answers --version as that tool (any of its first 5 lines)
   have "$1" || return 1
@@ -350,13 +351,14 @@ setup_network() {
 # ---------- 1. pre-checks ----------------------------------------------------
 # ---------- parts the student chooses (owner request 2026-11-12) ---------------------
 # The AI assistant (OpenCode), Git and uv (which runs the setup's own Python helper) are always installed.
-ALL_PARTS="r rstudio quarto python node vscode web codex claude articles"
+ALL_PARTS="r rstudio quarto python node vscode web codex claude articles vibe"
 MENU_PARTS="r rstudio quarto python node vscode"   # the numbered list; Enter = all of these (that this computer is offered)
 # Owner request 2026-11-16: these three are each explained and asked on their own, and only a typed yes or no counts
 # (Enter alone does not). Recommended answers: web yes; codex and claude no (they need a ChatGPT or Claude plan).
 # article-finder (added 2026-12-19, recommended yes) is asked the same way; a student who answered the first three
-# with an older setup is asked only this one, once (never by an update).
-ASK_PARTS="web codex claude articles"
+# with an older setup is asked only this one, once (never by an update). Mistral Vibe (added 2026-12-23, recommended no:
+# a backup for students whose free AI runs out) is asked the same way, and is never part of an unattended run.
+ASK_PARTS="web codex claude articles vibe"
 DEFAULT_PARTS="r rstudio quarto python node vscode web articles"   # unattended runs (--yes, a new Codespace)
 # The parts of a setup from before the student could choose (no parts.txt). An update never adds a part the student
 # did not choose: VS Code and the three extras (added 2026-11-16) come only when they run the setup themselves.
@@ -371,6 +373,9 @@ only_offered() { # $PARTS without the parts this computer is not offered
 # Pinned versions (checked 2026-11-16). npm installs each part into a folder of its own; the GitHub CLI is its official
 # archive, SHA-256 checked. A tool already on this computer is used as it is (never upgraded).
 WEB_PKGS="vercel@65.16.0:vercel neonctl@9.5.1:neonctl @railway/cli@5.74.1:railway"
+# Mistral Vibe comes from PyPI with uv, into uv's own tools folder. The date keeps the packages it needs at what was there
+# that day (3.2.7 is from 2026-12-18). A Python mirror may not know upload dates: then only the version is pinned.
+VIBE_PKG="mistral-vibe==3.2.7"; VIBE_CUTOFF="2026-12-20"
 CODEX_PKG="@openai/codex@0.169.0:codex"
 CLAUDE_PKG="@anthropic-ai/claude-code@2.1.325:claude"
 GH_VERSION="2.104.0"
@@ -382,7 +387,8 @@ part_name() {
     node) echo "Node.js (a few optional AI tools need it)" ;; vscode) echo "VS Code (code editor; OpenCode, Python and R add-ons)" ;;
     web) echo "Website tools (GitHub CLI, Vercel, Neon, Railway)" ;; codex) echo "Codex (OpenAI; for a ChatGPT plan)" ;;
     claude) echo "Claude Code (Anthropic; for a paid Claude plan)" ;;
-    articles) echo "article-finder (an AI skill: finds open-access papers)" ;; esac
+    articles) echo "article-finder (an AI skill: finds open-access papers)" ;;
+    vibe) echo "Mistral Vibe (a backup AI assistant with its own free allowance)" ;; esac
 }
 # where article-finder's installer puts the skill (Claude Code, Codex, OpenCode); part_gb and step 6b use these
 af_dirs() { printf '%s\n' "$HOME/.claude/skills/article-finder" "$HOME/.agents/skills/article-finder" "$HOME/.config/opencode/skills/article-finder"; }
@@ -410,6 +416,7 @@ part_gb() {
     codex) if is_tool codex; then echo 0; else echo 0.5; fi ;;
     claude) if is_tool claude; then echo 0; else echo 0.4; fi ;;
     articles) if af_here; then echo 0; else echo 0.1; fi ;;   # 1 MB, and its PDF reader via uv
+    vibe) if is_tool vibe; then echo 0; else echo 0.3; fi ;;   # 276 MB on Windows, 2026-12-23
   esac
 }
 estimate_gb() { # disk space this run will use: only the chosen parts that are not on this computer yet
@@ -428,7 +435,7 @@ PARSED=""; BAD_PARTS=""
 parse_parts() { # $1 = text -> PARSED (valid parts, in order) and BAD_PARTS (unknown words)
   local w want="" p; BAD_PARTS=""
   for w in $(printf '%s' "$1" | tr ',;' '  ' | tr 'A-Z' 'a-z'); do
-    case "$w" in all) want="$want $ALL_PARTS" ;; none) ;; r|rstudio|quarto|python|node|vscode|web|codex|claude|articles) want="$want $w" ;; *) BAD_PARTS="$BAD_PARTS $w" ;; esac
+    case "$w" in all) want="$want $ALL_PARTS" ;; none) ;; r|rstudio|quarto|python|node|vscode|web|codex|claude|articles|vibe) want="$want $w" ;; *) BAD_PARTS="$BAD_PARTS $w" ;; esac
   done
   case " $want " in *" rstudio "*) case " $want " in *" r "*) ;; *) want="$want r" ;; esac ;; esac   # RStudio needs R
   case " $want " in *" web "*|*" codex "*|*" claude "*) want="$want node" ;; esac   # these come with npm, part of Node.js
@@ -480,6 +487,14 @@ ask_extras() { # the optional extras ($1: which, default all), each explained an
   say "  The first time you use it, the AI asks for your email address: Unpaywall, Crossref and OpenAlex (the"
   say "  services it asks) want one. It is kept only on this computer and sent only to those three services."
   ask_yes_no "  Install article-finder?" && EXTRA="$EXTRA articles" ;; esac
+  case "$only" in *" vibe "*)
+  say ""; say "--- Optional: Mistral Vibe, a backup AI assistant  (recommended: no, unless your free AI often runs out; about 0.3 GB) ---"
+  say "  A separate AI assistant from Mistral, a French company, with its own free monthly allowance: something to"
+  say "  go on with when OpenCode's free models have run out. It needs a free Mistral account (you sign in in the"
+  say "  browser the first time you type vibe). Mistral trains its AI on what free users send, unless you turn that"
+  say "  off: do that first (Part 9 of the student guide shows how). When the allowance is used up it stops until"
+  say "  next month and offers paid use: say no, and never enter a payment card."
+  ask_yes_no "  Install Mistral Vibe?" && EXTRA="$EXTRA vibe" ;; esac
   return 0
 }
 without() { # $1 minus the words in $2
@@ -490,17 +505,19 @@ load_parts() { # the parts chosen last time; everything when nothing was chosen 
   # Until the student has answered the extras questions, a saved list never brings Codex or Claude Code (their answer
   # must be a typed yes): "all" saved by an older setup meant the parts of that time. The website tools (default yes)
   # stay when an unattended run saved them.
-  if [ ! -f "$STATE_DIR/asked.txt" ]; then PARTS="$(without "$PARTS" "codex claude")"; fi
-  # article-finder (added 2026-12-19): an "all" saved by an older setup meant the parts of that time, never this one
-  if [ -f "$STATE_DIR/parts.txt" ] && grep -qw all "$STATE_DIR/parts.txt" && ! case " $(asked_parts) " in *" articles "*) true ;; *) false ;; esac; then
-    PARTS="$(without "$PARTS" articles)"; fi
+  if [ ! -f "$STATE_DIR/asked.txt" ]; then PARTS="$(without "$PARTS" "codex claude vibe")"; fi
+  # article-finder (added 2026-12-19) and Mistral Vibe (2026-12-23): an "all" saved by an older setup meant the parts of
+  # that time, never these
+  local np; for np in articles vibe; do
+    if [ -f "$STATE_DIR/parts.txt" ] && grep -qw all "$STATE_DIR/parts.txt" && ! case " $(asked_parts) " in *" $np "*) true ;; *) false ;; esac; then
+      PARTS="$(without "$PARTS" "$np")"; fi; done
   only_offered; return 0
 }
 choose_parts() {
   local offer; offer="$(offered_parts)"
   if [ -n "$COMPONENTS" ]; then
     parse_parts "$COMPONENTS"
-    [ -n "$BAD_PARTS" ] && { say "Unknown part: $BAD_PARTS. Use any of: r, rstudio, quarto, python, node, vscode, web, codex, claude, articles, or all, or none."; FINISHED=1; exit 2; }
+    [ -n "$BAD_PARTS" ] && { say "Unknown part: $BAD_PARTS. Use any of: r, rstudio, quarto, python, node, vscode, web, codex, claude, articles, vibe, or all, or none."; FINISHED=1; exit 2; }
     PARTS="$PARSED"; save_parts; save_asked
   elif [ -f "$STATE_DIR/parts.txt" ] && [ "$CHOOSE" = 0 ]; then
     load_parts
@@ -534,7 +551,7 @@ choose_parts() {
       break
     done
     ask_extras
-    if [ -n "$(without "$EXTRA" articles)" ]; then case " $picked " in *" node "*) ;; *) say "  Node.js is installed too: the tools you chose need it." ;; esac; fi
+    if [ -n "$(without "$EXTRA" "articles vibe")" ]; then case " $picked " in *" node "*) ;; *) say "  Node.js is installed too: the tools you chose need it." ;; esac; fi
     parse_parts "$picked $EXTRA"; PARTS="$PARSED"
     save_parts; save_asked
   fi
@@ -1115,9 +1132,33 @@ npm_tools() { # $1 = part, $2 = minimum Node.js (major.minor), $3 = name for mes
   done
   rm -rf "$cache"
 }
+install_vibe() { # Mistral Vibe with uv; one already on this computer is kept as it is
+  if is_tool vibe; then ok "Mistral Vibe" "already installed"; return 0; fi
+  if have vibe; then not_tool vibe "Mistral Vibe"; return 0; fi
+  if [ "$DRY_RUN" = 1 ]; then say "  [dry-run] uv tool install --python 3.12 --exclude-newer $VIBE_CUTOFF $VIBE_PKG"; return 0; fi
+  have uv || { fail "Mistral Vibe" "uv is not installed, so it cannot be installed"; return 0; }
+  local tools bin made="" t p code TAB=$'\t'
+  tools="$(uv tool dir 2>/dev/null)"; bin="$(uv tool dir --bin 2>/dev/null)"
+  if [ -z "$tools" ] || [ -z "$bin" ]; then fail "Mistral Vibe" "uv did not say where it keeps its tools; see $LOG_FILE"; return 0; fi
+  # what it brings: its folder, its commands, and its sign-in and settings (made the first time it is used)
+  [ -e "$tools/mistral-vibe" ] || made="dir$TAB$tools/mistral-vibe"
+  for t in vibe vibe-acp vibe-app-server; do { [ -e "$bin/$t" ] || [ -L "$bin/$t" ]; } || made="$made
+file$TAB$bin/$t"; done
+  [ -e "$HOME/.vibe" ] || record_install vibe dir "$HOME/.vibe"
+  run uv tool install --python 3.12 --exclude-newer "$VIBE_CUTOFF" "$VIBE_PKG"; code=$?
+  if [ "$code" != 0 ]; then echo "uv tool install with the date limit: exit $code; once more with the version only" >> "$LOG_FILE"
+    run uv tool install --python 3.12 "$VIBE_PKG"; code=$?; fi
+  while IFS="$TAB" read -r t p; do [ -n "$p" ] && [ -e "$p" ] && record_install vibe "$t" "$p"; done <<EOF_VB
+$made
+EOF_VB
+  [ "$code" = 0 ] || { fail "Mistral Vibe" "uv could not install it; see $LOG_FILE"; return 0; }
+  add_path "$bin" vibe
+  if is_tool vibe; then ok "Mistral Vibe" "installed"; else fail "Mistral Vibe" "installed, but 'vibe' does not start; see $LOG_FILE"; fi
+  return 0
+}
 install_extras() {
-  step "4b/9  Optional: website tools, Codex, Claude Code"
-  local p; for p in web codex claude; do has_part "$p" || skip "$(part_name "$p")"; done
+  step "4b/9  Optional: website tools, Codex, Claude Code, Mistral Vibe"
+  local p; for p in web codex claude vibe; do has_part "$p" || skip "$(part_name "$p")"; done
   if has_part web; then
     # their sign-ins (paths read from each tool's own code, 2026-11-16), recorded only for a tool this setup installs
     # and only when the folder is not there yet, so a student's existing sign-in is never removed
@@ -1141,9 +1182,11 @@ install_extras() {
     fi
     npm_tools claude 22.0 "Claude Code" "$CLAUDE_PKG"
   fi
+  has_part vibe && install_vibe
   has_part web && say "  Website tools: nothing to sign in to now. When you want to publish, follow Part 6 of the student guide."
   has_part codex && say "  Codex: type codex in a terminal, choose \"Sign in with ChatGPT\", and sign in in the browser."
   has_part claude && say "  Claude Code: type claude in a terminal and sign in with your Claude account in the browser."
+  has_part vibe && say "  Mistral Vibe: turn off training on your data first (Part 9 of the student guide), then type vibe in a terminal."
   return 0
 }
 

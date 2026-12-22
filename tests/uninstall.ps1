@@ -52,6 +52,47 @@ try {
   $null = Run-Un @('-Parts', 'r', '-Yes')
   Check 'saved all, R removed: each other part kept, R and RStudio gone' ((Get-Content (Join-Path $state 'parts.txt') -Raw).Trim() -eq 'quarto python node vscode web codex claude') (Get-Content (Join-Path $state 'parts.txt') -Raw)
 
+  # 1c. Mistral Vibe (added 2026-12-23): signed out before its folders go; a sign-in from before the setup is left alone;
+  #     it goes with the AI part (it runs on uv's Python); a sign-out that fails is said and stops nothing
+  function Vibe-State([switch]$NoOld) {
+    Make-State; New-Item -ItemType Directory -Force -Path (D 'vt\mistral-vibe'), (D 'vb'), (D 'vh\.vibe') | Out-Null; Set-Content -LiteralPath (D 'vb\vibe.exe') -Value 'x'
+    $r = @("vibe`tdir`t$(D 'vt\mistral-vibe')", "vibe`tfile`t$(D 'vb\vibe.exe')"); if (-not $NoOld) { $r += "vibe`tdir`t$(D 'vh\.vibe')" }
+    Add-Content -LiteralPath (Join-Path $state 'installed.tsv') -Value $r -Encoding UTF8
+  }
+  Vibe-State; $code = Run-Un @('-Parts', 'vibe', '-Yes'); $log = LogOf
+  Check 'vibe: signed out, then its folder, command and sign-in go' ($code -eq 0 -and $log -match 'would run: .*vb\\vibe\.exe logout' -and (Out) -match 'signed out' -and -not ((Test-Path (D 'vt\mistral-vibe')) -or (Test-Path (D 'vb\vibe.exe')) -or (Test-Path (D 'vh\.vibe')))) "exit $code $(Out)"
+  Check 'vibe: the other parts stay, the record no longer lists it' ((Test-Path (D 'quarto')) -and (Test-Path (D 'uv.exe')) -and -not ((Rec) -match '^vibe'))
+  Vibe-State -NoOld; $code = Run-Un @('-Parts', 'vibe', '-Yes')
+  Check 'vibe, a sign-in from before the setup: not signed out, its folder kept' ($code -eq 0 -and (LogOf) -notmatch 'logout' -and (Test-Path (D 'vh\.vibe')) -and -not (Test-Path (D 'vb\vibe.exe'))) "exit $code $(Out)"
+  $env:MS_TEST_FAKE_EXIT = 'logout=1'; Vibe-State; $code = Run-Un @('-Parts', 'vibe', '-Yes'); Remove-Item Env:\MS_TEST_FAKE_EXIT
+  Check 'vibe, the sign-out fails: said, with where to delete it, and the rest is removed' ($code -eq 0 -and (Out) -match 'could not sign out by itself' -and -not (Test-Path (D 'vb\vibe.exe'))) "exit $code $(Out)"
+  Vibe-State; $code = Run-Un @('-Parts', 'ai', '-Yes')
+  Check 'the AI part removed: Mistral Vibe goes too, and it is said' ($code -eq 0 -and (Out) -match 'Mistral Vibe is removed too' -and -not (Test-Path (D 'vt\mistral-vibe'))) "exit $code $(Out)"
+  Vibe-State; $code = Run-Un @('-Parts', 'quarto', '-Yes')
+  Check 'another part removed: Mistral Vibe stays' ($code -eq 0 -and (Test-Path (D 'vb\vibe.exe')) -and (Out) -notmatch 'Mistral Vibe') "exit $code $(Out)"
+
+  # 1d. what Install-Vibe records (2026-12-23, first real run: a one-element list of lists was flattened, so its main
+  #     folder was not recorded and 260 MB stayed after the uninstall). uv is a stand-in that makes the same files.
+  function Vibe-Records([string[]]$Before) {
+    Make-State; $vtools = D 'uvt'; $vbin = D 'uvb'; $vhome = D 'uvh'; New-Item -ItemType Directory -Force -Path $vtools, $vbin, $vhome | Out-Null
+    foreach ($b in $Before) { New-Item -ItemType Directory -Force -Path (D $b) | Out-Null }
+    $tk = $null; $er = $null; $a = [Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'setup-windows.ps1'), [ref]$tk, [ref]$er)
+    $src = @($a.FindAll({ param($x) $x -is [Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq 'Install-Vibe' }, $true))[0].Extent.Text
+    $oldHome = $env:USERPROFILE
+    try { $env:USERPROFILE = $vhome
+      & { $DryRun = $false; $VibePkg = 'x'; $VibeCutoff = 'x'; $LogFile = D 'v.log'; $standIn = @{ on = $false }; $rec = New-Object System.Collections.ArrayList
+          function Have($c) { $c -eq 'uv' }; function Is-Tool($c) { $standIn.on }; function Ok { }; function Fail { }; function Log { }; function Add-UserPath { }
+          function uv { if ($args -contains '--bin') { $vbin } else { $vtools } }
+          function Run-Native { New-Item -ItemType Directory -Force -Path (Join-Path $vtools 'mistral-vibe') | Out-Null; foreach ($n in 'vibe', 'vibe-acp', 'vibe-app-server') { Set-Content -LiteralPath (Join-Path $vbin "$n.exe") -Value 'x' }; $standIn.on = $true; 0 }
+          function Record-Install($part, $kind, $target) { [void]$rec.Add("$part $kind $(Split-Path -Leaf $target)") }
+          . ([scriptblock]::Create($src)); Install-Vibe; ($rec | Sort-Object) -join ', ' }
+    } finally { $env:USERPROFILE = $oldHome }
+  }
+  $o = Vibe-Records @()
+  Check 'Install-Vibe records its folder, three commands and its settings' ($o -eq 'vibe dir .vibe, vibe dir mistral-vibe, vibe file vibe.exe, vibe file vibe-acp.exe, vibe file vibe-app-server.exe') $o
+  $o = Vibe-Records @('uvh\.vibe', 'uvt\mistral-vibe')
+  Check 'Install-Vibe never records what was there before' ($o -eq 'vibe file vibe.exe, vibe file vibe-acp.exe, vibe file vibe-app-server.exe') $o
+
   # 2. everything, no questions: all recorded things go, the course folder and what was here before stay
   Make-State
   $code = Run-Un @('-Parts', 'all', '-Yes')

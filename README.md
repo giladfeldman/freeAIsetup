@@ -13,18 +13,21 @@ It installs, on Windows, Mac and Linux:
   legal open-access copies of articles by DOI, checks each file is the right article, and keeps them in a folder
   `ArticleLibrary`; installed for OpenCode (and Claude Code or Codex when chosen) from its public release, version
   1.1.1, whose download is checked against its published SHA-256 before anything is installed
+- optionally (recommended no): [Mistral Vibe](https://github.com/mistralai/mistral-vibe), Mistral's own AI assistant for
+  the terminal, as a backup for students whose free AI in OpenCode runs out; version 3.2.7, installed with uv
 
 The setup never upgrades or removes software you already have, with two exceptions: a VS Code add-on the course uses that is older than the tested version is updated, and OpenCode itself is brought up to the course minimum (2.4.2) and then updates itself (OpenCode's own `"update": "auto"` setting), because OpenCode's server stops serving the free models to older versions (OpenCode 1.x lost them in November 2026). The setup never changes security settings.
 (Next to an R older than 4.5, which the course packages no longer support, it installs the current R (on
 Windows for the student's account only) and keeps the old one. On a Mac the new R becomes the one that starts; the old one stays
 in the R framework and can still be chosen.)
 The AI assistant is always installed; R, RStudio, Quarto, the Python course packages, Node.js and VS Code are optional (the
-setup asks once, and installs all of them when you press Enter). Then it explains four more optional parts and asks
+setup asks once, and installs all of them when you press Enter). Then it explains five more optional parts and asks
 about each one, accepting only a typed yes or no: the website tools (recommended yes), Codex and Claude Code
-(recommended no, unless the student already has a ChatGPT or paid Claude plan), and article-finder (recommended yes).
-Unattended runs (`-Yes`, a new Codespace) install the website tools and article-finder, not Codex or Claude Code.
-A student who answered the first three with an earlier version is asked about article-finder once, the next time
-they run the setup themselves (an update never adds it). The course check asks article-finder for one open-access
+(recommended no, unless the student already has a ChatGPT or paid Claude plan), article-finder (recommended yes), and
+Mistral Vibe (recommended no, unless the student's free AI often runs out).
+Unattended runs (`-Yes`, a new Codespace) install the website tools and article-finder, not Codex, Claude Code or
+Mistral Vibe. A student who answered the earlier questions with an earlier version is asked once about the parts added since, the next time
+they run the setup themselves (an update never adds them). The course check asks article-finder for one open-access
 article; until the student has given it an email address, the check only confirms that it runs.
 
 ## Students who installed before 30 November 2026
@@ -115,7 +118,7 @@ scheduled task, no background check, no program that starts with the computer.
 
 - **Parts:** the setup asks once which optional parts to install and remembers the answer. To choose again:
   `install-windows.cmd -Choose` (Windows) or `bash setup-mac.sh --choose` (Mac). Without asking:
-  `-Components r,quarto` (`-Parts` works too) / `--components=r,quarto` (`--parts=` works too) (any of `r`, `rstudio`, `quarto`, `python`, `node`, `vscode`, `web`, `codex`, `claude`, `articles` (article-finder), `all`, `none`).
+  `-Components r,quarto` (`-Parts` works too) / `--components=r,quarto` (`--parts=` works too) (any of `r`, `rstudio`, `quarto`, `python`, `node`, `vscode`, `web`, `codex`, `claude`, `articles` (article-finder), `vibe` (Mistral Vibe), `all`, `none`).
 - **VS Code** (on Windows and Mac, chosen by default): the code editor, with OpenCode's own add-on (a button at the
   top right of an open file starts OpenCode in a terminal next to the code, with the same free models), Microsoft's
   Python add-on and, when R is chosen, the R add-on (with the R package `languageserver` it needs). A VS Code that is
@@ -134,7 +137,9 @@ scheduled task, no background check, no program that starts with the computer.
   course folder is kept unless the student types DELETE; with `-Uninstall -Yes -RemoveCourse` (Windows) or
   `--uninstall --yes --remove-course` (Mac) it is deleted too, without asking. A folder the setup created and added
   to the PATH is removed once it is empty; the sign-in folders of the website tools, Codex and Claude Code are
-  removed only when the setup installed that tool and the folder did not exist before. The two lines the setup adds to
+  removed only when the setup installed that tool and the folder did not exist before (Mistral Vibe is signed out first,
+  because it can keep its sign-in in the computer's password store; it is also removed whenever the AI assistant is,
+  because it runs on uv's Python). The two lines the setup adds to
   R's `.Renviron` so that R uses Quarto's pandoc are taken out once Quarto's folder is gone (a `.metascience-backup`
   copy of the file is kept). On a Mac the setup also records the folders its own steps make (the AI keys folder
   `~/.config/metascience`, `~/.local/state/metascience`, and matplotlib's and uv's folders when this setup made them)
@@ -181,7 +186,10 @@ OpenRouter, OpenCode is limited to the `:free` models (OpenCode 2: its own `open
 Hobby, Neon Free, Railway's trial and Free plan), which pause at their limits. Codex and Claude Code are only for
 students who already pay for ChatGPT or Claude; nobody needs them, and the setup recommends no. A Claude plan is used
 only in Anthropic's own Claude Code: Anthropic does not allow other tools to offer Claude plan sign-in without its
-approval, and OpenCode removed its earlier Claude sign-in in March 2026.
+approval, and OpenCode removed its earlier Claude sign-in in March 2026. Mistral Vibe has a free monthly allowance; when it
+is used up it stops until the next month and offers paid use (pay-as-you-go), which the setup and the guide tell students
+to refuse. Measured on one free account in December 2026: about 400 small coding tasks a month. Mistral publishes no
+number and can change it.
 
 ## Privacy
 
@@ -216,6 +224,9 @@ the article's DOI to the open-access services it asks (Unpaywall, OpenAlex, Cros
 others listed in its README), and your email address to Unpaywall, Crossref and OpenAlex only, which ask for a contact
 address. The address is kept only on your computer, in article-finder's settings (removed with it by the uninstall);
 the setup never sends it anywhere. The course check sends one request for one open-access test article.
+
+**Mistral Vibe (optional)** sends what you type, and the files it reads, to Mistral. On a free account Mistral trains its
+models on that unless you switch it off (admin.mistral.ai > Manage > Vibe > Privacy); the guide says to do that first.
 
 The free AI models may use what you type to train their models. **Never paste identifiable participant data
 or anything confidential into them.**

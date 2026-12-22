@@ -9,7 +9,7 @@
 #
 #  Start it by double-clicking install-windows.cmd (recommended), or:
 #    powershell -ExecutionPolicy Bypass -File setup-windows.ps1 [-Check] [-Keys] [-Fix] [-DryRun] [-SkipAI]
-#                [-Choose] [-Components r,rstudio,quarto,python,node,vscode,web,codex,claude|all|none] [-Uninstall [-RemoveCourse]]
+#                [-Choose] [-Components r,rstudio,quarto,python,node,vscode,web,codex,claude,articles,vibe|all|none] [-Uninstall [-RemoveCourse]]
 #  Written for Windows PowerShell 5.1 (the Windows default).
 # =============================================================================
 param(
@@ -25,7 +25,7 @@ param(
   [switch]$NoAutoUpdate, # accepted and ignored: there is no automatic update check any more (2026-11-24)
   [switch]$FromUpdate, # internal: run by the updater after new files arrived (quiet, no AI check)
   [switch]$Choose,    # ask again which parts to install
-  [Alias('Parts')][string]$Components = '', # the parts to install (or with -Uninstall: to remove), without asking: r,rstudio,quarto,python,node,vscode,web,codex,claude (or all / none)
+  [Alias('Parts')][string]$Components = '', # the parts to install (or with -Uninstall: to remove), without asking: r,rstudio,quarto,python,node,vscode,web,codex,claude,articles,vibe (or all / none)
   [switch]$Uninstall, # remove some or all of what this setup installed (lib\uninstall-windows.ps1)
   [switch]$RemoveCourse # with -Uninstall -Yes: also delete the course folder (otherwise the student is asked)
 )
@@ -472,7 +472,8 @@ function Is-VSCodeCli($p) {   # true when $p is VS Code's own code command (its 
 # What each tool answers to --version (read from each tool, 2026-12-03). A command name alone can belong to another
 # program (VS Code's "code" was taken by another editor, d-b3f7bf); these are checked by their answer (d-adf45b).
 $ToolIds = @{ node = '^v\d+\.\d+'; gh = '^gh version \d'; codex = '^codex-cli \d'; vercel = '^Vercel CLI \d'
-              neonctl = '^\d+\.\d+\.\d+$'; railway = '^railway(-cli)? \d'; claude = '^\d+\.\d+\.\d+ \(Claude Code\)' }
+              neonctl = '^\d+\.\d+\.\d+$'; railway = '^railway(-cli)? \d'; claude = '^\d+\.\d+\.\d+ \(Claude Code\)'
+              vibe = '\bvibe(\.exe)? \d+\.\d+\.\d+$' }   # older ones put their Python and folder first
 function Is-Tool($n) {   # $n is on PATH and answers --version as that tool (any of its first 5 lines)
   if (-not (Have $n)) { return $false }
   if (-not $ToolIds.ContainsKey($n)) { return $true }
@@ -1065,13 +1066,14 @@ function Install-RDirect {   # the current R from CRAN, for this account only; r
 
 # ---------- parts the student chooses (owner request 2026-11-12) ---------------------
 # The AI assistant (OpenCode), Git and uv (which runs the setup's own Python helper) are always installed.
-$AllParts = @('r', 'rstudio', 'quarto', 'python', 'node', 'vscode', 'web', 'codex', 'claude', 'articles')
+$AllParts = @('r', 'rstudio', 'quarto', 'python', 'node', 'vscode', 'web', 'codex', 'claude', 'articles', 'vibe')
 $MenuParts = @('r', 'rstudio', 'quarto', 'python', 'node', 'vscode')   # the numbered list; Enter = all of these
 # Owner request 2026-11-16: these three are each explained and asked on their own, and only a typed yes or no counts
 # (Enter alone does not). Recommended answers: web yes; codex and claude no (they need a ChatGPT or Claude plan).
 # article-finder (added 2026-12-19, recommended yes) is asked the same way; a student who answered the first three
-# with an older setup is asked only this one, once (never by an update).
-$AskParts = @('web', 'codex', 'claude', 'articles')
+# with an older setup is asked only this one, once (never by an update). Mistral Vibe (added 2026-12-23, recommended no:
+# a backup for students whose free AI runs out) is asked the same way, and is never part of an unattended run.
+$AskParts = @('web', 'codex', 'claude', 'articles', 'vibe')
 $DefaultParts = @('r', 'rstudio', 'quarto', 'python', 'node', 'vscode', 'web', 'articles')   # unattended runs (-Yes)
 # The parts of a setup from before the student could choose (no parts.txt). An update never adds a part the student
 # did not choose: VS Code and the three extras (added 2026-11-16) come only when they run the setup themselves.
@@ -1092,6 +1094,7 @@ $PartInfo = @{
   codex   = @{ name = 'Codex (OpenAI; for a ChatGPT plan)';       gb = 0.5 }
   claude  = @{ name = 'Claude Code (Anthropic; for a paid Claude plan)'; gb = 0.4 }
   articles = @{ name = 'article-finder (an AI skill: finds open-access papers)'; gb = 0.1 }   # 1 MB, and its PDF reader via uv
+  vibe     = @{ name = 'Mistral Vibe (a backup AI assistant with its own free allowance)'; gb = 0.3 }   # 276 MB, measured 2026-12-23
 }
 # Pinned versions (checked 2026-11-16), installed with npm into a folder of their own per part; the GitHub CLI comes
 # as its official zip. A tool already on this computer is used as it is (never upgraded).
@@ -1101,6 +1104,9 @@ $WebTools = @(
   @{ pkg = '@railway/cli@5.74.1';  cmd = 'railway'; name = 'Railway CLI (small servers)'; github = $true }   # its installer downloads from GitHub
 )
 $GhVersion = '2.104.0'
+# Mistral Vibe comes from PyPI with uv, into uv's own tools folder. The date keeps the packages it needs at what was there
+# that day (3.2.7 is from 2026-12-18). A Python mirror may not know upload dates: then only the version is pinned.
+$VibePkg = 'mistral-vibe==3.2.7'; $VibeCutoff = '2026-12-20'
 $CodexPkg  = '@openai/codex@0.169.0'
 $ClaudePkg = '@anthropic-ai/claude-code@2.1.325'
 $script:Parts = $DefaultParts
@@ -1129,6 +1135,7 @@ function Part-Gb($p) {   # what a part still needs on this computer: 0 when it i
     'web'     { if ((Is-Tool 'gh') -and -not @($WebTools | Where-Object { -not (Is-Tool $_.cmd) }).Count) { return 0 } }   # by their answer (d-d6c02f)
     'codex'   { if (Is-Tool 'codex') { return 0 } }
     'claude'  { if (Is-Tool 'claude') { return 0 } }
+    'vibe'    { if (Is-Tool 'vibe') { return 0 } }
     'articles' { if (@(AF-Dirs | Where-Object { Test-Path -LiteralPath (Join-Path $_ '.article-finder-install') }).Count) { return 0 } }
   }
   return $PartInfo[$p].gb
@@ -1200,6 +1207,16 @@ function Ask-Extras([string[]]$only = $AskParts) {   # the optional extras, each
   Say '  services it asks) want one. It is kept only on this computer and sent only to those three services.'
   if (Ask-YesNo '  Install article-finder?') { $want += 'articles' }
   }
+  if ($only -contains 'vibe') {
+  Say ''
+  Say '--- Optional: Mistral Vibe, a backup AI assistant  (recommended: no, unless your free AI often runs out; about 0.3 GB) ---'
+  Say '  A separate AI assistant from Mistral, a French company, with its own free monthly allowance: something to'
+  Say '  go on with when OpenCode''s free models have run out. It needs a free Mistral account (you sign in in the'
+  Say '  browser the first time you type vibe). Mistral trains its AI on what free users send, unless you turn that'
+  Say '  off: do that first (Part 9 of the student guide shows how). When the allowance is used up it stops until'
+  Say '  next month and offers paid use: say no, and never enter a payment card.'
+  if (Ask-YesNo '  Install Mistral Vibe?') { $want += 'vibe' }
+  }
   return , $want
 }
 function Asked-Parts {   # the extras the student has answered (asked.txt), or none
@@ -1224,9 +1241,12 @@ function Load-Parts {   # the parts chosen last time; when nothing was chosen, w
   # Until the student has answered the extras questions, a saved list never brings Codex or Claude Code (their answer
   # must be a typed yes): "all" saved by an older setup meant the parts of that time. The website tools (default yes)
   # stay when an unattended run saved them.
-  if (-not (Test-Path -LiteralPath (Join-Path $StateDir 'asked.txt'))) { $script:Parts = @($script:Parts | Where-Object { $_ -notin 'codex', 'claude' }) }
-  # article-finder (added 2026-12-19): an "all" saved by an older setup meant the parts of that time, never this one
-  if ((Test-Path -LiteralPath $f) -and ("$(Get-Content -LiteralPath $f -Raw)" -match '\ball\b') -and ((Asked-Parts) -notcontains 'articles')) { $script:Parts = @($script:Parts | Where-Object { $_ -ne 'articles' }) }
+  if (-not (Test-Path -LiteralPath (Join-Path $StateDir 'asked.txt'))) { $script:Parts = @($script:Parts | Where-Object { $_ -notin 'codex', 'claude', 'vibe' }) }
+  # article-finder (added 2026-12-19) and Mistral Vibe (2026-12-23): an "all" saved by an older setup meant the parts of
+  # that time, never these
+  foreach ($np in 'articles', 'vibe') {
+    if ((Test-Path -LiteralPath $f) -and ("$(Get-Content -LiteralPath $f -Raw)" -match '\ball\b') -and ((Asked-Parts) -notcontains $np)) { $script:Parts = @($script:Parts | Where-Object { $_ -ne $np }) }
+  }
   if ($NoGui) { $script:Parts = @($script:Parts | Where-Object { $GuiParts -notcontains $_ }) }
 }
 function Choose-Parts {
@@ -1266,7 +1286,7 @@ function Choose-Parts {
       break
     }
     $extra = Ask-Extras
-    if (@($extra | Where-Object { $_ -ne 'articles' }).Count -and $picked -notcontains 'node') { Say '  Node.js is installed too: the tools you chose need it.' }
+    if (@($extra | Where-Object { $_ -notin 'articles', 'vibe' }).Count -and $picked -notcontains 'node') { Say '  Node.js is installed too: the tools you chose need it.' }
     $script:Parts = (Parse-Parts ((@($picked) + @($extra)) -join ' ')).want
     Save-Parts; Save-Asked
   }
@@ -1585,9 +1605,29 @@ function Install-NpmTools($part, $tools, $minNode) {   # $tools: @{ pkg; cmd; na
     } else { Fail $t.name "npm could not install it; see $LogFile" }
   }
 }
+function Install-Vibe {   # Mistral Vibe with uv; one already on this computer is kept as it is
+  if (Is-Tool 'vibe') { Ok 'Mistral Vibe' 'already installed'; return }
+  if (Have 'vibe') { Not-Tool 'vibe' 'Mistral Vibe'; return }
+  if ($DryRun) { Say "  [dry-run] uv tool install --python 3.12 --exclude-newer $VibeCutoff $VibePkg"; return }
+  if (-not (Have 'uv')) { Fail 'Mistral Vibe' 'uv is not installed, so it cannot be installed'; return }
+  $tools = "$((& uv tool dir) 2>$null | Select-Object -First 1)".Trim(); $bin = "$((& uv tool dir --bin) 2>$null | Select-Object -First 1)".Trim()
+  if (-not $tools -or -not $bin) { Fail 'Mistral Vibe' "uv did not say where it keeps its tools; see $LogFile"; return }
+  # what it brings: its folder, its commands, and its sign-in and settings (made the first time it is used)
+  $made = @(, @('dir', (Join-Path $tools 'mistral-vibe'))) + @('vibe', 'vibe-acp', 'vibe-app-server' | ForEach-Object { , @('file', (Join-Path $bin "$_.exe")) })
+  $made = @($made | Where-Object { -not (Test-Path -LiteralPath $_[1]) })
+  $home2 = Join-Path $env:USERPROFILE '.vibe'
+  if (-not (Test-Path -LiteralPath $home2)) { Record-Install 'vibe' 'dir' $home2 }
+  $code = Run-Native 'uv' @('tool', 'install', '--python', '3.12', '--exclude-newer', $VibeCutoff, $VibePkg) 1800
+  if ($code -ne 0) { Log "uv tool install with the date limit: exit $code; once more with the version only"
+                     $code = Run-Native 'uv' @('tool', 'install', '--python', '3.12', $VibePkg) 1800 }
+  foreach ($m in $made) { if (Test-Path -LiteralPath $m[1]) { Record-Install 'vibe' $m[0] $m[1] } }
+  if ($code -ne 0) { Fail 'Mistral Vibe' "uv could not install it; see $LogFile"; return }
+  Add-UserPath $bin 'vibe'
+  if (Is-Tool 'vibe') { Ok 'Mistral Vibe' 'installed' } else { Fail 'Mistral Vibe' "installed, but 'vibe' does not start; see $LogFile" }
+}
 function Install-Extras {
-  Step '4b/9  Optional: website tools, Codex, Claude Code'
-  foreach ($p in 'web', 'codex', 'claude') { if (-not (Has-Part $p)) { Skip $PartInfo[$p].name } }
+  Step '4b/9  Optional: website tools, Codex, Claude Code, Mistral Vibe'
+  foreach ($p in 'web', 'codex', 'claude', 'vibe') { if (-not (Has-Part $p)) { Skip $PartInfo[$p].name } }
   if (Has-Part 'web') {
     # their sign-ins (paths read from each tool's own code, 2026-11-16), recorded only for a tool this setup installs
     # and only when the folder is not there yet, so a student's existing sign-in is never removed
@@ -1607,9 +1647,11 @@ function Install-Extras {
     }
     Install-NpmTools 'claude' @(@{ pkg = $ClaudePkg; cmd = 'claude'; name = 'Claude Code' }) '22.0.0'
   }
+  if (Has-Part 'vibe') { Install-Vibe }
   if (Has-Part 'web')    { Say '  Website tools: nothing to sign in to now. When you want to publish, follow Part 6 of the student guide.' }
   if (Has-Part 'codex')  { Say '  Codex: type codex in a terminal, choose "Sign in with ChatGPT", and sign in in the browser.' }
   if (Has-Part 'claude') { Say '  Claude Code: type claude in a terminal and sign in with your Claude account in the browser.' }
+  if (Has-Part 'vibe')   { Say '  Mistral Vibe: turn off training on your data first (Part 9 of the student guide), then type vibe in a terminal.' }
 }
 
 # ---------- 6b. optional: article-finder, an AI skill (added 2026-12-19) ------------------------------------------

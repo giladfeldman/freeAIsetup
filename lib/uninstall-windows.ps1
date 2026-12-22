@@ -8,7 +8,7 @@
 #  (setup-windows.ps1 runs a copy of this file from the temp folder, because Windows cannot delete the pack folder
 #  while a program runs from it). Options: [-Components rstudio,quarto|all] [-Yes] [-DryRun] [-RemoveCourse]
 #  (-Parts is the same as -Components, in both places: before 2026-11-13 the setup ignored -Parts)
-#  Parts: rstudio, r, quarto, node, vscode, web, codex, claude, articles, ai (the AI assistant, Git, uv, this pack and the daily update check of older setups), all.
+#  Parts: rstudio, r, quarto, node, vscode, web, codex, claude, articles, vibe, ai (the AI assistant, Git, uv, this pack and the daily update check of older setups), all.
 # =============================================================================
 param(
   [Alias('Components')][string]$Parts = '',   # what to remove without asking for the list (all = everything except the course folder)
@@ -34,6 +34,7 @@ $Groups = [ordered]@{
   codex   = 'Codex and its sign-in'
   claude  = 'Claude Code and its sign-in'
   articles = 'article-finder (the AI skill) and its settings (your ArticleLibrary folder of articles is kept)'
+  vibe     = 'Mistral Vibe and its settings'
   core    = 'The AI assistant and the setup''s own tools (OpenCode, Git, uv, this course pack, and the daily update check of older setups)'
 }
 
@@ -123,7 +124,7 @@ if ($Parts) {
     elseif ($w -eq 'ai') { $chosen += 'core' }
     elseif ($Groups.Contains($w)) { $chosen += $w }
     elseif ($w -eq 'python') { }   # the Python course packages live in the course folder (asked separately)
-    else { Say "Unknown part: $w. Use any of: rstudio, r, quarto, node, vscode, web, codex, claude, articles, ai, all."; exit 2 }
+    else { Say "Unknown part: $w. Use any of: rstudio, r, quarto, node, vscode, web, codex, claude, articles, vibe, ai, all."; exit 2 }
   }
   $chosen = @($present | Where-Object { $chosen -contains $_ })
 } elseif ($Yes) { Say 'Say what to remove with -Components (for example -Components rstudio,quarto, or -Components all).'; exit 2 }
@@ -156,6 +157,10 @@ if ($course.Count -and (Test-Path -LiteralPath $course[0].target)) {
   }
 }
 if (-not $chosen.Count -and -not $delCourse) { Say 'Nothing was removed.'; exit 0 }
+# Mistral Vibe runs on the Python that uv keeps, which goes with the AI part (uvdata): left behind it would not start
+if ($chosen -contains 'core' -and $present -contains 'vibe' -and $chosen -notcontains 'vibe') {
+  $chosen = @($present | Where-Object { $_ -eq 'vibe' -or $chosen -contains $_ }); Say ''; Say 'Mistral Vibe is removed too: it runs on the Python that goes with the AI assistant.'
+}
 # The course pack holds this uninstall. If other parts the setup installed stay on this computer, the pack and its
 # daily update stay too, so the student can come back and remove those parts later.
 $keepPack = ($chosen -contains 'core') -and [bool]@($present | Where-Object { $_ -ne 'core' -and $chosen -notcontains $_ }).Count
@@ -178,6 +183,15 @@ $todo = @($items | Where-Object { $_.kind -eq 'task' -or ($chosen -contains $_.p
 if ($delCourse) { $todo += $course[0] }
 $done = @()
 Say ''
+# Mistral Vibe can keep its sign-in in Windows' own password store, outside its folders: its own command signs out, first
+# (it needs its Python). Only when the setup found no sign-in folder before it: otherwise the sign-in is the student's own.
+$vb = @($todo | Where-Object { $_.part -eq 'vibe' -and $_.kind -eq 'file' -and $_.target -like '*\vibe.exe' -and (Test-Path -LiteralPath $_.target) } | Select-Object -First 1)
+$vbHome = @($todo | Where-Object { $_.part -eq 'vibe' -and $_.kind -eq 'dir' -and $_.target -like '*\.vibe' -and (Test-Path -LiteralPath $_.target) })
+if ($vb.Count -and $vbHome.Count) {
+  if ($DryRun) { Say '  [dry-run] sign out of Mistral Vibe' }
+  elseif ((Run-Exe $vb[0].target @('logout') 120) -eq 0) { Ok 'Mistral Vibe' 'signed out' }
+  else { Say "  Mistral Vibe could not sign out by itself. Its sign-in may stay in Windows' Credential Manager (entries named ai.mistral.vibe); you can delete them there." }
+}
 $pk = @($todo | Where-Object { $_.kind -eq 'rpkg' })
 if ($pk.Count) {
   $names = ($pk | ForEach-Object { "'$($_.target)'" }) -join ','

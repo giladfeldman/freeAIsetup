@@ -7,7 +7,7 @@
 #
 #  Start it with:  bash setup-mac.sh --uninstall     (from the pack folder ~/Library/Application Support/MetaScience/pack)
 #  or:             bash lib/uninstall-mac.sh [--components=rstudio,quarto|all] [--yes [--remove-course]] [--dry-run]   (--parts= is the same)
-#  Parts: rstudio, r, quarto, node, vscode, web, codex, claude, articles, ai (the AI assistant, Git, uv, this pack and the daily update check of older setups), all.
+#  Parts: rstudio, r, quarto, node, vscode, web, codex, claude, articles, vibe, ai (the AI assistant, Git, uv, this pack and the daily update check of older setups), all.
 #  Written for bash 3.2 (the macOS default).
 # =============================================================================
 set -u
@@ -31,13 +31,14 @@ LOG_FILE="${TMPDIR:-/tmp}/metascience-uninstall-$(date +%Y%m%d-%H%M%S).log"
 FAKE="${MS_TEST_FAKE_UNINSTALL:-}"     # tests: other programs' uninstallers are only named, never run
 SUDO=""; [ "$(id -u)" != 0 ] && SUDO="sudo"
 TAB="$(printf '\t')"
-GROUPS_ORDER="rstudio r quarto node vscode web codex claude articles core"
+GROUPS_ORDER="rstudio r quarto node vscode web codex claude articles vibe core"
 group_name() {
   case "$1" in rstudio) echo "RStudio" ;; r) echo "R and the course R packages" ;; quarto) echo "Quarto" ;; node) echo "Node.js" ;;
     vscode) echo "VS Code and the add-ons the setup added to it (OpenCode, Python)" ;;
     web) echo "Website tools (GitHub CLI, Vercel, Neon, Railway) and their sign-ins" ;; codex) echo "Codex and its sign-in" ;;
     claude) echo "Claude Code and its sign-in" ;;
     articles) echo "article-finder (the AI skill) and its settings (your ArticleLibrary folder of articles is kept)" ;;
+    vibe) echo "Mistral Vibe and its settings" ;;
     core) echo "The AI assistant and the setup's own tools (OpenCode, Git, uv, this course pack, and the daily update check of older setups)" ;; esac
 }
 FAILED=0
@@ -74,8 +75,8 @@ fi
 CHOSEN=""
 if [ -n "$PARTS_ARG" ]; then
   for w in $(printf '%s' "$PARTS_ARG" | tr ',;' '  ' | tr 'A-Z' 'a-z'); do
-    case "$w" in all) CHOSEN="$CHOSEN $PRESENT" ;; ai|core) CHOSEN="$CHOSEN core" ;; rstudio|r|quarto|node|vscode|web|codex|claude|articles) CHOSEN="$CHOSEN $w" ;; python) ;;
-      *) say "Unknown part: $w. Use any of: rstudio, r, quarto, node, vscode, web, codex, claude, articles, ai, all."; exit 2 ;; esac
+    case "$w" in all) CHOSEN="$CHOSEN $PRESENT" ;; ai|core) CHOSEN="$CHOSEN core" ;; rstudio|r|quarto|node|vscode|web|codex|claude|articles|vibe) CHOSEN="$CHOSEN $w" ;; python) ;;
+      *) say "Unknown part: $w. Use any of: rstudio, r, quarto, node, vscode, web, codex, claude, articles, vibe, ai, all."; exit 2 ;; esac
   done
 elif [ "$YES" = 1 ]; then say "Say what to remove with --components (for example --components=rstudio,quarto, or --components=all)."; exit 2
 else
@@ -104,6 +105,9 @@ if [ -n "$COURSE" ] && [ -d "$COURSE" ]; then
   fi
 fi
 if [ -z "$CHOSEN" ] && [ "$REMOVE_COURSE_NOW" = 0 ]; then say "Nothing was removed."; exit 0; fi
+# Mistral Vibe runs on the Python that uv keeps, which goes with the AI part (uvdata): left behind it would not start
+case " $CHOSEN " in *" core "*) case " $PRESENT " in *" vibe "*) case " $CHOSEN " in *" vibe "*) ;; *)
+  CHOSEN="$CHOSEN vibe"; say ""; say "Mistral Vibe is removed too: it runs on the Python that goes with the AI assistant." ;; esac ;; esac ;; esac
 # The course pack holds this uninstall. If other parts the setup installed stay on this computer, the pack stays
 # too, so the student can come back and remove those parts later.
 KEEP_PACK=0
@@ -138,6 +142,23 @@ DONE=""   # lines of the record that are gone now
 done_item() { DONE="$DONE
 $1$TAB$2$TAB$3"; }
 say ""
+# Mistral Vibe can keep its sign-in in the computer's own password store, outside its folders: its own command signs
+# out, first (it needs its Python). Only when the setup found no sign-in folder before it: otherwise the sign-in is the
+# student's own. macOS has no "timeout" command, so a sign-out that does not answer is stopped here after 2 minutes.
+vb="$(printf '%s\n' "$TODO" | awk -F'\t' '$1 == "vibe" && $2 == "file" && $3 ~ /\/vibe$/ {print $3; exit}')"
+vbhome="$(printf '%s\n' "$TODO" | awk -F'\t' '$1 == "vibe" && $2 == "dir" && $3 ~ /\/[.]vibe$/ {print $3; exit}')"
+if [ -n "$vb" ] && [ -x "$vb" ] && [ -n "$vbhome" ] && [ -d "$vbhome" ]; then
+  if [ "$DRY_RUN" = 1 ]; then say "  [dry-run] sign out of Mistral Vibe"
+  else
+    echo "\$ $vb logout" >> "$LOG_FILE"; n=0
+    if [ -n "$FAKE" ]; then echo "would run: $vb logout" >> "$LOG_FILE"; true & vbpid=$!
+    else "$vb" logout < /dev/null >> "$LOG_FILE" 2>&1 & vbpid=$!; fi
+    while kill -0 "$vbpid" 2>/dev/null && [ "$n" -lt 120 ]; do sleep 1; n=$((n+1)); done
+    kill "$vbpid" 2>/dev/null
+    if wait "$vbpid" 2>/dev/null; then ok "Mistral Vibe" "signed out"
+    else say "  Mistral Vibe could not sign out by itself. Its sign-in may stay in your computer's password store (on a Mac: Keychain Access, entries named ai.mistral.vibe); you can delete them there."; fi
+  fi
+fi
 rp="$(printf '%s\n' "$TODO" | awk -F'\t' '$2 == "rpkg" {printf "%s'\''%s'\''", (n++ ? "," : ""), $3}')"
 if [ -n "$rp" ]; then
   np="$(printf '%s\n' "$TODO" | awk -F'\t' '$2 == "rpkg"' | wc -l | tr -d ' ')"

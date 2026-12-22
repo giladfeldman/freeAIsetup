@@ -14,7 +14,7 @@ for _ in $(seq 60); do python3 -c "import socket,sys;socket.create_connection(('
 export MS_LOG_URL="http://127.0.0.1:$PORT" METASCIENCE_DIR=/tmp/MetaScience
 unset MS_NO_COUNT   # results go to the local stand-in above; the cases that need the switch set it themselves
 export MS_TEST_NO_JOBS=1   # (the setup's own guard for this computer's scheduler; Docker has none anyway)
-export MS_STATE_DIR=/tmp/ms-state; mkdir -p "$MS_STATE_DIR"; echo all > "$MS_STATE_DIR/parts.txt"; echo "web codex claude articles" > "$MS_STATE_DIR/asked.txt"   # no parts or extras questions
+export MS_STATE_DIR=/tmp/ms-state; mkdir -p "$MS_STATE_DIR"; echo all > "$MS_STATE_DIR/parts.txt"; echo "web codex claude articles vibe" > "$MS_STATE_DIR/asked.txt"   # no parts or extras questions
 pass=0; failn=0
 check() { if eval "$2"; then echo "PASS $1"; pass=$((pass+1)); else echo "FAIL $1"; failn=$((failn+1)); fi; }
 uploads() { grep -c '"path": "/upload' "$REC"; }
