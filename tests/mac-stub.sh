@@ -39,7 +39,7 @@ case "$*" in "install --cask r") printf "#!/bin/bash\necho Rscript \"\$*\" >> /t
  "install --cask visual-studio-code") cp /tmp/code-fake '"$STUB"'/code;; esac; exit 0'
 mk ditto 'mkdir -p "$4/OpenCode.app"'
 mk open 'exit 0'
-OC_CURL='case " $* " in *" -w "*) echo 200; exit 0;; esac; for a in "$@"; do case "$prev" in -o) out="$a";; esac; prev="$a"; done; [ -n "${out:-}" ] && { case "$out" in *.zip) (cd /tmp && rm -rf zz && mkdir zz && printf "#!/bin/bash\necho opencode v2.4.2\n" > zz/opencode && chmod +x zz/opencode && python3 -c "import zipfile,sys;z=zipfile.ZipFile(sys.argv[1],\"w\");z.write(\"zz/opencode\",\"opencode\")" "$out");; *) : > "$out";; esac; }; exit 0'
+OC_CURL='case " $* " in *" -w "*) echo 200; exit 0;; esac; for a in "$@"; do case "$prev" in -o) out="$a";; esac; prev="$a"; done; [ -n "${out:-}" ] && { case "$out" in *.zip) (cd /tmp && rm -rf zz && mkdir zz && printf "#!/bin/bash\necho opencode v2.6.6\n" > zz/opencode && chmod +x zz/opencode && python3 -c "import zipfile,sys;z=zipfile.ZipFile(sys.argv[1],\"w\");z.write(\"zz/opencode\",\"opencode\")" "$out");; *) : > "$out";; esac; }; exit 0'
 mk curl "$OC_CURL"
 mk unzip 'python3 -c "import zipfile,sys,os;z=zipfile.ZipFile(sys.argv[1]);z.extractall(sys.argv[2]);[os.chmod(os.path.join(sys.argv[2],n),0o755) for n in z.namelist()]" "$3" "$5"'
 mk df 'echo "Filesystem 1024-blocks Used Available"; echo "disk 1 1 52428800"'
@@ -178,28 +178,29 @@ oc1 "$HOME/.local/bin/opencode" 1.19.5; plist /Applications/OpenCode.app 1.19.5
 printf 'core\tfile\t%s\ncore\tdir\t/Applications/OpenCode.app\ncore\tpath\t%s\n' "$HOME/.local/bin/opencode" "$HOME/.local/bin" > "$REC"
 printf '\nexport PATH="%s:$PATH"  # added by MetaScience setup\n' "$HOME/.local/bin" > "$HOME/.zprofile"
 : > "$CALLS"; PATH="$HOME/.local/bin:$PATH" bash setup-mac.sh --yes --skip-ai --components=none > /tmp/run7.log 2>&1
-y "OpenCode 1.19.5 of an older setup: 2.4.2 installed"  'grep -q "OK.*OpenCode command line.*installed 2\.4\.2" /tmp/run7.log'
-y "... in ~/.opencode/bin (where OpenCode updates itself)" '[ -x "$HOME/.opencode/bin/opencode" ] && [ "$("$HOME/.opencode/bin/opencode" --version)" = "opencode v2.4.2" ]'
+y "OpenCode 1.19.5 of an older setup: 2.6.6 installed"  'grep -q "OK.*OpenCode command line.*installed 2\.6\.6" /tmp/run7.log'
+y "... in ~/.opencode/bin (where OpenCode updates itself)" '[ -x "$HOME/.opencode/bin/opencode" ] && [ "$("$HOME/.opencode/bin/opencode" --version)" = "opencode v2.6.6" ]'
 y "... the older copy the setup had recorded is gone"     '[ ! -e "$HOME/.local/bin/opencode" ]'
 y "... ~/.opencode/bin comes first on PATH in a new Terminal" '[ "$(grep -n "\.opencode/bin" "$HOME/.zprofile" | tail -1 | cut -d: -f1)" -gt "$(grep -n "\.local/bin" "$HOME/.zprofile" | tail -1 | cut -d: -f1)" ]'
 y "... the uninstall record names ~/.opencode"            'grep -qxF "$(printf "core\tdir\t%s" "$HOME/.opencode")" "$REC"'
-y "... OpenCode.app 1.19.5: the 2.4.2 app is downloaded"  'grep -q "releases/download/v2\.4\.2/opencode-desktop-mac-arm64\.zip" "$CALLS"'
-y "... and replaces the old one (reported as updated)"    'grep -q "OK.*OpenCode desktop app.*updated to 2\.4\.2" /tmp/run7.log && [ -d /Applications/OpenCode.app ] && ! grep -q "1\.19\.5" /Applications/OpenCode.app/Contents/Info.plist 2>/dev/null'
+y "... OpenCode.app 1.19.5: the 2.6.6 app is downloaded"  'grep -q "releases/download/v2\.6\.6/opencode-desktop-mac-arm64\.zip" "$CALLS"'
+y "... and replaces the old one (reported as updated)"    'grep -q "OK.*OpenCode desktop app.*updated to 2\.6\.6" /tmp/run7.log && [ -d /Applications/OpenCode.app ] && ! grep -q "1\.19\.5" /Applications/OpenCode.app/Contents/Info.plist 2>/dev/null'
 y "... still recorded as the setup's app"                 'grep -qxF "$(printf "core\tdir\t/Applications/OpenCode.app")" "$REC"'
-# 2. OpenCode 2.4.2 already in ~/.opencode/bin and OpenCode.app 2.5.0: both kept, nothing downloaded
+# 2. OpenCode 2.4.2 (older than the one the setup downloads, not older than its minimum) already in ~/.opencode/bin and
+#    OpenCode.app 2.5.0: both kept, nothing downloaded (they update themselves)
 rm -rf "$HOME" /Applications/OpenCode.app; mkdir -p "$HOME"
 oc1 "$HOME/.opencode/bin/opencode" "opencode v2.4.2"; plist /Applications/OpenCode.app 2.5.0
 : > "$CALLS"; bash setup-mac.sh --yes --skip-ai --components=none > /tmp/run8.log 2>&1
 y "OpenCode 2.4.2 in ~/.opencode/bin: kept"               'grep -q "OK.*OpenCode command line.*version 2\.4\.2 already installed" /tmp/run8.log'
 y "OpenCode.app 2.5.0: kept"                              'grep -q "OK.*OpenCode desktop app.*version 2\.5\.0 already installed" /tmp/run8.log'
 y "... nothing of OpenCode downloaded"                    '! grep -q "releases/download/v.*/opencode-" "$CALLS"'
-# 3. a student's own OpenCode 1.x (not in the record) on PATH: 2.4.2 installed in ~/.opencode/bin, theirs left alone
+# 3. a student's own OpenCode 1.x (not in the record) on PATH: 2.6.6 installed in ~/.opencode/bin, theirs left alone
 rm -rf "$HOME" /Applications/OpenCode.app; mkdir -p "$HOME"
 oc1 "$HOME/.local/bin/opencode" 1.19.5; plist /Applications/OpenCode.app 1.19.5
 : > "$CALLS"; PATH="$HOME/.local/bin:$PATH" bash setup-mac.sh --yes --skip-ai --components=none > /tmp/run9.log 2>&1
-y "own OpenCode 1.19.5: 2.4.2 installed in ~/.opencode/bin" 'grep -q "OK.*OpenCode command line.*installed 2\.4\.2" /tmp/run9.log && [ -x "$HOME/.opencode/bin/opencode" ]'
+y "own OpenCode 1.19.5: 2.6.6 installed in ~/.opencode/bin" 'grep -q "OK.*OpenCode command line.*installed 2\.6\.6" /tmp/run9.log && [ -x "$HOME/.opencode/bin/opencode" ]'
 y "... the student's own copy is kept (guard)"            '[ -x "$HOME/.local/bin/opencode" ]'
-y "... the student's own OpenCode.app 1.19.5 is updated, not recorded as the setup's" 'grep -q "OK.*OpenCode desktop app.*updated to 2\.4\.2" /tmp/run9.log && ! grep -q "	dir	/Applications/OpenCode.app" "$REC" 2>/dev/null'
+y "... the student's own OpenCode.app 1.19.5 is updated, not recorded as the setup's" 'grep -q "OK.*OpenCode desktop app.*updated to 2\.6\.6" /tmp/run9.log && ! grep -q "	dir	/Applications/OpenCode.app" "$REC" 2>/dev/null'
 # ---- A macOS Homebrew no longer builds packages for (report V6G6QG, macOS 13.3, 2026-12-02): brew install uv compiled
 # llvm and rust for 3 hours and filled the disk. A formula Homebrew would compile comes from its maker instead. ----
 mk brew 'if [ "$1" = --version ]; then echo "Homebrew 5.0.0"; exit 0; fi

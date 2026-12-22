@@ -37,10 +37,13 @@ $env:UV_HTTP_TIMEOUT = '300'; $env:UV_CONCURRENT_DOWNLOADS = '4'; $env:UV_HTTP_R
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}
 
-# OpenCode: the version this pack downloads (its files are checked against the signer below) is also the lowest it
-# accepts. A newer OpenCode stays as it is: OpenCode updates itself (its own updater; it recognises only a copy in
-# %USERPROFILE%\.opencode\bin, so that is where the pack puts it). OpenCode's server refuses free models to 1.x.
+# OpenCode: $OpenCodePin is the version this pack downloads (its files are checked against the signer below);
+# $OpenCodeMin is the lowest one already on the computer that it accepts. A copy from $OpenCodeMin on stays as it is:
+# OpenCode updates itself (its own updater; it recognises only a copy in %USERPROFILE%\.opencode\bin, so that is where
+# the pack puts it), and replacing a copy that works could fail while it is running (Windows locks it) or where GitHub
+# is blocked. OpenCode's server refuses free models to 1.x.
 $OpenCodeMin = '2.4.2'
+$OpenCodePin = '2.6.6'
 $ScriptDir0 = Split-Path -Parent $MyInvocation.MyCommand.Path
 $SetupVersion = if (Test-Path -LiteralPath (Join-Path $ScriptDir0 'VERSION')) { (Get-Content -LiteralPath (Join-Path $ScriptDir0 'VERSION') -TotalCount 1).Trim() } else { 'dev' }
 $PackDir   = Join-Path $env:LOCALAPPDATA 'MetaScience\pack'      # installed copy of this pack (updated by hand: -Update)
@@ -1416,7 +1419,7 @@ function OpenCode-First($binDir) {
 }
 function Install-OpenCode {
   Step "4/9  OpenCode $OpenCodeMin or newer (AI assistant)"
-  $base = "https://github.com/anomalyco/opencode/releases/download/v$OpenCodeMin"
+  $base = "https://github.com/anomalyco/opencode/releases/download/v$OpenCodePin"
   $isArm = ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64')
   $binDir = OpenCode-BinDir
   $ocHome = Split-Path -Parent $binDir
@@ -1441,7 +1444,7 @@ function Install-OpenCode {
     # it is there but did not say its version: it may be a newer one OpenCode updated itself to; never replace it blindly
     Warn 'OpenCode command line' "$ours did not say its version, so it was left as it is. Type: opencode --version"
   } else {
-    if ($current) { Log "OpenCode $current found ($where): older than $OpenCodeMin, installing $OpenCodeMin in $binDir" }
+    if ($current) { Log "OpenCode $current found ($where): older than $OpenCodeMin, installing $OpenCodePin in $binDir" }
     $asset = if ($isArm) { 'opencode-windows-arm64.zip' } else { 'opencode-windows-x64-baseline.zip' }
     $zip = Join-Path $env:TEMP $asset
     $x = Join-Path $env:TEMP 'opencode-x'; Remove-Item -Recurse -Force -LiteralPath $x -ErrorAction SilentlyContinue
@@ -1455,7 +1458,7 @@ function Install-OpenCode {
       $pkg = if ($isArm) { 'cli-windows-arm64' } else { 'cli-windows-x64-baseline' }
       $tgz = Join-Path $env:TEMP "$pkg.tgz"
       foreach ($reg in 'https://registry.npmjs.org', 'https://registry.npmmirror.com') {
-        if (Download "$reg/@opencode/$pkg/-/$pkg-$OpenCodeMin.tgz" $tgz) {
+        if (Download "$reg/@opencode/$pkg/-/$pkg-$OpenCodePin.tgz" $tgz) {
           New-Item -ItemType Directory -Force -Path $x | Out-Null
           & tar.exe -xzf $tgz -C $x 2>&1 | ForEach-Object { Log $_ }
           if (Get-ChildItem -LiteralPath $x -Recurse -Filter 'opencode.exe') { $got = $true; Log "OpenCode from $reg"; break }
@@ -1509,7 +1512,7 @@ function Install-OpenCode {
     # the old uninstaller may remove a Start-menu entry of the same name: the new installer once more puts it back
     if ($removed) { $code2 = Run-Native $setup @('/S') 600; if ($code2 -ne 0) { Log "OpenCode app re-run after removing the old app: exit $code2" } }
     if (-not $theirs) { Record-Install 'core' 'app' 'OpenCode*' }
-    Ok 'OpenCode desktop app' $(if ($entries.Count) { "updated to $OpenCodeMin (it updates itself from now on)" } else { 'installed (Start menu: OpenCode)' })
+    Ok 'OpenCode desktop app' $(if ($entries.Count) { "updated to $OpenCodePin (it updates itself from now on)" } else { 'installed (Start menu: OpenCode)' })
   } else {
     if (-not $theirs -and -not $had -and (Test-Path -LiteralPath $appDir)) { Record-Install 'core' 'app' 'OpenCode*' }   # its Windows entry, if it got that far
     Record-Leftover 'core' 'dir' $appDir $had

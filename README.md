@@ -14,7 +14,7 @@ It installs, on Windows, Mac and Linux:
   `ArticleLibrary`; installed for OpenCode (and Claude Code or Codex when chosen) from its public release, version
   1.1.1, whose download is checked against its published SHA-256 before anything is installed
 
-The setup never upgrades or removes software you already have, with two exceptions: a VS Code add-on the course uses that is older than the tested version is updated, and OpenCode itself is brought up to the course minimum (2.4.2) and then updates itself (OpenCode's own `"update": "auto"` setting), because OpenCode's server stops serving the free models to older versions (OpenCode 1.x lost them in November 2026). The setup never changes security settings.
+The setup never upgrades or removes software you already have, with two exceptions: a VS Code add-on the course uses that is older than the tested version is updated, and an OpenCode older than the course minimum (2.4.2) is replaced by the version the setup installs (2.6.6), which then updates itself (OpenCode's own `"update": "auto"` setting), because OpenCode's server stops serving the free models to older versions (OpenCode 1.x lost them in November 2026). The setup never changes security settings.
 (Next to an R older than 4.5, which the course packages no longer support, it installs the current R (on
 Windows for the student's account only) and keeps the old one. On a Mac the new R becomes the one that starts; the old one stays
 in the R framework and can still be chosen.)

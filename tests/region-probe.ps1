@@ -6,7 +6,7 @@
 # downloaded into tmp\region-probe\ only if no OpenCode 2.x is on this computer, and it is run with --standalone so no
 # background service is left behind. No account, key or personal data is sent; the AI test is one "PONG" message per
 # free model, sent from an empty scratch folder in which every tool is denied.
-param([string]$OpenCodeVersion = '2.4.2', [int]$ModelTimeout = 120)
+param([string]$OpenCodeVersion = '2.6.6', [int]$ModelTimeout = 120)
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12

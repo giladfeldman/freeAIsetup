@@ -35,6 +35,20 @@ check("allowance used up only when every model said so",
       canary.allowance_used_up([], [LIMIT, LIMIT]) and not canary.allowance_used_up([], [LIMIT, "Model unavailable"])
       and not canary.allowance_used_up(["m"], [LIMIT]))
 
+# the pin follows the newest version only when that one was fully clean (owner decision 2026-12-13)
+n = canary.repin_note
+check("newest clean: RE-PIN names it", n("2.6.6", "2.7.0", True).startswith("RE-PIN  OpenCode 2.7.0"), n("2.6.6", "2.7.0", True))
+check("newest not clean: the pin stays", n("2.6.6", "2.7.0", False).startswith("PIN  stays 2.6.6"), n("2.6.6", "2.7.0", False))
+check("newest not checked in this run: no verdict on it", "decides" in n("2.6.6", "2.7.0", None), n("2.6.6", "2.7.0", None))
+check("newest is the pin: said so", n("2.6.6", "2.6.6", None) == "PIN  2.6.6 is the newest OpenCode", n("2.6.6", "2.6.6", None))
+check("2.10.0 counts as newer than 2.6.6", n("2.6.6", "2.10.0", True).startswith("RE-PIN"), n("2.6.6", "2.10.0", True))
+check("both setups name one pin and one minimum, the minimum not above the pin", canary.in_setups("Pin") and
+      canary.in_setups("Min") and canary.vtuple(canary.in_setups("Min")) <= canary.vtuple(canary.in_setups("Pin")))
+save = canary.sys.argv
+canary.sys.argv = ["x", "--skip-latest"]
+check("the old flag --skip-latest is refused, not taken as 'all'", canary.main() == 2)
+canary.sys.argv = save
+
 # say(): an unsure verdict is counted as inconclusive, never as a fail or a pass
 before = (canary.fails, canary.inconclusive)
 canary.say(None, "x", unsure=True)
