@@ -115,7 +115,7 @@ try {
     $null = Run-Setup @($an, 'n', 'n')
     $o = Get-Content (Join-Path $work 'out.txt') -Raw
     $line = [regex]::Match($o, '(?m)^\s*Installing: .*$').Value
-    Check "answered the four earlier extras, $an`: asked only Mistral Vibe" (($o -match 'offers one more optional part') -and ($o -match 'pay|paid use: say no') -and ($o -notmatch 'Install article-finder')) "$line"
+    Check "answered the four earlier extras, $an`: asked only Mistral Vibe" (($o -match 'offers one more optional part') -and ($o -match 'paid use: say no') -and ($o -notmatch 'Install article-finder')) "$line"
     Check "answered the four earlier extras, $an`: the answer decides, the rest kept" (($line -match 'article-finder') -and (($line -match 'Mistral Vibe') -eq ($an -eq 'yes'))) "$line"
     Check "Mistral Vibe answer ($an) remembered" ((Get-Content -LiteralPath (Join-Path $env:MS_STATE_DIR 'asked.txt') -Raw) -match '\bvibe\b')
   }
