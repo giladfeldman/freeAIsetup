@@ -1,6 +1,11 @@
 #!/bin/bash
 # Exercises the Intel-Mac branch of setup-mac.sh (no Homebrew: each tool from its maker) on Linux with small
 # fakes that record how they were called. Proves the control flow, not that the real installers work.
+# the OpenCode versions the cases use come from the setup itself (OPENCODE_PIN = installed, OPENCODE_MIN = the oldest
+# kept), so a re-pin needs no edit here
+OCV="$(sed -n 's/^OPENCODE_PIN="\([0-9.]*\)".*/\1/p' "$(dirname "$0")/../setup-mac.sh" | head -1)"; [ -n "$OCV" ] || { echo "MISS no OPENCODE_PIN in setup-mac.sh"; exit 1; }
+OCM="$(sed -n 's/^OPENCODE_MIN="\([0-9.]*\)".*/\1/p' "$(dirname "$0")/../setup-mac.sh" | head -1)"; [ -n "$OCM" ] || { echo "MISS no OPENCODE_MIN in setup-mac.sh"; exit 1; }
+OCV_RX="${OCV//./\\.}"; OCM_RX="${OCM//./\\.}"
 set -u
 export MS_LOG_ENV=local   # test runs never count as real installs or send real alerts
 STUB=/tmp/stubs; mkdir -p "$STUB"; CALLS=/tmp/calls.log; : > "$CALLS"
@@ -53,7 +58,7 @@ esac
 [ -n "$out" ] || exit 0
 case "$out" in
   *node-v22*) cp '"$NT"'/node-v22.9.9-darwin-x64.tar.gz "$out";;
-  *.zip) (cd /tmp && rm -rf zz && mkdir zz && printf "#!/bin/bash\necho opencode v2.6.6\n" > zz/opencode && chmod +x zz/opencode && python3 -c "import zipfile,sys;z=zipfile.ZipFile(sys.argv[1],\"w\");z.write(\"zz/opencode\",\"opencode\")" "$out");;
+  *.zip) (cd /tmp && rm -rf zz && mkdir zz && printf "#!/bin/bash\necho opencode v'"$OCV"'\n" > zz/opencode && chmod +x zz/opencode && python3 -c "import zipfile,sys;z=zipfile.ZipFile(sys.argv[1],\"w\");z.write(\"zz/opencode\",\"opencode\")" "$out");;
   *) : > "$out";;
 esac; exit 0'
 mk unzip 'python3 -c "import zipfile,sys,os;z=zipfile.ZipFile(sys.argv[1]);z.extractall(sys.argv[2]);[os.chmod(os.path.join(sys.argv[2],n),0o755) for n in z.namelist()]" "$3" "$5"'
