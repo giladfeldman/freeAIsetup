@@ -1278,7 +1278,13 @@ def written_models(course: pathlib.Path, cid: str, record=None) -> list[str]:
 # address (d-01bb85; opencode.ai/docs/zen, read 2026-12-10: "with its own daily request limit. Its provider does not use
 # your data for model training"). The key test adds one that OpenCode lists and that answers as the LAST backup, after
 # the student's own accounts: on a class network its count is shared too, an own account's is not.
-OWN_LIMIT_FREE = {"opencode/subq-savant-1.4-free": "SubQ Savant 1.4 (OpenCode free model with its own daily limit)"}
+# Muse Ember 1.1 (Meta; 2026-12-22): 6 of 6 course-style tasks right on OpenCode 2.6.5; "not used for model training",
+# kept 30 days, "only available in certain regions", free "for a limited time" (opencode.ai/docs/zen). Not tested from
+# Europe or Hong Kong, and its older version (crouton-alpha) was refused in Europe: so it is never a first choice
+# (free-ai.json), only a backup that answered on the student's own computer. Whether its free use is counted apart from
+# the other free models is not documented: if it is not, it refuses too and the switch takes the next backup.
+OWN_LIMIT_FREE = {"opencode/subq-savant-1.4-free": "SubQ Savant 1.4 (OpenCode free model with its own daily limit)",
+                  "opencode/muse-ember-1.1-free": "Muse Ember 1.1 (OpenCode free model, offered only in some regions)"}
 # how many free models of one provider the key test tries before saying the key did not answer (d-ea7e4c)
 KEY_MODEL_TRIES = 3
 

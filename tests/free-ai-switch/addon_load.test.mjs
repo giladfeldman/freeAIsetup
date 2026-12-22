@@ -150,6 +150,69 @@ for (const [name, text] of [["null", "null"], ["number", "5"], ["list", "[1]"], 
   check(/no free backup account is connected or all are used up/.test(String(st.lastEvent)), `8 nothing left: said so (${st.lastEvent})`)
   fs.rmSync(process.env.MS_FREE_AI_FALLBACK)
 }
+// 8b. a backup that is gone or refused in this region since the setup tested it (Muse Ember 1.1: "for a limited time",
+//     "only in certain regions"): not retried, marked until tomorrow, and the chat moves to the next backup at once; the
+//     wait for the built-in models is not started. A built-in model with the same error is left to OpenCode.
+{
+  const muse = { providerID: "opencode", modelID: "muse-ember-1.1-free", name: "Muse Ember 1.1", free: true, own_limit: true }
+  const kilo = { providerID: "kilo-free", modelID: "kilo-auto/free", name: "Kilo", free: true, shared: true }
+  const says = ["Upstream request failed: Model is unavailable.", "Model unavailable: opencode/muse-ember-1.1-free",
+    "ProviderModelNotFoundError", "This model is not available in your region", "unsupported_country_region_territory",
+    "User location is not supported for the API use."]
+  for (const [i, message] of [...says, "Internal server error"].entries()) {
+    const { plugin, read } = await load("gone-" + i)
+    fs.writeFileSync(process.env.MS_FREE_AI_FALLBACK, JSON.stringify([muse, kilo]))
+    const switched = [], prompts = []
+    const ctx = fullCtx({ session: { switchModel: async ({ model }) => { switched.push(model.id) },
+      prompt: async ({ text }) => { prompts.push(text) } } })
+    await plugin.setup(ctx)
+    const ev = { sessionID: "g" + i, attempt: 0, model: { providerID: "opencode", id: "muse-ember-1.1-free" }, error: { type: "unknown", message } }
+    await ctx.hooks.retry(ev)
+    const builtin = { sessionID: "b" + i, attempt: 0, model: { providerID: "opencode", id: "mimo-v2.6-flash-free" }, error: { type: "unknown", message } }
+    await ctx.hooks.retry(builtin)
+    await sleep(50)
+    const st = read(), marked = (st.exhausted || {})["opencode/muse-ember-1.1-free"] > Date.now()
+    if (i < says.length)
+      check(ev.decision && ev.decision.retry === false && marked && switched.join() === "kilo-auto/free" && !st.limitedUntil
+        && /no longer offered, or not in your region/.test(prompts[0] || "") && !builtin.decision, `8b "${message}": on to the next backup (${switched})`)
+    else check(!ev.decision && !marked && !switched.length, `8b "${message}": an ordinary error is left to OpenCode (${switched})`)
+  }
+  fs.rmSync(process.env.MS_FREE_AI_FALLBACK)
+}
+// 8c. a backup that OpenCode no longer lists is skipped (OpenCode stops such a chat before any request, so no refusal is
+//     ever seen); a listing that is short, empty or fails never leaves the student without a backup
+{
+  const muse = { providerID: "opencode", modelID: "muse-ember-1.1-free", name: "Muse Ember 1.1", free: true, own_limit: true }
+  const groq = { providerID: "groq-free", modelID: "openai/gpt-oss-120b", name: "Groq", free: true }
+  const M = { providerID: "opencode", id: "muse-ember-1.1-free" }, G = { providerID: "groq-free", id: "openai/gpt-oss-120b" }
+  const D = { providerID: "opencode", id: "deepseek-v4.1-flash-free" }
+  const cases = [["not listed: skipped", async () => ({ data: [D, G] }), G.id], ["listed: used", async () => ({ data: [D, M, G] }), M.id],
+    ["a listing without any backup: the first is tried", async () => ({ data: [D] }), M.id], ["an empty listing", async () => ({ data: [] }), M.id],
+    ["a listing that fails", async () => { throw new Error("busy") }, M.id], ["an OpenCode without a listing", undefined, M.id]]
+  for (const [i, [what, list, want]] of cases.entries()) {
+    const { plugin } = await load("listed-" + i)
+    fs.writeFileSync(process.env.MS_FREE_AI_FALLBACK, JSON.stringify([muse, groq]))
+    const switched = []
+    const ctx = fullCtx({ model: { list }, session: { get: async () => ({ location: { directory: "/x" } }), switchModel: async ({ model }) => { switched.push(model.id) } } })
+    await plugin.setup(ctx)
+    await ctx.hooks.retry({ sessionID: "l" + i, attempt: 0, model: D, error: { type: "provider.free-limit", message: "Free usage limit reached." } })
+    await sleep(50)
+    check(switched.join() === want, `8c ${what} (${switched})`)
+  }
+  // a chat already on a backup that has left the list: its next message goes to the next backup
+  const { plugin } = await load("listed-later")
+  fs.writeFileSync(process.env.MS_FREE_AI_FALLBACK, JSON.stringify([muse, groq]))
+  fs.writeFileSync(process.env.MS_FREE_AI_STATE, JSON.stringify({ limitedUntil: Date.now() + 3_600_000 }))
+  let current = M, data = [D, M, G]
+  const ctx = fullCtx({ model: { list: async () => ({ data }) }, session: { get: async () => ({ model: current }), switchModel: async ({ model }) => { current = model } } })
+  await plugin.setup(ctx)
+  await ctx.hooks.prompt({ sessionID: "later" })
+  check(current.id === M.id, `8c a chat on a listed backup stays there (${current.id})`)
+  data = [D, G]
+  await ctx.hooks.prompt({ sessionID: "later" })
+  check(current.id === G.id, `8c a chat on a backup that left the list moves on (${current.id})`)
+  fs.rmSync(process.env.MS_FREE_AI_FALLBACK)
+}
 // 9. Kilo's keyless gateway (d-dc7307) as the very last backup: only a free Kilo model is ever a backup; the chat note
 //    says it is shared and may keep what it is sent; a refusal marks it used up for an hour (its limit is hourly), not
 //    until tomorrow.

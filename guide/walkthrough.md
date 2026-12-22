@@ -194,10 +194,11 @@ bottom), in this order, and try again:
 1. **DeepSeek V4.1 Flash** (the usual default; every model in this list has the **Free** label)
 2. **MiMo V2.6 Flash**
 3. **SubQ Savant 1.4** (with the **Free** label): it has a daily count of its own, so it often still answers when
-   the first two are used up. The setup adds it to the automatic switch below.
+   the first two are used up. The setup adds it to the automatic switch below. **Muse Ember 1.1** (from Meta, also
+   with the **Free** label) is a further one to try; OpenCode offers it only in some regions and for a limited time.
 4. any other model with the **Free** label: some have a daily count of their own (in a class test on 2026-11-08, when
    the first two were used up, an NVIDIA Nemotron free model still answered). Note: OpenCode says some of its free
-   models may use what you type to improve the model (SubQ Savant, DeepSeek and Hy4 do not). Do not paste personal
+   models may use what you type to improve the model (SubQ Savant, Muse Ember, DeepSeek and Hy4 do not). Do not paste personal
    or confidential data into a chat with a free model. A few free models (for example Tinsel Alpha) are offered only
    in some regions.
 5. an **OpenRouter** model ending in `:free`, after connecting the free OpenRouter account (Part 3); its count is
@@ -209,8 +210,8 @@ session: then the switch below happens by itself.
 **Automatic switch.** After you have connected a free account (Part 3, OpenRouter is the quickest), OpenCode notices
 when the built-in free use is used up and switches the chat by itself to a free model on your own account (OpenRouter
 `:free`, Groq, Google, NVIDIA, Requesty, Z.ai or Cloudflare Workers AI, whichever you connected; the first one in this
-order that still has free use left; then SubQ Savant 1.4, and it is used even when you connected no account,
-if the check found it answering). The very last backup is **Kilo's free gateway** (OpenCode 2 only): it needs no
+order that still has free use left; then SubQ Savant 1.4 and Muse Ember 1.1, which are used even when you connected no
+account, if the check found them answering). The very last backup is **Kilo's free gateway** (OpenCode 2 only): it needs no
 account, but its limit (200 requests an hour) is shared by everyone on the same internet connection, and some of its
 free models may keep what you send them, so do not paste personal or confidential data. It shows a short note in the
 chat when it switches. If you

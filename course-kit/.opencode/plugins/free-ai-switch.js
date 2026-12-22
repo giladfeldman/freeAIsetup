@@ -25,6 +25,10 @@ const STATE_FILE = process.env.MS_FREE_AI_STATE || path.join(HOME, ".local", "st
 const FREE_LIMIT = /free usage (exceeded|limit)|FreeUsageLimitError/i
 // a backup account that is itself out of free requests (OpenRouter: "free-models-per-day", 429 rate limits)
 const BACKUP_LIMIT = /rate.?limit|free-models-per|quota|too many requests|429/i
+// a backup that stopped existing or is refused here since the setup tested it: a free offer that ended ("Model is
+// unavailable"), or a student who travelled to a region where it is not offered. Another try cannot help
+const BACKUP_GONE =
+  /model\s?(is )?unavailable|model\s?not\s?found|not (available|supported|offered) in (your|this|certain|some)|unsupported_?\s?(country|region|location)|location is not supported/i
 // try the built-in free models again after at most 3 hours (some limits are hourly); the test shortens it
 const RECHECK_MS = Number(process.env.MS_FREE_AI_RECHECK_MS) > 0 ? Number(process.env.MS_FREE_AI_RECHECK_MS) : 3 * 3600_000
 
@@ -130,7 +134,31 @@ async function register(ctx) {
 
     const limited = () => (state.limitedUntil || 0) > Date.now()
     const exhausted = (providerID, modelID) => (state.exhausted || {})[key(providerID, modelID)] > Date.now()
-    const pick = () => fallbacks().find((m) => !exhausted(m.providerID, m.modelID))
+    // the models OpenCode lists now ("provider/model"); undefined when it cannot say. A backup whose free offer ended
+    // leaves this list, and OpenCode then stops the chat before any request, so the retry hook never hears of it
+    // ("Model unavailable: ...", OpenCode 2.4.2 and 2.6.5, 2026-12-22)
+    async function listedNow(sessionID) {
+      try {
+        const info = await ctx.session.get({ sessionID })
+        const res = await ctx.model.list(info && info.location ? { location: { directory: info.location.directory } } : undefined)
+        const data = res && res.data
+        return Array.isArray(data) && data.length ? new Set(data.map((m) => key(m.providerID, m.id))) : undefined
+      } catch {
+        return undefined
+      }
+    }
+    const unlisted = async (sessionID, ref) => {
+      const listed = await listedNow(sessionID)
+      return Boolean(listed) && !listed.has(key(ref.providerID, ref.id))
+    }
+    // the first backup with free use left that OpenCode still lists. A listing can come back short on a busy computer
+    // (d-bcde84): when it names none of them, the first one is tried all the same
+    async function pick(sessionID) {
+      const left = fallbacks().filter((m) => !exhausted(m.providerID, m.modelID))
+      if (!left.length) return undefined
+      const listed = await listedNow(sessionID)
+      return (listed && left.find((m) => listed.has(key(m.providerID, m.modelID)))) || left[0]
+    }
     const isBackup = (ref) => fallbacks().some((m) => m.providerID === ref.providerID && m.modelID === ref.id)
 
     function save(patch) {
@@ -164,7 +192,7 @@ async function register(ctx) {
       moves.set(sessionID, [...recent, now])
       switching.add(sessionID)
       try {
-        const to = pick()
+        const to = await pick(sessionID)
         if (!to) {
           save({ lastEvent: `${reason}; no free backup account is connected or all are used up` })
           return
@@ -179,7 +207,7 @@ async function register(ctx) {
         const text =
           `[Automatic note from the course setup] ${reason}. ` +
           `Continuing with ${to.name || to.providerID + "/" + to.modelID}` +
-          (to.own_limit ? ", a free OpenCode model with its own daily limit "
+          (to.own_limit ? ", another free OpenCode model "
             : to.shared ? " (a free service without an account, shared by everyone on this internet connection; it may keep what it is sent) "
             : " from your own free account ") +
           `(free, no payment). The built-in free models are tried again after ${until}. ` +
@@ -200,16 +228,18 @@ async function register(ctx) {
       const text = errorText(event.error)
       const model = event.model || {}
       const freeLimit = event.error && (event.error.type === "provider.free-limit" || FREE_LIMIT.test(text))
+      const gone = !freeLimit && BACKUP_GONE.test(text)
       // a backup out of free requests (its own count, d-01bb85, or the student's account): mark it used up until
       // tomorrow and take the next one; the wait for the built-in models is not started again
-      if (model.providerID && isBackup(model) && (freeLimit || (BACKUP_LIMIT.test(text) && (event.attempt || 0) >= 2))) {
+      if (model.providerID && isBackup(model) && (freeLimit || gone || (BACKUP_LIMIT.test(text) && (event.attempt || 0) >= 2))) {
         event.decision = { retry: false }
         const now = Date.now()
         const used = fallbacks().find((m) => m.providerID === model.providerID && m.modelID === model.id) || {}
         // a shared keyless service (Kilo: 200 requests an hour per internet address) is tried again in an hour
-        const until = used.shared ? Math.min(nextUtcMidnight(now), now + 3600_000) : nextUtcMidnight(now)
+        const until = used.shared && !gone ? Math.min(nextUtcMidnight(now), now + 3600_000) : nextUtcMidnight(now)
         save({ exhausted: { ...(state.exhausted || {}), [key(model.providerID, model.id)]: until } })
-        setTimeout(() => moveOn(event.sessionID, `${used.name || model.id} has no free requests left ${used.shared ? "this hour" : "today"}`, model), 0)
+        setTimeout(() => moveOn(event.sessionID, gone ? `${used.name || model.id} is no longer offered, or not in your region`
+          : `${used.name || model.id} has no free requests left ${used.shared ? "this hour" : "today"}`, model), 0)
         return
       }
       if (freeLimit) {
@@ -246,7 +276,7 @@ async function register(ctx) {
         if (!m) return
         const backup = isBackup(m)
         if (m.providerID === "opencode" && !backup && limited()) {
-          const to = pick()
+          const to = await pick(sessionID)
           if (!to) return
           if (!moved.has(sessionID)) {
             moved.set(sessionID, { providerID: m.providerID, id: m.id })
@@ -254,8 +284,8 @@ async function register(ctx) {
           }
           await switchTo(sessionID, to.providerID, to.modelID)
           save({ lastEvent: `new message sent to ${to.name || to.modelID} (built-in free models used up)`, using: to })
-        } else if (backup && exhausted(m.providerID, m.id)) {
-          const to = pick()
+        } else if (backup && (exhausted(m.providerID, m.id) || (limited() && (await unlisted(sessionID, m))))) {
+          const to = await pick(sessionID)
           if (to) await switchTo(sessionID, to.providerID, to.modelID)
         } else if ((m.providerID !== "opencode" || backup) && !limited() && moved.has(sessionID)) {
           const back = moved.get(sessionID)

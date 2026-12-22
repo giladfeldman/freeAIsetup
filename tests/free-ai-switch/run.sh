@@ -11,6 +11,8 @@
 #      in the same chat and in a new chat
 #   3. no backup connected -> the add-on records why (control: nothing switched, no more requests to the free models)
 #   4. the backup is out of free requests -> the next backup in the list answers
+#   4b. the backup was withdrawn since the setup tested it (refused by its server; no longer in OpenCode's list) -> the
+#      next backup answers
 #   5. once the wait is over, a chat that was moved goes back to the built-in free models
 #   6. an OpenRouter entry (provider "openrouter-free", as the setup writes for OpenCode 2) is used only if it ends in
 #      ":free": a listed model without it is skipped (alone: nothing is switched), the ":free" one answers
@@ -61,6 +63,9 @@ cat > "$T/course/opencode.json" <<EOF
     "tired": { "npm": "@ai-sdk/openai-compatible", "name": "Tired",
       "options": { "baseURL": "http://127.0.0.1:$PORT/tired/v1", "apiKey": "x" },
       "models": { "tired-free": { "name": "Tired Free" } } },
+    "gone": { "npm": "@ai-sdk/openai-compatible", "name": "Gone",
+      "options": { "baseURL": "http://127.0.0.1:$PORT/gone/v1", "apiKey": "x" },
+      "models": { "gone-free": { "name": "Gone Free" } } },
     "openrouter-free": { "npm": "@ai-sdk/openai-compatible", "name": "OpenRouter (free models)",
       "options": { "baseURL": "http://127.0.0.1:$PORT/orfree/v1", "apiKey": "x" },
       "models": { "google/gemma-4-31b-it:free": { "name": "Gemma free" }, "acme/paid-model": { "name": "Paid" } } }
@@ -139,6 +144,15 @@ start
 S="$(newsession)"
 if ask "$S" "hello"; then pass "4 the second backup answered"; else fail "4 no answer"; fi
 grep -q '/tired/' "$T/requests.log" && pass "4 control: the first backup was really tried" || fail "4 first backup never tried"
+
+# --- case 4b: first backup withdrawn -> next backup. "vanished": OpenCode itself no longer lists the model
+for CASE in gone/gone-free backup/vanished-free; do
+  printf '[{"providerID":"%s","modelID":"%s","name":"Old Free","free":true},{"providerID":"backup","modelID":"backup-free","name":"Backup Free","free":true}]' "${CASE%/*}" "${CASE#*/}" > "$MS_FREE_AI_FALLBACK"
+  start
+  S="$(newsession)"
+  if ask "$S" "hello"; then pass "4b $CASE withdrawn: the next backup answered"; else fail "4b $CASE withdrawn: no answer (state=$(cat "$MS_FREE_AI_STATE" 2>/dev/null | head -c 400))"; fi
+  [ "$CASE" = gone/gone-free ] && { grep -q '/gone/' "$T/requests.log" && pass "4b control: the withdrawn backup was really tried" || fail "4b the withdrawn backup was never tried"; }
+done
 
 # --- case 5: after the wait (shortened to 20 s here; 3 hours for students) the chat goes back to the free models,
 # also when OpenCode was restarted in between (a chat keeps its model across restarts, so the add-on must remember it)
