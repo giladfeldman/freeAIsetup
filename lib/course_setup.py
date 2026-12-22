@@ -1024,11 +1024,11 @@ def key_wizard(course: pathlib.Path) -> None:
 # The optional AI skill article-finder (finds legal open-access PDFs of papers by DOI), from its public release.
 # Pinned: this version's file and the SHA-256 published in that release's SHA256SUMS. A download that does not match
 # is never unpacked or installed. A newer article-finder comes only with a new version of this pack.
-AF_VERSION = "1.1.1"
+AF_VERSION = "1.1.2"
 AF_URL = (f"https://github.com/giladfeldman/article-finder/releases/download/v{AF_VERSION}/"
           f"article-finder-v{AF_VERSION}.tar.gz")
-AF_SHA256 = "3415d561144e7a52a277478882bc121fde27129af74f96354b4468d1be85716a"
-AF_MAX_BYTES = 20 * 1024 * 1024    # the 1.1.1 file is 160 KB; anything this big is not it
+AF_SHA256 = "709f3d349da0c974cc7cb7d2203048f9089953a19186b09fcae5952cc083651e"
+AF_MAX_BYTES = 20 * 1024 * 1024    # the 1.1.2 file is 175 KB; anything this big is not it
 AF_NAME = "article-finder"
 AF_MARKER = ".article-finder-install"   # written by article-finder's own installer into the folder it made
 # An open-access article (PLOS Medicine) the course check asks article-finder for.
