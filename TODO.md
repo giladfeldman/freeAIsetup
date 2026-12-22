@@ -45,6 +45,7 @@ Open work for this project, one line per item: severity, urgency, value, size, t
 - [x] [HIGH · now · val:high · S · sonnet-medium] Add the two written changes to the maintainer's checklists: docs sync in the cleanup checklist (owner 2026-11-12) and the gh release step in the deploy checklist (src: maintainer notes (2026-11-12)) ^d-d5916d (fixed 2026-11-12: cleanup skill Phase 2 docs sync (BLOCKING) and deploy skill Phase 2.3 gh release step copied into the maintainer's checklists 2026-11-12)
 - [ ] [LOW · later · val:low · S · sonnet-medium] Check whether Ctrl+Esc (the OpenCode add-on's Windows shortcut) reaches VS Code or opens the Start menu; the guide points to the add-on's button instead until checked (src: sst-dev.opencode package.json keybindings win ctrl+escape (2026-11-16)) ^d-261843
 - [ ] [MED · soon · val:high · S · opus-medium] Windows setup: give Download a time limit and resume a cut-off download (Invoke-WebRequest starts again from 0 and one attempt ran 52 min on a network that cuts GitHub connections) (src: setup-windows.ps1 Download; tests/opencode-v2.ps1 case C 2026-12-22) ^d-f0bf83
+- [ ] [MED · soon · val:high · S · opus-medium] OpenCode canary: the paid-model part hits its 1500 s limit on a slow connection (2 of 2 runs 2026-12-22, one on a quiet computer); read the control's list from one running server (tests/course-setup/settled_list.py) instead of up to 15 one-off listings, or split it (src: tests/opencode-canary.py (guard timeout 1500); tests/course-setup/test_v2_money_guard.py control_paid) ^d-357eb5
 
 ## Windows setup
 

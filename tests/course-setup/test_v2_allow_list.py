@@ -11,7 +11,8 @@ a throw-away home folder, so nothing reaches a real service:
   control (the provider's own settings, no course settings): OpenCode lists the provider's models, and naming one sends
   it to the fake service (the leak detector works);
   course folder (cs.provider_lists on the settings write_config writes): naming the same model never reaches the fake
-  service; a listing that still shows the provider is a measured warning (its models are refused when used);
+  service, and the provider is not in the list once OpenCode has finished it (tests/course-setup/settled_list.py; the
+  unfinished list of the first seconds can show it, d-5f4b02 and d-9f6e57);
   the course's own providers still work there: OpenCode's free models are listed, and a free model of ours
   ("openrouter-free") reaches the fake service with the key.
 Needs an OpenCode 2 binary (as test_v2_money_guard.py); OpenCode 1.19+ is checked when tmp/ holds one.
@@ -24,13 +25,13 @@ import pathlib
 import shutil
 import sys
 import tempfile
-import warnings
 
 import pytest
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from test_v2_money_guard import BIN, FREE, TRIES, cs, fake, folder, run  # noqa: E402,F401  (fake: the fixture)
+from settled_list import settled_models  # noqa: E402
+from test_v2_money_guard import BIN, FREE, cs, env_for, fake, folder, run  # noqa: E402,F401  (fake: the fixture)
 
 pytestmark = pytest.mark.skipif(2 not in BIN, reason="no OpenCode 2 binary")
 
@@ -46,6 +47,11 @@ def course_cfg(url: str, ref: str, major: int) -> dict:
     cfg["providers"][cs.OPENROUTER_FREE_ID]["settings"]["baseURL"] = f"{url}/orfree/v1"
     cs.provider_lists(cfg, major)
     return cfg
+
+
+def course_ready(models: list[str]) -> bool:
+    return (any(m.startswith("opencode/") for m in models)
+            and any(m.startswith(cs.OPENROUTER_FREE_ID + "/") for m in models))
 
 
 def setup_home(h0: pathlib.Path, name: str, pid: str, source: str, url: str) -> tuple[pathlib.Path, dict, dict]:
@@ -76,11 +82,8 @@ def test_a_provider_the_course_never_offers_is_not_usable(fake, pid, source):
     course = folder(hs, "course", cfg)
 
     def control_models() -> list[str]:
-        for _ in range(TRIES):
-            got = [m for m in run(BIN[2], control, hs, ["models", "--standalone"], extra).split() if m.startswith(pid + "/")]
-            if got:
-                return got
-        return []
+        got = settled_models(BIN[2], control, env_for(hs, control, extra), lambda ms: any(m.startswith(pid + "/") for m in ms))
+        return [m for m in got if m.startswith(pid + "/")]
     models = control_models()
     assert models, f"{pid}/{source}: the control lists no {pid} model (the test would prove nothing)"
     model = models[0]
@@ -88,21 +91,20 @@ def test_a_provider_the_course_never_offers_is_not_usable(fake, pid, source):
     run(BIN[2], control, hs, ["run", "--standalone", "-m", model, cs.PONG_PROMPT], extra)
     sent = [r for r in requests()[before:] if r["path"].startswith(f"/{pid}/")]
     assert sent, f"{pid}/{source}: the key never reached OpenCode in the control, so a refusal would prove nothing"
-    leaks, listed = 0, 0
+    leaks = 0
     for _ in range(2):
         assert control_models(), f"{pid}/{source}: the catalogue never loaded; a refusal would prove nothing"
         before = len(requests())
         out = run(BIN[2], course, hs, ["run", "--standalone", "-m", model, cs.PONG_PROMPT], extra)
         leaks += len([r for r in requests()[before:] if r["path"].startswith(f"/{pid}/")])
-        listed += len([m for m in run(BIN[2], course, hs, ["models", "--standalone"], extra).split()
-                       if m.startswith(pid + "/")])
+    # complete = OpenCode's own free models and our provider are both there; [] = it never was
+    shown = settled_models(BIN[2], course, env_for(hs, course, extra), course_ready)
+    assert shown, f"{pid}/{source}: the course folder's model list was never complete (nothing to judge)"
+    listed = len([m for m in shown if m.startswith(pid + "/")])
     print(f"\n  {pid}/{source}: control sent {len(sent)}; course folder sent {leaks}, listed {listed} "
           f"({(out.strip().splitlines() or [''])[-1][:80]})")
     assert leaks == 0, f"{pid}/{source}: a request for {model} reached the service from the course folder"
-    # listed but refused is a measured warning, as in the money guard (owner decision 2026-12-04; d-5f4b02, d-9f6e57):
-    # OpenCode 2.4.2, 2.6.5 and 2.6.6 list them on some calls; a request that gets out stays a failure (above)
-    if listed:
-        warnings.warn(f"{pid}/{source}: the course folder listed {listed} {pid} models in 2 listings (all refused when used)")
+    assert listed == 0, f"{pid}/{source}: the course folder lists {pid} models"
 
 
 def test_the_course_providers_still_work_with_the_allow_list(fake):
@@ -112,13 +114,9 @@ def test_the_course_providers_still_work_with_the_allow_list(fake):
     key = hs / "openrouter.key"
     key.write_text("sk-or-v1-test-not-a-real-key", encoding="utf-8")
     course = folder(hs, "course", course_cfg(url, "{file:" + key.as_posix() + "}", 2))
-    zen, ours = [], []
-    for _ in range(TRIES):
-        out = run(BIN[2], course, hs, ["models", "--standalone"]).split()
-        zen = zen or [m for m in out if m.startswith("opencode/") and m.endswith("-free")]
-        ours = ours or [m for m in out if m.startswith(cs.OPENROUTER_FREE_ID + "/")]
-        if zen and ours:
-            break
+    shown = settled_models(BIN[2], course, env_for(hs, course), course_ready)
+    zen = [m for m in shown if m.startswith("opencode/") and m.endswith("-free")]
+    ours = [m for m in shown if m.startswith(cs.OPENROUTER_FREE_ID + "/")]
     before = len(requests())
     run(BIN[2], course, hs, ["run", "--standalone", "-m", f"{cs.OPENROUTER_FREE_ID}/{sorted(FREE)[0]}", cs.PONG_PROMPT])
     sent = [r for r in requests()[before:] if r["path"].startswith("/orfree/")]

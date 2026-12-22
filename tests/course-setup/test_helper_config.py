@@ -130,7 +130,7 @@ def server_providers(binary: pathlib.Path, folder: pathlib.Path, env: dict) -> s
     try:
         for _ in range(90):
             try:
-                with urllib.request.urlopen(f"http://127.0.0.1:{port}/config/providers", timeout=5) as r:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/config/providers", timeout=60) as r:
                     return r.read().decode("utf-8", "replace")
             except OSError:
                 time.sleep(1)
