@@ -71,7 +71,7 @@ try {
     $bin = Join-Path $work "gb-$part"; New-Item -ItemType Directory -Force -Path $bin | Out-Null
     Set-Content -LiteralPath (Join-Path $bin "$cmd.cmd") -Value "@echo usage: $cmd [-h] host port" -Encoding ASCII
     $env:PATH = "$bin;$env:SystemRoot\System32"
-    function Find-CurrentR { $null }; function Tool-Def($n) { $null }   # Part-Gb's other parts, not used here
+    function Find-CurrentR { $null }; function Tool-Def($n) { $null }; function AF-Dirs { @() }   # Part-Gb's other parts, not used here
     $g = & { $LogFile = "$work\log.txt"; $PartInfo = @{ $part = @{ gb = 0.5 } }; $WebTools = @()
              . ([ScriptBlock]::Create($def + "`n" + $stubs + "`n" + $gbDef)); Part-Gb $part }
     $env:PATH = $save.PATH

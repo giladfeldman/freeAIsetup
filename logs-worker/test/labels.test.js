@@ -50,7 +50,7 @@ const PART = {
   "Smart App Control": "computer", "Administrator password": "computer", "winget": "computer", "Homebrew": "computer",
   "apt": "computer", "apt packages": "computer",
   "Course folder": "course", "Course kit": "course", "Check": "course", "AI step": "course", "MCP tools": "course",
-  "Automatic AI switch": "course", "Last-resort AI backup": "course",
+  "Automatic AI switch": "course", "Last-resort AI backup": "course", "article-finder": "course",
   "Setup stopped": "stopped",
 };
 
