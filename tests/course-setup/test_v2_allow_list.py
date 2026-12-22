@@ -11,7 +11,7 @@ a throw-away home folder, so nothing reaches a real service:
   control (the provider's own settings, no course settings): OpenCode lists the provider's models, and naming one sends
   it to the fake service (the leak detector works);
   course folder (cs.provider_lists on the settings write_config writes): naming the same model never reaches the fake
-  service, and the provider is never listed;
+  service; a listing that still shows the provider is a measured warning (its models are refused when used);
   the course's own providers still work there: OpenCode's free models are listed, and a free model of ours
   ("openrouter-free") reaches the fake service with the key.
 Needs an OpenCode 2 binary (as test_v2_money_guard.py); OpenCode 1.19+ is checked when tmp/ holds one.
@@ -24,6 +24,7 @@ import pathlib
 import shutil
 import sys
 import tempfile
+import warnings
 
 import pytest
 
@@ -98,7 +99,10 @@ def test_a_provider_the_course_never_offers_is_not_usable(fake, pid, source):
     print(f"\n  {pid}/{source}: control sent {len(sent)}; course folder sent {leaks}, listed {listed} "
           f"({(out.strip().splitlines() or [''])[-1][:80]})")
     assert leaks == 0, f"{pid}/{source}: a request for {model} reached the service from the course folder"
-    assert listed == 0, f"{pid}/{source}: the course folder lists {pid} models"
+    # listed but refused is a measured warning, as in the money guard (owner decision 2026-12-04; d-5f4b02, d-9f6e57):
+    # OpenCode 2.4.2, 2.6.5 and 2.6.6 list them on some calls; a request that gets out stays a failure (above)
+    if listed:
+        warnings.warn(f"{pid}/{source}: the course folder listed {listed} {pid} models in 2 listings (all refused when used)")
 
 
 def test_the_course_providers_still_work_with_the_allow_list(fake):
