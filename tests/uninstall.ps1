@@ -74,7 +74,7 @@ try {
   # 1d. what Install-Vibe records (2026-12-23, first real run: a one-element list of lists was flattened, so its main
   #     folder was not recorded and 260 MB stayed after the uninstall). uv is a stand-in that makes the same files.
   function Vibe-Records([string[]]$Before) {
-    Make-State; $vtools = D 'uvt'; $vbin = D 'uvb'; $vhome = D 'uvh'; New-Item -ItemType Directory -Force -Path $vtools, $vbin, $vhome | Out-Null
+    Make-State; $vtools = D 'uvt'; $vbin = D 'uvb'; $vhome = D 'uvh'; New-Item -ItemType Directory -Force -Path $vtools, $vbin, (Join-Path $vhome 'AppData\Local') | Out-Null   # without AppData\Local PowerShell writes its cache into the current folder
     foreach ($b in $Before) { New-Item -ItemType Directory -Force -Path (D $b) | Out-Null }
     $tk = $null; $er = $null; $a = [Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'setup-windows.ps1'), [ref]$tk, [ref]$er)
     $src = @($a.FindAll({ param($x) $x -is [Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq 'Install-Vibe' }, $true))[0].Extent.Text
