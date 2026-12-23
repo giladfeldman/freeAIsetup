@@ -40,7 +40,10 @@ let addon // this load's record (see recordLoad); every write keeps it
 function writeState(state) {
   try {
     fs.mkdirSync(path.dirname(STATE_FILE), { recursive: true })
-    fs.writeFileSync(STATE_FILE, JSON.stringify(addon ? { ...state, addon } : state, null, 1))
+    // written beside it and moved into place: the start page never reads half a file
+    const tmp = `${STATE_FILE}.${process.pid}.tmp`
+    fs.writeFileSync(tmp, JSON.stringify(addon ? { ...state, addon } : state, null, 1))
+    fs.renameSync(tmp, STATE_FILE)
   } catch {}
 }
 
