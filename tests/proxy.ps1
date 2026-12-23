@@ -9,7 +9,7 @@ $pass = 0; $fail = 0
 function Check($name, $ok, $detail = '') { if ($ok) { $script:pass++ } else { $script:fail++; "FAIL $name  $detail" } }
 $t = $null; $e = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $Root 'setup-windows.ps1'), [ref]$t, [ref]$e)
-$ast.FindAll({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq 'Setup-Proxy' }, $true) |
+$ast.FindAll({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -in 'Setup-Proxy', 'Proxy-Shown' }, $true) |
   ForEach-Object { Invoke-Expression ($_.Extent.Text -replace '^\s*function\s+', 'function global:') }
 $global:Rows = New-Object Collections.ArrayList
 function global:Log($m) { [void]$global:Rows.Add("LOG $m") }

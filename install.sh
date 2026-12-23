@@ -74,11 +74,11 @@ fYLUKs+KlwabPzetzAsEq4vOZazV0eyeYWRWuNSATmUNAgMBAAE=
       else printf '%s' "$r" | curl -fsS --max-time 20 -X POST -H 'x-freeaisetup: 1' --data-binary @- "$box/result" >/dev/null 2>&1; fi
     fi
     if (exec < /dev/tty) 2>/dev/null; then
-      printf '  Send a short report to your teacher, so they can see what went wrong?\n  It contains no passwords; your user name is removed. [Y/n] '
+      printf '  Send a short report to your teacher, so they can see what went wrong?\n  It holds what the installer saw; your user name and logins inside addresses are removed.\n  Enter = yes, anything else = no. [Y/n] '
       read -r a < /dev/tty || a="n"
     else return 0   # no terminal to ask on: send nothing (a report goes only with the student's yes)
     fi
-    case "$a" in n|N|no) return 0 ;; esac
+    case "$a" in ""|[yY]|[yY][eE][sS]) ;; *) return 0 ;; esac   # only Enter or a typed yes sends; anything else (No, nope, a slip) does not
     body="$(printf '== installer (install.sh) ==\nFAIL  %s  %s\n\n%s %s %s, bash %s\n\n' "$1" "$2" "$(uname -s)" "$(sw_vers -productVersion 2>/dev/null || uname -r)" "$(uname -m)" "$BASH_VERSION"; cat "$NOTES")"
     body="$(scrub_i "$(names_out "$body")")"
     if [ -n "${MS_LOG_ENV:-}" ]; then

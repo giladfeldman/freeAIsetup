@@ -105,7 +105,10 @@ function Record-Install($part, $kind, $target) {
     if (-not ((Test-Path -LiteralPath $f) -and (@(Get-Content -LiteralPath $f -Encoding UTF8) -contains $line))) {
       Add-Content -LiteralPath $f -Value $line -Encoding UTF8
     }
-  } catch { Log "could not record '$line': $_" }
+  } catch {
+    Log "could not record '$line': $_"
+    if (-not $script:RecordWarned) { $script:RecordWarned = $true; Warn 'Record of what was installed' "could not write installed.tsv in $StateDir, so the uninstall will not remove everything (first: $kind $target)" }
+  }
 }
 function Was-There($dir, $done) {
   # Was this program folder there before this run (the student's, never recorded)? Not when it lacks its finished
@@ -677,9 +680,12 @@ function Test-Site($url, $t = 12) {
   try { Invoke-WebRequest -Uri $url -Method Head -UseBasicParsing -TimeoutSec $t -UserAgent 'MetaScience-setup' | Out-Null; return $true }
   catch { return [bool]$_.Exception.Response }    # an HTTP error still proves the site is reachable
 }
+# A proxy address without its login, for the screen and the log (the AI helper is given the log); the programs get the
+# whole address.
+function Proxy-Shown($p) { return ("$p" -replace '(^|://)[^/\s]*@', '$1') }
 function Setup-Proxy {
   $is = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -ErrorAction SilentlyContinue
-  if ($is.AutoConfigURL) { Log "proxy auto-config script set: $($is.AutoConfigURL)" }
+  if ($is.AutoConfigURL) { Log "proxy auto-config script set: $(Proxy-Shown $is.AutoConfigURL)" }
   # A proxy can come from two places, and they reach different programs: an HTTPS_PROXY/HTTP_PROXY variable of the
   # account is followed by OpenCode, uv, npm and git but ignored by PowerShell's own downloads (so the site check below
   # passes), the Windows setting the other way round. Production 2026-11-30: HTTPS_PROXY pointed at a VPN app that was
@@ -693,19 +699,20 @@ function Setup-Proxy {
   }
   if (-not $proxy) { return }
   if ($proxy -notmatch '^[a-zA-Z]+://') { $proxy = "http://$proxy" }
-  Log "proxy: $proxy"
+  $shown = Proxy-Shown $proxy
+  Log "proxy: $shown"
   $open = $false
   try { $u = [Uri]$proxy; $c = New-Object Net.Sockets.TcpClient; $ar = $c.BeginConnect($u.Host, $u.Port, $null, $null)
         $open = $ar.AsyncWaitHandle.WaitOne(4000) -and $c.Connected; $c.Close() } catch {}
   if (-not $open) {
-    $script:DeadProxy = $proxy
+    $script:DeadProxy = $shown
     if ($var) {
-      Warn 'Proxy' "the setting $var of this account sends internet traffic through $proxy, but nothing answers there; OpenCode follows it and cannot reach the AI."
+      Warn 'Proxy' "the setting $var of this account sends internet traffic through $shown, but nothing answers there; OpenCode follows it and cannot reach the AI."
       Say  '        If you use a VPN or proxy app (for example Clash or v2rayN), start it. If you do not, remove the setting:'
       Say  "        Start menu > type ""environment variables"" > Edit environment variables for your account > $var > Delete > OK."
       Say  '        Then close this window and run the setup again.'
     } else {
-      Warn 'Proxy' "Windows is set to send internet traffic through $proxy, but nothing answers there."
+      Warn 'Proxy' "Windows is set to send internet traffic through $shown, but nothing answers there."
       Say  '        If you use a VPN or proxy app (for example Clash or v2rayN), start it. If you do not,'
       Say  '        open Settings > Network & internet > Proxy and switch off "Use a proxy server". Then run this again.'
     }
@@ -713,8 +720,8 @@ function Setup-Proxy {
   }
   foreach ($n in 'HTTP_PROXY', 'HTTPS_PROXY') { if (-not [Environment]::GetEnvironmentVariable($n)) { Set-Item "env:$n" $proxy } }
   if (-not $env:NO_PROXY) { $env:NO_PROXY = 'localhost,127.0.0.1' }
-  if ($var) { Ok 'Proxy' "downloads go through the proxy in this account's $var setting ($proxy)" }
-  else { Ok 'Proxy' "downloads go through the proxy set in Windows ($proxy)" }
+  if ($var) { Ok 'Proxy' "downloads go through the proxy in this account's $var setting ($shown)" }
+  else { Ok 'Proxy' "downloads go through the proxy set in Windows ($shown)" }
 }
 function Setup-Network {
   # what each site is needed for; a blocked site is replaced by a mirror where one exists
@@ -789,8 +796,9 @@ function Check-SmartAppControl {
   Start-Process 'windowsdefender://appbrowser' -ErrorAction SilentlyContinue
   while ((Get-SacState) -eq 'On') {
     $a = Read-Host '  When it shows Off, press Enter. To stop the setup, type Q. To continue anyway, type C'
-    if ($a -match '^[Qq]') { Say '  Setup stopped. Nothing was installed.'; Send-Result 'stopped'; exit 2 }
-    if ($a -match '^[Cc]') { Warn 'Smart App Control' 'still ON: expect the Python and R checks to fail'; return }
+    if ($a -match '^\s*(q|quit|stop|cancel)\s*$') { Say '  Setup stopped. Nothing was installed.'; Send-Result 'stopped'; exit 2 }
+    # the whole word: "Cancel" once counted as "continue"
+    if ($a -match '^\s*(c|continue)\s*$') { Warn 'Smart App Control' 'still ON: expect the Python and R checks to fail'; return }
   }
   Ok 'Smart App Control' 'now off'
 }
@@ -1759,7 +1767,9 @@ function Setup-CourseFolder {
   }
   try { New-Item -ItemType Directory -Force -Path (Split-Path -Parent $kitHashFile) | Out-Null
         $kitHashes | ConvertTo-Json | Set-Content -LiteralPath $kitHashFile -Encoding UTF8 } catch {}
-  Ok 'Course folder' $CourseDir
+  # a copy that failed (disk full, a folder that cannot be written) is a failure, never an OK line
+  $gone = @(Get-ChildItem -LiteralPath $KitDir -Recurse -File | ForEach-Object { $_.FullName.Substring($KitDir.Length + 1) } | Where-Object { -not (Test-Path -LiteralPath (Join-Path $CourseDir $_)) })
+  if ($gone.Count) { Fail 'Course folder' "$($gone.Count) course file(s) could not be copied to $CourseDir (first: $($gone[0]))" } else { Ok 'Course folder' $CourseDir }
   if (-not (Have 'uv')) { Fail 'Python environment' 'uv is not installed'; return }
   if (-not (Has-Part 'python')) { Skip 'Python course packages' }
   else {
@@ -1777,7 +1787,7 @@ function Setup-CourseFolder {
     try { Copy-Item -LiteralPath $dll -Destination $pm -ErrorAction Stop; Log 'copied msvcp140.dll next to pymupdf' } catch { Log "msvcp140 copy failed: $_" }
   }
   }
-  if ((Py @('config')) -eq 0) { Ok 'OpenCode settings' 'free model as default, 6 MCP tools (off)' } else { Fail 'OpenCode settings' 'could not write opencode.json' }
+  if ((Py @('config')) -eq 0) { Ok 'OpenCode settings' 'free model as default, 6 MCP tools (off until you switch one on)' } else { Fail 'OpenCode settings' 'could not write opencode.json' }
 }
 
 function Run-Check {
@@ -1866,8 +1876,9 @@ function Start-Doctor {
          '"permission": { "edit": "allow", "webfetch": "allow", "external_directory": "allow", "bash": { "*": "allow", "rm *": "deny", "*rm -rf*": "deny", "sudo *": "deny", "chmod *": "deny", "chown *": "deny", "dd *": "deny", "mkfs*": "deny", "diskutil *": "deny", "Remove-Item*": "deny", "del *": "deny", "rd *": "deny", "rmdir *": "deny", "format *": "deny", "reg *": "deny", "Set-ExecutionPolicy*": "deny" } }' + $guard + $(if ($model) { ", `"model`": `"$model`"" } else { '' }) + ' }'
   [IO.File]::WriteAllText((Join-Path $help 'opencode.json'), $cfg, (New-Object Text.UTF8Encoding($false)))
   Say ''
-  Say '  The AI helper starts now. It has read nothing on your laptop except the setup log.'
-  Say '  It runs its fix commands by itself (it is not allowed to delete files or use admin rights) and explains each one.'
+  Say '  The AI helper starts now. It is given the setup log; it can also read other files of your account when a fix needs them.'
+  Say '  It runs its fix commands by itself and explains each one. The usual delete and admin commands are blocked,'
+  Say '  but that is not a complete protection: stop it if it does something you do not want.'
   Say '  To stop the helper: type /exit and press Enter (or press Ctrl+C twice).'
   if (-not $Yes) { Read-Host '  Press Enter to start' | Out-Null }
   & opencode $help --prompt 'Please read AGENTS.md, SETUP-INFO.txt, setup-report.txt and setup-log.txt in this folder. Then explain in simple words what went wrong in my course setup, and help me fix it step by step.'
@@ -1926,7 +1937,10 @@ function Report-File { $r = Join-Path $CourseDir 'setup-report.txt'; if (Test-Pa
 function Summary {
   Step '9/9  Summary'
   if ($DryRun) { Write-Host 'Dry run finished: the lines above show what a real run would do.' -ForegroundColor Yellow }
-  elseif ($script:Failed -eq 0) { Write-Host 'All done. Everything works.' -ForegroundColor Green }
+  elseif ($script:Failed -eq 0) {
+    if (@($script:Rows | Where-Object { $_[0] -eq 'WARN' }).Count) { Write-Host 'All done. Nothing failed, but some steps gave a warning (see the WARN lines above).' -ForegroundColor Green }
+    else { Write-Host 'All done. Everything works.' -ForegroundColor Green }
+  }
   else {
     Write-Host 'Something needs attention (see the FAIL lines above). Run the setup again first; it repairs most problems.' -ForegroundColor Red
     Say "If it still fails, show the teacher: $(Report-File)"
@@ -2026,10 +2040,10 @@ function Offer-Help {
   # Every failing run ends here, however it stopped: a check that failed, a stop in step 1, or an unexpected error.
   if ($script:Failed -eq 0 -or $DryRun -or $Yes -or $FromUpdate) { return }
   Say ''
-  $a = Read-Host '  Send this setup report to your teacher, so they can see what went wrong? It contains no passwords and no course work; your user name is removed. [Y/n]'
-  if ($a -notmatch '^(n|no)$') { Send-Log }
+  $a = Read-Host '  Send this setup report to your teacher, so they can see what went wrong? It holds the setup log, no course work; your user name and logins inside addresses are removed. Enter = yes, anything else = no. [Y/n]'
+  if ($a -match '^\s*(y|yes)?\s*$') { Send-Log }   # only Enter or a typed yes sends; anything else (No, nope, a slip) does not
   $a = Read-Host 'Some steps failed. Start the AI setup helper? It reads the setup log and fixes what it can, explaining each step. [Y/n]'
-  if ($a -notmatch '^(n|no)$') { Start-Doctor }
+  if ($a -match '^\s*(y|yes)?\s*$') { Start-Doctor }
 }
 
 # ---------- main ---------------------------------------------------------------

@@ -12,7 +12,7 @@ T="$(printf '\t')"
 # the setup side: lift record_install, add_path and the side-folder helpers
 { sed -n '/^record_install() {/,/^recorded_paths() {/p' "$ROOT/setup-mac.sh" | sed '$d'
   sed -n '/^side_dirs() {/,/^  done; return 0; }/p' "$ROOT/setup-mac.sh"
-  sed -n '/^add_path() {/,/^}/p' "$ROOT/setup-mac.sh"; } > "$W/f.sh"
+  sed -n '/^names_dir() {/,/^}/p; /^add_path() {/,/^}/p' "$ROOT/setup-mac.sh"; } > "$W/f.sh"
 (
   export HOME="$W/home"; mkdir -p "$HOME/.config/uv"   # uv's folder was there before the setup
   STATE_DIR="$W/state"; DRY_RUN=0; PLATFORM=mac; RUN_START=$(( $(date +%s) - 2 ))

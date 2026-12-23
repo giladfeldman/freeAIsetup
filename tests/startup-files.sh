@@ -10,7 +10,7 @@ pass=0; fail=0
 check() { if eval "$2"; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL $1"; fi; }
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
 { sed -n '/^record_install() {/,/^recorded_paths() {/p' "$ROOT/setup-mac.sh" | sed '$d'
-  sed -n '/^add_path() {/,/^}/p' "$ROOT/setup-mac.sh"; } > "$W/f.sh"
+  sed -n '/^names_dir() {/,/^}/p; /^add_path() {/,/^}/p' "$ROOT/setup-mac.sh"; } > "$W/f.sh"
 setup() { # $1 = case folder, $2 = platform; the files already in its home are made by the caller
   ( export HOME="$W/$1/home"; STATE_DIR="$W/$1/state"; DRY_RUN=0; PLATFORM="$2"; RUN_START=$(date +%s)
     . "$W/f.sh"; mkdir -p "$W/$1/tool/bin"; add_path "$W/$1/tool/bin" core ) > "$W/$1.out" 2>&1

@@ -128,10 +128,10 @@ This check gave the AI a real (fictional) article abstract. The AI extracted fou
 
 1. **Run the setup again** (paste the same line again). It skips everything that already works and repairs the rest. Most problems (slow Wi-Fi, a busy server) go away on the second run.
 2. **Let the AI setup helper look at it.** When something fails, the setup asks *"Start the AI setup helper?"* Press Enter. OpenCode starts in the same window with a free AI model. It reads the setup log, explains in plain words what went wrong, and suggests fixes one step at a time.
-   - The helper explains each fix in one sentence and then runs it by itself. It is not allowed to delete files, use administrator rights or change security settings; if a fix needs one of those, it tells you the exact command and you decide whether to type it.
+   - The helper explains each fix in one sentence and then runs it by itself. The usual commands for deleting files, using administrator rights and changing security settings are blocked. This is not a complete protection: stop it (see below) if it does something you do not want. If a fix needs one of those, it tells you the exact command and you decide whether to type it.
    - The helper never removes or upgrades software you already have, and never asks for passwords or accounts.
    - To stop it, type `/exit` and press Enter. If it cannot fix the problem, it writes a note for the teacher in the folder **`MetaScience-help`** in your home folder.
-3. **Send the report to the teacher.** When something fails, the setup also asks *"Send this setup report to your teacher?"* Press Enter (yes). You get a short code (for example `AB3XYZ`): tell the teacher this code. The report contains no passwords and no course work; your user name is removed. If sending does not work, show the teacher the file **`setup-report.txt`** in your MetaScience folder.
+3. **Send the report to the teacher.** When something fails, the setup also asks *"Send this setup report to your teacher?"* Press Enter for yes; any other answer sends nothing. You get a short code (for example `AB3XYZ`): tell the teacher this code. The report holds the setup log and no course work; your user name and logins inside addresses are removed. If sending does not work, show the teacher the file **`setup-report.txt`** in your MetaScience folder.
 4. **"AI step" FAIL only?** The free AI may be busy. Everything else is fine. Try later with the check command below.
 
 To start the AI helper again later:

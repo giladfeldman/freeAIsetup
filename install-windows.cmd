@@ -38,9 +38,13 @@ echo  Git, Node.js, uv, R, RStudio, Quarto, OpenCode and (optional) VS Code. Sho
 echo.
 rem The teacher's log box hears about this stop too (with a yes). The policy forbids script files, not this command.
 set "MS_SEND="
-set /p MS_SEND=  Send a short report to your teacher, so they can see what went wrong? It contains no passwords and no names. [Y/n]
-if /i "%MS_SEND%"=="n" goto managed_end
-if /i "%MS_SEND%"=="no" goto managed_end
+set /p MS_SEND=  Send a short report to your teacher, so they can see what went wrong? It holds only the message above. Enter = yes, anything else = no. [Y/n]
+rem Only Enter or a typed yes sends; anything else does not.
+if not defined MS_SEND goto managed_send
+if /i "%MS_SEND%"=="y" goto managed_send
+if /i "%MS_SEND%"=="yes" goto managed_send
+goto managed_end
+:managed_send
 powershell -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol = 'Tls12'; $b = '== installer (install-windows.cmd) ==' + [char]10 + 'FAIL  Managed computer  PowerShell policy %MS_POL% forbids setup scripts'; $u = if ($env:MS_LOG_URL) { $env:MS_LOG_URL.TrimEnd('/') } else { 'https://freeaisetup-logs.giladfel.workers.dev' }; $h = @{ 'x-freeaisetup' = '1' }; if ($env:MS_LOG_ENV) { $h['x-freeaisetup-env'] = $env:MS_LOG_ENV }; try { $r = Invoke-WebRequest -UseBasicParsing -Method Post -Uri ($u + '/upload?platform=windows&version=zip&result=failed') -Headers $h -Body $b -TimeoutSec 60; Write-Host ('  Sent. Your code is ' + ([string]$r.Content).Trim() + '. Tell your teacher this code.') } catch { Write-Host '  Could not send it (no internet?). Show this window to your teacher instead.' }"
 :managed_end
 echo.

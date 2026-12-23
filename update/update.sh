@@ -35,7 +35,8 @@ vercmp_gt() { # true if $1 > $2 (dotted numbers)
 sync_dir() { # copy $1 over $2, removing files that $1 does not have
   mkdir -p "$2"
   (cd "$2" && find . -type f) | while IFS= read -r f; do [ -e "$1/$f" ] || rm -f "$2/$f"; done
-  (cd "$1" && tar -cf - .) | (cd "$2" && tar -xf -)
+  (cd "$1" && tar -cf - .) | (cd "$2" && tar -xf -) || return 1
+  (cd "$1" && find . -type f) | while IFS= read -r f; do cmp -s "$1/$f" "$2/$f" || exit 1; done   # every file arrived
 }
 
 if [ "$AUTO" = 1 ] && [ -z "${CODESPACES:-}" ]; then
@@ -85,7 +86,8 @@ if [ "$ROLLBACK" = 1 ]; then
     note "rollback refused: the previous version ($(head -1 "$PREV/VERSION")) would add the daily background update check again"
     echo "The previous version is not restored: it would add the daily background update check again."; exit 1
   fi
-  sync_dir "$PREV" "$PACK"; note "rolled back to $(head -1 "$PACK/VERSION")"; exit 0
+  sync_dir "$PREV" "$PACK" || { note "rollback NOT finished: some files could not be written in $PACK"; echo "The previous version could not be put back completely (disk full, or the folder is read-only?)."; exit 1; }
+  note "rolled back to $(head -1 "$PACK/VERSION")"; exit 0
 fi
 
 CURRENT="$(head -1 "$PACK/VERSION" 2>/dev/null | tr -d '\r ')"; CURRENT="${CURRENT:-0}"
@@ -137,8 +139,11 @@ while read -r rel want; do
 done < "$WORK/files.txt"
 (cd "$STAGE" && find . -type f | sed 's#^\./##') | while IFS= read -r f; do awk -v f="$f" '$1 == f { found = 1 } END { exit !found }' "$WORK/files.txt" || rm -f "$STAGE/$f"; done
 chmod +x "$STAGE/setup-mac.sh" "$STAGE/update/update.sh" 2>/dev/null
-rm -rf "$PREV"; sync_dir "$PACK" "$PREV"
-sync_dir "$STAGE" "$PACK"
+rm -rf "$PREV"; sync_dir "$PACK" "$PREV" || { note "update $LATEST NOT applied: the current version could not be kept for a rollback (disk full?)"; exit 1; }
+if ! sync_dir "$STAGE" "$PACK"; then
+  if sync_dir "$PREV" "$PACK"; then back="version $CURRENT was put back"; else back="the pack is incomplete now: paste the install line again"; fi
+  note "update $LATEST NOT applied: some files could not be written in $PACK; $back"; exit 1
+fi
 note "updated $CURRENT -> $LATEST ($CHANGED files)"
 [ -n "${MS_UPDATE_NO_SETUP:-}" ] && { note "test mode: setup re-run skipped"; exit 0; }
 run_setup; code=$?

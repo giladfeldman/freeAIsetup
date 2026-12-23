@@ -72,6 +72,34 @@ function Remove-Folder($path) {   # $true when gone now or as soon as it is free
   }
 }
 $script:Later = @()
+function Refusal($kind, $target) {
+  # A record line is trusted only when it can be one of the setup's own: the file can be damaged or changed, and what it
+  # names is deleted or given to another program. Returns why a line is not used, '' when it is fine.
+  $t = "$target".Replace('/', $(if ($kind -in 'dir', 'file', 'inno', 'pack') { '\' } else { '/' }))
+  switch ($kind) {
+    'rpkg'     { if ($t -notmatch '^[A-Za-z][A-Za-z0-9.]*$') { return 'not an R package name' }; return '' }
+    'vsext'    { if ($t -notmatch '^[A-Za-z0-9][A-Za-z0-9-]*\.[A-Za-z0-9][A-Za-z0-9._-]*$') { return 'not an add-on name' }; return '' }
+    'winget'   { if ($t -notmatch '^[A-Za-z0-9][A-Za-z0-9.+_-]*$') { return 'not a program name' }; return '' }
+    'app'      { if ($t -notmatch '^[A-Za-z0-9][A-Za-z0-9 .+_-]{4,}\*?$') { return 'not a program name' }; return '' }
+    'env'      { if ($t -notmatch '^(TEMP|TMP)=') { return 'not a setting the setup changes' }; return '' }
+    'task'     { if ($t -ne $UpdateTask) { return 'not a task of the setup' }; return '' }
+    { $_ -in 'uvdata', 'renviron', 'path', 'pathdir' } { return '' }   # nothing is deleted by these names, or only an empty folder
+    { $_ -in 'dir', 'file', 'inno', 'pack' } { break }
+    default    { return 'this uninstaller does not know this kind of entry' }
+  }
+  if ($t -notmatch '^[A-Za-z]:\\' -or $t -match '[*?"<>|]') { return 'not a full path' }
+  if ($t -match '\\\.{1,2}(\\|$)') { return 'not a plain path' }
+  $n = $t.TrimEnd('\').ToLowerInvariant()
+  if ($n -match '^[a-z]:$') { return 'the whole disk' }
+  $win = "$env:SystemRoot".TrimEnd('\').ToLowerInvariant()
+  if ($win -and "$n\".StartsWith("$win\")) { return 'part of Windows' }
+  $mine = @($env:USERPROFILE, $env:LOCALAPPDATA, $env:APPDATA, $env:ProgramData, $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:OneDrive, $env:TEMP)
+  $mine += @('MyDocuments', 'Desktop', 'MyPictures', 'MyMusic', 'MyVideos', 'Programs', 'StartMenu' | ForEach-Object { [Environment]::GetFolderPath($_) })
+  if ($env:USERPROFILE) { $mine += @('Documents', 'Desktop', 'Downloads', 'Pictures', 'Music', 'Videos', 'AppData', '.config', '.local', '.local\bin', '.local\share', '.ssh' | ForEach-Object { Join-Path $env:USERPROFILE $_ }) }
+  if ($env:LOCALAPPDATA) { $mine += Join-Path $env:LOCALAPPDATA 'Programs' }
+  foreach ($m in $mine) { if ($m -and "$($m.TrimEnd('\').ToLowerInvariant())\".StartsWith("$n\")) { return 'it is, or holds, one of your own folders' } }
+  return ''
+}
 function Run-Exe($exe, [string[]]$argList, $timeoutSec = 900) {
   if ($Fake) {   # MS_TEST_FAKE_EXIT='<text>=<code>': a command line holding <text> returns <code> (tests of the fallbacks)
     $cl = "$exe $($argList -join ' ')"; Log "would run: $cl"
@@ -176,6 +204,10 @@ $order = @{ rpkg = 0; uvdata = 1; app = 2; vsext = 2; task = 3; winget = 4; inno
 # directive 2026-11-24: nothing of the setup runs on its own); the pack stays while other parts stay.
 $todo = @($items | Where-Object { $_.kind -eq 'task' -or ($chosen -contains $_.part -and -not ($keepPack -and $_.kind -eq 'pack')) } | Sort-Object { $order[$_.kind] })
 if ($delCourse) { $todo += $course[0] }
+$todo = @(foreach ($it in $todo) {
+  $why = Refusal $it.kind $it.target
+  if ($why) { Fail "$($it.kind) $($it.target)" "not removed, $why; the setup's record of what it installed may be damaged. Show this to the teacher" | Out-Null } else { $it }
+})
 $done = @()
 Say ''
 $pk = @($todo | Where-Object { $_.kind -eq 'rpkg' })
@@ -370,6 +402,7 @@ function Remove-RlibLine($f) {
   if ($rdir -and (Test-Path -LiteralPath $rdir) -and @(Get-ChildItem -LiteralPath $rdir -Recurse -Filter DESCRIPTION -ErrorAction SilentlyContinue).Count) {
     Log "R packages are still in $rdir; its .Renviron line stays"; return
   }
+  if ($rdir) { $why = Refusal 'dir' $rdir; if ($why) { Log "R package folder $rdir not removed: $why"; $rdir = '' } }   # the line can be edited: only a folder of its own is deleted
   if ($DryRun) { Say "  [dry-run] take the setup's R package folder line out of $f"; return }
   if ($rdir -and (Test-Path -LiteralPath $rdir)) { Remove-Folder $rdir | Out-Null }
   if ($rdir) { try { [IO.Directory]::Delete((Split-Path -Parent $rdir)) } catch {} }   # the account's own folder, once empty
