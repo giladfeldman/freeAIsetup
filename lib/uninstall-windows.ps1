@@ -189,7 +189,8 @@ $vb = @($todo | Where-Object { $_.part -eq 'vibe' -and $_.kind -eq 'file' -and $
 $vbHome = @($todo | Where-Object { $_.part -eq 'vibe' -and $_.kind -eq 'dir' -and $_.target -like '*\.vibe' -and (Test-Path -LiteralPath $_.target) })
 if ($vb.Count -and $vbHome.Count) {
   if ($DryRun) { Say '  [dry-run] sign out of Mistral Vibe' }
-  elseif ((Run-Exe $vb[0].target @('logout') 120) -eq 0) { Ok 'Mistral Vibe' 'signed out' }
+  elseif ((Run-Exe $vb[0].target @('logout') 120) -eq 0 -or (Run-Exe $vb[0].target @('logout') 120) -eq 0) {   # twice: a slow laptop can pass Vibe's own 30-second limit
+    Ok 'Mistral Vibe' 'signed out' }
   else { Say "  Mistral Vibe could not sign out by itself. Its sign-in may stay in Windows' Credential Manager (entries named ai.mistral.vibe); you can delete them there." }
 }
 $pk = @($todo | Where-Object { $_.kind -eq 'rpkg' })

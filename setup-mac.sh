@@ -416,7 +416,7 @@ part_gb() {
     codex) if is_tool codex; then echo 0; else echo 0.5; fi ;;
     claude) if is_tool claude; then echo 0; else echo 0.4; fi ;;
     articles) if af_here; then echo 0; else echo 0.1; fi ;;   # 1 MB, and its PDF reader via uv
-    vibe) if is_tool vibe; then echo 0; else echo 0.3; fi ;;   # 276 MB on Windows, 2026-12-23
+    vibe) if is_tool vibe; then echo 0; else echo 0.6; fi ;;   # 528 MB on Linux, 2026-12-23; Macs not measured
   esac
 }
 estimate_gb() { # disk space this run will use: only the chosen parts that are not on this computer yet
@@ -488,7 +488,7 @@ ask_extras() { # the optional extras ($1: which, default all), each explained an
   say "  services it asks) want one. It is kept only on this computer and sent only to those three services."
   ask_yes_no "  Install article-finder?" && EXTRA="$EXTRA articles" ;; esac
   case "$only" in *" vibe "*)
-  say ""; say "--- Optional: Mistral Vibe, a backup AI assistant  (recommended: no, unless your free AI often runs out; about 0.3 GB) ---"
+  say ""; say "--- Optional: Mistral Vibe, a backup AI assistant  (recommended: no, unless your free AI often runs out; about 0.6 GB) ---"
   say "  A separate AI assistant from Mistral, a French company, with its own free monthly allowance: something to"
   say "  go on with when OpenCode's free models have run out. It needs a free Mistral account (you sign in in the"
   say "  browser the first time you type vibe). Mistral trains its AI on what free users send, unless you turn that"
@@ -1135,7 +1135,7 @@ npm_tools() { # $1 = part, $2 = minimum Node.js (major.minor), $3 = name for mes
 install_vibe() { # Mistral Vibe with uv; one already on this computer is kept as it is
   if is_tool vibe; then ok "Mistral Vibe" "already installed"; return 0; fi
   if have vibe; then not_tool vibe "Mistral Vibe"; return 0; fi
-  if [ "$DRY_RUN" = 1 ]; then say "  [dry-run] uv tool install --python 3.12 --exclude-newer $VIBE_CUTOFF $VIBE_PKG"; return 0; fi
+  if [ "$DRY_RUN" = 1 ]; then say "  [dry-run] uv tool install --compile-bytecode --python 3.12 --exclude-newer $VIBE_CUTOFF $VIBE_PKG"; return 0; fi
   have uv || { fail "Mistral Vibe" "uv is not installed, so it cannot be installed"; return 0; }
   local tools bin made="" t p code TAB=$'\t'
   tools="$(uv tool dir 2>/dev/null)"; bin="$(uv tool dir --bin 2>/dev/null)"
@@ -1145,14 +1145,16 @@ install_vibe() { # Mistral Vibe with uv; one already on this computer is kept as
   for t in vibe vibe-acp vibe-app-server; do { [ -e "$bin/$t" ] || [ -L "$bin/$t" ]; } || made="$made
 file$TAB$bin/$t"; done
   [ -e "$HOME/.vibe" ] || record_install vibe dir "$HOME/.vibe"
-  run uv tool install --python 3.12 --exclude-newer "$VIBE_CUTOFF" "$VIBE_PKG"; code=$?
+  # --compile-bytecode: Python's files are prepared now. Otherwise Vibe does it at its first start, which on a slow laptop
+  # passed Vibe's own 30-second limit (its sign-out failed so on 2026-12-23)
+  run uv tool install --compile-bytecode --python 3.12 --exclude-newer "$VIBE_CUTOFF" "$VIBE_PKG"; code=$?
   if [ "$code" != 0 ]; then echo "uv tool install with the date limit: exit $code; once more with the version only" >> "$LOG_FILE"
-    run uv tool install --python 3.12 "$VIBE_PKG"; code=$?; fi
+    run uv tool install --compile-bytecode --python 3.12 "$VIBE_PKG"; code=$?; fi
   while IFS="$TAB" read -r t p; do [ -n "$p" ] && [ -e "$p" ] && record_install vibe "$t" "$p"; done <<EOF_VB
 $made
 EOF_VB
   [ "$code" = 0 ] || { fail "Mistral Vibe" "uv could not install it; see $LOG_FILE"; return 0; }
-  add_path "$bin" vibe
+  add_path "$bin"   # uv's own folder for commands: it belongs to the AI part, like uv
   if is_tool vibe; then ok "Mistral Vibe" "installed"; else fail "Mistral Vibe" "installed, but 'vibe' does not start; see $LOG_FILE"; fi
   return 0
 }

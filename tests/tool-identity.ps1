@@ -25,6 +25,7 @@ function Fail($n, $m) { [void]$script:Said.Add("FAIL ${n}: $m") }
 function Say($m) { [void]$script:Said.Add("SAY $m") }
 function Log($m) { Add-Content -LiteralPath $LogFile -Value $m }
 function Node-Version { [version]'22.23.5' }
+function Run-Native { [void]$script:Said.Add("RUN $args"); 1 }
 function Npm-Install($part, $pkgs) { [void]$script:Said.Add("NPM $pkgs"); $true }
 function Record-Install { [void]$script:Said.Add("RECORD $args") }
 function Add-UserPath { [void]$script:Said.Add("PATH $args") }
@@ -59,7 +60,7 @@ try {
     Check "$t, the real one: already installed" ($o -match 'OK [^|]*already installed') "said: $o"
     $o = Run-Case $t 'other'
     $okOther = if ($t -eq 'node') { $o -match 'NOT FOUND' -and $o -notmatch 'already installed' }   # Find-Tool goes on to Node.js's own folders
-               else { $o -match 'WARN [^|]*not ' -and $o -notmatch 'already installed|NPM |DOWNLOAD' }
+               else { $o -match 'WARN [^|]*not ' -and $o -notmatch 'already installed|NPM |RUN |DOWNLOAD' }
     Check "$t, another program with that name: not 'already installed', nothing added over it" $okOther "said: $o"
   }
   # Mistral Vibe 2.x puts its Python and folder before its name (read 2026-12-23); a word that only ends in "vibe" is not it

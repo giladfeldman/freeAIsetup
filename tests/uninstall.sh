@@ -200,6 +200,8 @@ vibe_state 'exit 0' noold; rc="$(MS_TEST_FAKE_UNINSTALL= un '' --parts=vibe --ye
 check "vibe, a sign-in from before the setup: not signed out, its folder kept" '[ "$rc" = 0 ] && [ ! -e "$W/said.txt" ] && [ -d "$W/vh/.vibe" ] && [ ! -e "$W/vb/vibe" ]'
 vibe_state 'exit 1'; rc="$(MS_TEST_FAKE_UNINSTALL= un '' --parts=vibe --yes)"
 check "vibe, the sign-out fails: said, with where to delete it, and the rest is removed" '[ "$rc" = 0 ] && grep -q "could not sign out by itself" "$W/out.txt" && [ ! -e "$W/vb/vibe" ]'
+vibe_state '[ -f "$0.tried" ] && exit 0; : > "$0.tried"; exit 1'; rc="$(MS_TEST_FAKE_UNINSTALL= un '' --parts=vibe --yes)"
+check "vibe, the sign-out works at the second try: signed out" '[ "$rc" = 0 ] && grep -q "Mistral Vibe.*signed out" "$W/out.txt" && [ "$(wc -l < "$W/said.txt")" = 2 ]'
 vibe_state 'exit 0'; rc="$(un '' --parts=ai --yes)"
 check "the AI part removed: Mistral Vibe goes too, and it is said" '[ "$rc" = 0 ] && grep -q "Mistral Vibe is removed too" "$W/out.txt" && [ ! -e "$W/vt/mistral-vibe" ]'
 vibe_state 'exit 0'; rc="$(un '' --parts=quarto --yes)"

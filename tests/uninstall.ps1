@@ -81,7 +81,7 @@ try {
     $oldHome = $env:USERPROFILE
     try { $env:USERPROFILE = $vhome
       & { $DryRun = $false; $VibePkg = 'x'; $VibeCutoff = 'x'; $LogFile = D 'v.log'; $standIn = @{ on = $false }; $rec = New-Object System.Collections.ArrayList
-          function Have($c) { $c -eq 'uv' }; function Is-Tool($c) { $standIn.on }; function Ok { }; function Fail { }; function Log { }; function Add-UserPath { }
+          function Have($c) { $c -eq 'uv' }; function Is-Tool($c) { $standIn.on }; function Not-Tool { }; function Ok { }; function Fail { }; function Log { }; function Add-UserPath { }
           function uv { if ($args -contains '--bin') { $vbin } else { $vtools } }
           function Run-Native { New-Item -ItemType Directory -Force -Path (Join-Path $vtools 'mistral-vibe') | Out-Null; foreach ($n in 'vibe', 'vibe-acp', 'vibe-app-server') { Set-Content -LiteralPath (Join-Path $vbin "$n.exe") -Value 'x' }; $standIn.on = $true; 0 }
           function Record-Install($part, $kind, $target) { [void]$rec.Add("$part $kind $(Split-Path -Leaf $target)") }

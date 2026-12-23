@@ -1094,7 +1094,7 @@ $PartInfo = @{
   codex   = @{ name = 'Codex (OpenAI; for a ChatGPT plan)';       gb = 0.5 }
   claude  = @{ name = 'Claude Code (Anthropic; for a paid Claude plan)'; gb = 0.4 }
   articles = @{ name = 'article-finder (an AI skill: finds open-access papers)'; gb = 0.1 }   # 1 MB, and its PDF reader via uv
-  vibe     = @{ name = 'Mistral Vibe (a backup AI assistant with its own free allowance)'; gb = 0.3 }   # 276 MB, measured 2026-12-23
+  vibe     = @{ name = 'Mistral Vibe (a backup AI assistant with its own free allowance)'; gb = 0.4 }   # 322 MB, measured 2026-12-23
 }
 # Pinned versions (checked 2026-11-16), installed with npm into a folder of their own per part; the GitHub CLI comes
 # as its official zip. A tool already on this computer is used as it is (never upgraded).
@@ -1209,7 +1209,7 @@ function Ask-Extras([string[]]$only = $AskParts) {   # the optional extras, each
   }
   if ($only -contains 'vibe') {
   Say ''
-  Say '--- Optional: Mistral Vibe, a backup AI assistant  (recommended: no, unless your free AI often runs out; about 0.3 GB) ---'
+  Say '--- Optional: Mistral Vibe, a backup AI assistant  (recommended: no, unless your free AI often runs out; about 0.4 GB) ---'
   Say '  A separate AI assistant from Mistral, a French company, with its own free monthly allowance: something to'
   Say '  go on with when OpenCode''s free models have run out. It needs a free Mistral account (you sign in in the'
   Say '  browser the first time you type vibe). Mistral trains its AI on what free users send, unless you turn that'
@@ -1608,7 +1608,7 @@ function Install-NpmTools($part, $tools, $minNode) {   # $tools: @{ pkg; cmd; na
 function Install-Vibe {   # Mistral Vibe with uv; one already on this computer is kept as it is
   if (Is-Tool 'vibe') { Ok 'Mistral Vibe' 'already installed'; return }
   if (Have 'vibe') { Not-Tool 'vibe' 'Mistral Vibe'; return }
-  if ($DryRun) { Say "  [dry-run] uv tool install --python 3.12 --exclude-newer $VibeCutoff $VibePkg"; return }
+  if ($DryRun) { Say "  [dry-run] uv tool install --compile-bytecode --python 3.12 --exclude-newer $VibeCutoff $VibePkg"; return }
   if (-not (Have 'uv')) { Fail 'Mistral Vibe' 'uv is not installed, so it cannot be installed'; return }
   $tools = "$((& uv tool dir) 2>$null | Select-Object -First 1)".Trim(); $bin = "$((& uv tool dir --bin) 2>$null | Select-Object -First 1)".Trim()
   if (-not $tools -or -not $bin) { Fail 'Mistral Vibe' "uv did not say where it keeps its tools; see $LogFile"; return }
@@ -1617,12 +1617,14 @@ function Install-Vibe {   # Mistral Vibe with uv; one already on this computer i
   $made = @($made | Where-Object { -not (Test-Path -LiteralPath $_[1]) })
   $home2 = Join-Path $env:USERPROFILE '.vibe'
   if (-not (Test-Path -LiteralPath $home2)) { Record-Install 'vibe' 'dir' $home2 }
-  $code = Run-Native 'uv' @('tool', 'install', '--python', '3.12', '--exclude-newer', $VibeCutoff, $VibePkg) 1800
+  # --compile-bytecode: Python's files are prepared now. Otherwise Vibe does it at its first start, which on a slow laptop
+  # passed Vibe's own 30-second limit (its sign-out failed so on 2026-12-23)
+  $code = Run-Native 'uv' @('tool', 'install', '--compile-bytecode', '--python', '3.12', '--exclude-newer', $VibeCutoff, $VibePkg) 1800
   if ($code -ne 0) { Log "uv tool install with the date limit: exit $code; once more with the version only"
-                     $code = Run-Native 'uv' @('tool', 'install', '--python', '3.12', $VibePkg) 1800 }
+                     $code = Run-Native 'uv' @('tool', 'install', '--compile-bytecode', '--python', '3.12', $VibePkg) 1800 }
   foreach ($m in $made) { if (Test-Path -LiteralPath $m[1]) { Record-Install 'vibe' $m[0] $m[1] } }
   if ($code -ne 0) { Fail 'Mistral Vibe' "uv could not install it; see $LogFile"; return }
-  Add-UserPath $bin 'vibe'
+  Add-UserPath $bin   # uv's own folder for commands: it belongs to the AI part, like uv
   if (Is-Tool 'vibe') { Ok 'Mistral Vibe' 'installed' } else { Fail 'Mistral Vibe' "installed, but 'vibe' does not start; see $LogFile" }
 }
 function Install-Extras {

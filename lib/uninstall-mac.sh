@@ -150,12 +150,15 @@ vbhome="$(printf '%s\n' "$TODO" | awk -F'\t' '$1 == "vibe" && $2 == "dir" && $3 
 if [ -n "$vb" ] && [ -x "$vb" ] && [ -n "$vbhome" ] && [ -d "$vbhome" ]; then
   if [ "$DRY_RUN" = 1 ]; then say "  [dry-run] sign out of Mistral Vibe"
   else
-    echo "\$ $vb logout" >> "$LOG_FILE"; n=0
-    if [ -n "$FAKE" ]; then echo "would run: $vb logout" >> "$LOG_FILE"; true & vbpid=$!
-    else "$vb" logout < /dev/null >> "$LOG_FILE" 2>&1 & vbpid=$!; fi
-    while kill -0 "$vbpid" 2>/dev/null && [ "$n" -lt 120 ]; do sleep 1; n=$((n+1)); done
-    kill "$vbpid" 2>/dev/null
-    if wait "$vbpid" 2>/dev/null; then ok "Mistral Vibe" "signed out"
+    vbok=0; for try in 1 2; do   # twice: a slow laptop can pass Vibe's own 30-second limit
+      echo "\$ $vb logout" >> "$LOG_FILE"; n=0
+      if [ -n "$FAKE" ]; then echo "would run: $vb logout" >> "$LOG_FILE"; true & vbpid=$!
+      else "$vb" logout < /dev/null >> "$LOG_FILE" 2>&1 & vbpid=$!; fi
+      while kill -0 "$vbpid" 2>/dev/null && [ "$n" -lt 120 ]; do sleep 1; n=$((n+1)); done
+      kill "$vbpid" 2>/dev/null
+      wait "$vbpid" 2>/dev/null && { vbok=1; break; }
+    done
+    if [ "$vbok" = 1 ]; then ok "Mistral Vibe" "signed out"
     else say "  Mistral Vibe could not sign out by itself. Its sign-in may stay in your computer's password store (on a Mac: Keychain Access, entries named ai.mistral.vibe); you can delete them there."; fi
   fi
 fi

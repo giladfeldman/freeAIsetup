@@ -402,7 +402,8 @@ OpenCode have run out. (Not installed? Run the setup again and choose again, see
 2. ✋ **Turn off training.** Mistral trains its AI on what free users send, unless you switch it off. Go to
    `admin.mistral.ai`, then **Manage > Vibe > Privacy**, and switch off **Allow your interactions to be used to train our
    models**. If you cannot find that switch, ask your teacher before you use it. Mistral may move it.
-3. Open a terminal in your course folder, type `vibe`, press Enter, and sign in with your Mistral account in the browser.
+3. Open a terminal in your course folder, type `vibe`, press Enter, and sign in with your Mistral account in the browser. The first start can take a minute
+   on a slow laptop.
 
 **Using it:**
 
