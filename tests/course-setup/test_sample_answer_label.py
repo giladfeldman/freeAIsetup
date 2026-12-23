@@ -22,7 +22,7 @@ FAILS = 0
 
 
 def python_row(skip_ai: bool, ai_writes: bool) -> str:
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         course = pathlib.Path(d) / "course"
         (course / "check").mkdir(parents=True)
 
