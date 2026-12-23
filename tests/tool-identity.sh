@@ -119,7 +119,16 @@ extra "vibe after a run that was cut off: the half-made folder is recorded too" 
 gh_rec() { # $1 = yes | no: is gh in the archive
   rm -rf "$W/gh"; mkdir -p "$W/gh/home"
   ( HOME="$W/gh/home"; DRY_RUN=0; BLOCKED=" "; PLATFORM=linux; ARCH_ID=x64; GH_VERSION=t; LOG_FILE="$W/log.txt"
-    ok() { :; }; fail() { :; }; warn() { :; }; say() { :; }; add_path() { :; }; have() { return 1; }; is_tool() { return 1; }; retry() { :; }; sha256_of() { echo x; }; gh_sha256() { echo x; }
+    ok() { :; }
+    fail() { :; }
+    warn() { :; }
+    say() { :; }
+    add_path() { :; }
+    have() { return 1; }
+    is_tool() { return 1; }
+    retry() { :; }
+    sha256_of() { echo x; }
+    gh_sha256() { echo x; }
     tar() { [ "$GH_IN" = no ] || { mkdir -p "$4/g/bin"; echo x > "$4/g/bin/gh"; }; }; GH_IN="$1"
     record_install() { echo "$1 $2 ${3#"$HOME"/}"; }
     eval "$(sed -n '/^install_gh() {/,/^}/p' "$ROOT/setup-mac.sh")"; install_gh ) 2>/dev/null | sort | tr '\n' ','
