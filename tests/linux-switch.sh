@@ -11,8 +11,9 @@ A="opencode-linux-x64-baseline.tar.gz"
 SUM="$(sed -n "s/^ *$V:$A) echo \([0-9a-f]\{64\}\) ;;.*/\1/p" "$SRC/setup-mac.sh" | head -1)"
 [ -n "$V" ] && [ -n "$SUM" ] || { echo "FAIL no pinned OpenCode version or checksum for $A in setup-mac.sh"; exit 1; }
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
-curl -fsSL --retry 2 -m 600 -o "$W/$A" "https://github.com/anomalyco/opencode/releases/download/v$V/$A" \
-  || { echo "FAIL could not download OpenCode $V"; exit 1; }
+got=0; for try in 1 2 3 4 5 6 7 8; do   # a slow connection cuts the download off: go on where it stopped (the checksum below decides)
+  curl -fsSL -C - -m 600 -o "$W/$A" "https://github.com/anomalyco/opencode/releases/download/v$V/$A" && { got=1; break; }; sleep 5; done
+[ "$got" = 1 ] || { echo "FAIL could not download OpenCode $V"; exit 1; }
 echo "$SUM  $W/$A" | sha256sum -c --quiet - || { echo "FAIL OpenCode $V does not match the setup's checksum"; exit 1; }
 tar -xzf "$W/$A" -C "$W"; OC="$(find "$W" -type f -name opencode | head -1)"; chmod +x "$OC"
 FAIL=0
