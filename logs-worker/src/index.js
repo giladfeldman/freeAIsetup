@@ -7,6 +7,7 @@ import { onFailedReport, environmentOf, runDigest, runDaily, runScheduled, KEEP_
 
 const MAX_BYTES = 1_500_000;         // a full setup log is ~100-400 KB
 // KEEP_SECONDS (180 days, src/alerts.js): reports are deleted automatically after it, and issue records never outlive it
+const byteLength = (s) => new TextEncoder().encode(s).length;   // what is stored: a Chinese letter is one character, 3 bytes
 const PLATFORMS = new Set(["windows", "mac", "linux", "codespace"]);
 
 // All alert work runs in ONE Durable Object, one job at a time (d-09bd19; see src/alerts.js "One at a time").
@@ -105,7 +106,7 @@ export default {
       const len = Number(req.headers.get("content-length") || "0");
       if (len > RESULT_MAX_BYTES) return new Response("too large\n", { status: 413 });
       const raw = await req.text();
-      if (!raw || raw.length > RESULT_MAX_BYTES) return new Response("empty or too large\n", { status: 413 });
+      if (!raw || byteLength(raw) > RESULT_MAX_BYTES) return new Response("empty or too large\n", { status: 413 });
       let platform = "";
       try { platform = String(JSON.parse(raw).platform || "").toLowerCase(); } catch { /* normalizeResult says why */ }
       if (!PLATFORMS.has(platform)) return new Response("bad platform\n", { status: 400 });
@@ -130,7 +131,7 @@ export default {
     const len = Number(req.headers.get("content-length") || "0");
     if (len > MAX_BYTES) return new Response("too large\n", { status: 413 });
     const body = await req.text();
-    if (!body || body.length > MAX_BYTES) return new Response("empty or too large\n", { status: 413 });
+    if (!body || byteLength(body) > MAX_BYTES) return new Response("empty or too large\n", { status: 413 });
     const platform = (url.searchParams.get("platform") || "").toLowerCase();
     const version = (url.searchParams.get("version") || "").replace(/[^0-9A-Za-z._-]/g, "").slice(0, 32);
     const result = (url.searchParams.get("result") || "").replace(/[^a-z-]/g, "").slice(0, 16);
