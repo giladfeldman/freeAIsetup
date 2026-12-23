@@ -84,5 +84,36 @@ for t in quarto node codex claude vibe; do
   g="$( PATH="$W/gb-other-$t:/usr/bin:/bin"; LOG_FILE="$W/log.txt"; COURSE_DIR="$W/none"; . "$W/lifted.sh" 2>/dev/null; . "$W/part_gb.sh"; part_gb "$t" )"
   check "size estimate: another program called $t does not count as $t (needs space)" '[ -n "$g" ] && [ "$g" != 0 ]'
 done
+
+# Sign-in and settings folders are recorded after the install and only when it worked: after a failed one the student may
+# install and sign in by themselves, and the uninstall would delete that sign-in (2026-12-23)
+{ sed -n '/^new_signins() {/,/^}/p' "$ROOT/setup-mac.sh"; sed -n '/^record_signins() {/,/^}/p' "$ROOT/setup-mac.sh"
+  sed -n '/^install_extras() {/,/^}/p' "$ROOT/setup-mac.sh"; sed -n '/^install_vibe() {/,/^}/p' "$ROOT/setup-mac.sh"; } > "$W/extras.sh"
+extras() { # $1 = commands whose install works, $2 = folders there before, $3 = parts: prints what is recorded, home folder left out
+  rm -rf "$W/eh" "$W/uvt" "$W/uvb" "$W/est"; mkdir -p "$W/eh" "$W/uvb" "$W/est"; local x; for x in $2; do mkdir -p "$W/$x"; done
+  [ "${4:-}" != receipt ] || : > "$W/uvt/mistral-vibe/uv-receipt.toml"
+  ( HOME="$W/eh"; unset XDG_CONFIG_HOME; PLATFORM=mac; WEB_PKGS="a:vercel b:neonctl c:railway"; CODEX_PKG=d:codex; CLAUDE_PKG=e:claude; THERE=" "; WORKS=" $1 "
+    VIBE_PKG=x; VIBE_CUTOFF=x; DRY_RUN=0; LOG_FILE="$W/log.txt"; STATE_DIR="$W/est"
+    step() { :; }; skip() { :; }; say() { :; }; ok() { :; }; fail() { :; }; add_path() { :; }; install_gh() { :; }; part_name() { :; }; is_tool() { have "$1"; }
+    warn() { echo "WARN $2"; }; has_part() { case " $PARTS_T " in *" $1 "*) return 0 ;; esac; return 1; }; PARTS_T="$3"
+    have() { [ "$1" = uv ] && return 0; case "$THERE" in *" $1 "*) return 0 ;; esac; return 1; }
+    npm_tools() { shift 3; local i; for i in "$@"; do case "$WORKS" in *" ${i##*:} "*) THERE="$THERE${i##*:} " ;; esac; done; }
+    uv() { case "$*" in *--bin*) echo "$W/uvb" ;; *) echo "$W/uvt" ;; esac; }
+    run() { case "$WORKS" in *" vibe "*) mkdir -p "$W/uvt/mistral-vibe"; for i in vibe vibe-acp vibe-app-server; do : > "$W/uvb/$i"; done; THERE="${THERE}vibe " ;; *) return 2 ;; esac; }
+    record_install() { local p="${3#"$W"/}"; echo "$1 $2 ${p#eh/}"; }
+    . "$W/extras.sh"; install_extras ) 2>&1 | sort | tr '\n' ',' | sed 's/,$//'
+}
+extra() { out="$(extras "$2" "$3" "$4" "${6:-}")"; case "$out" in $5) check "$1" true ;; *) check "$1 (got: $out)" false ;; esac; }
+ALL4="web codex claude vibe"
+extra "every install failed: no sign-in folder recorded" "" "" "$ALL4" ""
+extra "only vercel installed" vercel "" "$ALL4" "web dir Library/Application Support/com.vercel.cli,web dir Library/Caches/com.vercel.cli"
+extra "only neonctl installed" neonctl "" "$ALL4" "web dir .config/neon"
+extra "only railway installed" railway "" "$ALL4" "web dir .railway"
+extra "only codex installed" codex "" "$ALL4" "codex dir .codex"
+extra "only claude installed" claude "" "$ALL4" "claude dir .claude,claude file .claude.json"
+extra "only vibe installed" vibe "" "$ALL4" "vibe dir .vibe,vibe dir uvt/mistral-vibe,vibe file uvb/vibe,vibe file uvb/vibe-acp,vibe file uvb/vibe-app-server"
+extra "sign-in folders from before are never recorded" "codex claude vibe" "eh/.codex eh/.claude eh/.vibe" "codex claude vibe" "claude file .claude.json,vibe dir uvt/mistral-vibe,vibe file uvb/vibe,vibe file uvb/vibe-acp,vibe file uvb/vibe-app-server"
+extra "the student's own vibe outside PATH: said, not replaced, nothing recorded" vibe "uvt/mistral-vibe" vibe "WARN already installed with uv*" receipt
+extra "vibe after a run that was cut off: the half-made folder is recorded too" vibe "uvt/mistral-vibe" vibe "vibe dir .vibe,vibe dir uvt/mistral-vibe,*"
 echo "tool-identity.sh: $pass passed, $fail failed"
 [ "$fail" = 0 ]

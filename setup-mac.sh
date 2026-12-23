@@ -1137,52 +1137,71 @@ install_vibe() { # Mistral Vibe with uv; one already on this computer is kept as
   if have vibe; then not_tool vibe "Mistral Vibe"; return 0; fi
   if [ "$DRY_RUN" = 1 ]; then say "  [dry-run] uv tool install --compile-bytecode --python 3.12 --exclude-newer $VIBE_CUTOFF $VIBE_PKG"; return 0; fi
   have uv || { fail "Mistral Vibe" "uv is not installed, so it cannot be installed"; return 0; }
-  local tools bin made="" t p code TAB=$'\t'
+  local tools bin made="" t p code cut=0 newhome=0 said=installed TAB=$'\t'
   tools="$(uv tool dir 2>/dev/null)"; bin="$(uv tool dir --bin 2>/dev/null)"
   if [ -z "$tools" ] || [ -z "$bin" ]; then fail "Mistral Vibe" "uv did not say where it keeps its tools; see $LOG_FILE"; return 0; fi
+  # uv writes uv-receipt.toml last: a folder with it is a finished install, one without it was left by a run that was cut off
+  if [ -e "$tools/mistral-vibe/uv-receipt.toml" ]; then
+    # the student's own, which this terminal cannot find: another version is never put over it
+    grep -qxF "vibe${TAB}dir$TAB$tools/mistral-vibe" "$STATE_DIR/installed.tsv" 2>/dev/null ||
+      { warn "Mistral Vibe" "already installed with uv, but this terminal does not find it ($bin); kept as it is"; return 0; }
+  elif [ -e "$tools/mistral-vibe" ]; then cut=1; fi
   # what it brings: its folder, its commands, and its sign-in and settings (made the first time it is used)
-  [ -e "$tools/mistral-vibe" ] || made="dir$TAB$tools/mistral-vibe"
-  for t in vibe vibe-acp vibe-app-server; do { [ -e "$bin/$t" ] || [ -L "$bin/$t" ]; } || made="$made
+  [ "$cut" = 0 ] && [ -e "$tools/mistral-vibe" ] || made="dir$TAB$tools/mistral-vibe"
+  for t in vibe vibe-acp vibe-app-server; do { [ "$cut" = 0 ] && { [ -e "$bin/$t" ] || [ -L "$bin/$t" ]; }; } || made="$made
 file$TAB$bin/$t"; done
-  [ -e "$HOME/.vibe" ] || record_install vibe dir "$HOME/.vibe"
+  [ -e "$HOME/.vibe" ] || newhome=1
   # --compile-bytecode: Python's files are prepared now. Otherwise Vibe does it at its first start, which on a slow laptop
   # passed Vibe's own 30-second limit (its sign-out failed so on 2026-12-23)
   run uv tool install --compile-bytecode --python 3.12 --exclude-newer "$VIBE_CUTOFF" "$VIBE_PKG"; code=$?
   if [ "$code" != 0 ]; then echo "uv tool install with the date limit: exit $code; once more with the version only" >> "$LOG_FILE"
-    run uv tool install --compile-bytecode --python 3.12 "$VIBE_PKG"; code=$?; fi
+    run uv tool install --compile-bytecode --python 3.12 "$VIBE_PKG"; code=$?
+    said="installed, with the newest supporting packages instead of the tested ones"; fi
   while IFS="$TAB" read -r t p; do [ -n "$p" ] && [ -e "$p" ] && record_install vibe "$t" "$p"; done <<EOF_VB
 $made
 EOF_VB
   [ "$code" = 0 ] || { fail "Mistral Vibe" "uv could not install it; see $LOG_FILE"; return 0; }
+  # only now: after a failed install a sign-in made there is the student's own
+  [ "$newhome" = 0 ] || record_install vibe dir "$HOME/.vibe"
   add_path "$bin"   # uv's own folder for commands: it belongs to the AI part, like uv
-  if is_tool vibe; then ok "Mistral Vibe" "installed"; else fail "Mistral Vibe" "installed, but 'vibe' does not start; see $LOG_FILE"; fi
+  if is_tool vibe; then ok "Mistral Vibe" "$said"; else fail "Mistral Vibe" "installed, but 'vibe' does not start; see $LOG_FILE"; fi
   return 0
 }
+new_signins() { # $1 = part, $2 = command, rest = kind:path ... Before the install: what of its sign-in and settings is not there yet
+  local part="$1" cmd="$2" i; shift 2; have "$cmd" && return 0
+  for i in "$@"; do [ -e "${i#*:}" ] || NEW_SIGNINS="$NEW_SIGNINS$part|$cmd|${i%%:*}|${i#*:}
+"; done; return 0
+}
+record_signins() { # after the install: recorded only when the tool is there now. Never when the install failed: the student may
+  # install it and sign in by themselves later, and the uninstall would delete that sign-in (review 2026-12-23)
+  local part cmd kind path
+  while IFS='|' read -r part cmd kind path; do [ -n "$path" ] && have "$cmd" && record_install "$part" "$kind" "$path"; done <<EOF_SI
+$NEW_SIGNINS
+EOF_SI
+  NEW_SIGNINS=""; return 0
+}
 install_extras() {
+  NEW_SIGNINS=""
   step "4b/9  Optional: website tools, Codex, Claude Code, Mistral Vibe"
   local p; for p in web codex claude vibe; do has_part "$p" || skip "$(part_name "$p")"; done
   if has_part web; then
-    # their sign-ins (paths read from each tool's own code, 2026-11-16), recorded only for a tool this setup installs
-    # and only when the folder is not there yet, so a student's existing sign-in is never removed
-    local d vd vc; if [ "$PLATFORM" = mac ]; then vd="$HOME/Library/Application Support/com.vercel.cli"; vc="$HOME/Library/Caches/com.vercel.cli"
+    # their sign-ins (paths read from each tool's own code, 2026-11-16)
+    local vd vc; if [ "$PLATFORM" = mac ]; then vd="$HOME/Library/Application Support/com.vercel.cli"; vc="$HOME/Library/Caches/com.vercel.cli"
     else vd="$HOME/.local/share/com.vercel.cli"; vc="$HOME/.cache/com.vercel.cli"; fi
-    if ! have vercel; then for d in "$vd" "$vc"; do [ -e "$d" ] || record_install web dir "$d"; done; fi
-    if ! have neonctl; then d="${XDG_CONFIG_HOME:-$HOME/.config}/neon"; [ -e "$d" ] || record_install web dir "$d"; fi
-    if ! have railway; then [ -e "$HOME/.railway" ] || record_install web dir "$HOME/.railway"; fi
+    new_signins web vercel "dir:$vd" "dir:$vc"; new_signins web neonctl "dir:${XDG_CONFIG_HOME:-$HOME/.config}/neon"
+    new_signins web railway "dir:$HOME/.railway"
     install_gh
     # shellcheck disable=SC2086
     npm_tools web 20.19 "Website tools" $WEB_PKGS
+    record_signins
   fi
   if has_part codex; then
-    have codex || [ -e "$HOME/.codex" ] || record_install codex dir "$HOME/.codex"   # its sign-in and settings
-    npm_tools codex 20.19 "Codex" "$CODEX_PKG"
+    new_signins codex codex "dir:$HOME/.codex"   # its sign-in and settings
+    npm_tools codex 20.19 "Codex" "$CODEX_PKG"; record_signins
   fi
   if has_part claude; then
-    if ! have claude; then   # its sign-in and settings, when this is the first Claude Code on this account
-      [ -e "$HOME/.claude" ] || record_install claude dir "$HOME/.claude"
-      [ -e "$HOME/.claude.json" ] || record_install claude file "$HOME/.claude.json"
-    fi
-    npm_tools claude 22.0 "Claude Code" "$CLAUDE_PKG"
+    new_signins claude claude "dir:$HOME/.claude" "file:$HOME/.claude.json"   # when this is the first Claude Code on this account
+    npm_tools claude 22.0 "Claude Code" "$CLAUDE_PKG"; record_signins
   fi
   has_part vibe && install_vibe
   has_part web && say "  Website tools: nothing to sign in to now. When you want to publish, follow Part 6 of the student guide."

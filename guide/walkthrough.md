@@ -266,7 +266,7 @@ The setup then tests each key. A key that does not answer is shown as a WARN, ne
 
 Keys are saved only on your laptop, in your user folder (`.config/metascience/keys`). They are never inside the course folder, so you will not share them by accident.
 
-**Mistral:** its free mode no longer includes API keys (paying is required since 2026), so it is not in the setup. Its chat in the browser (Vibe, formerly Le Chat) is free to use without a card.
+**Mistral:** its free mode no longer includes API keys (paying is required since 2026), so it is not in the setup. Its chat in the browser (Vibe, formerly Le Chat) is free to use without a card, and so is its assistant for the terminal, which needs no key (Part 9).
 
 # Part 4 — Optional: MCP tools (extra abilities for the AI)
 

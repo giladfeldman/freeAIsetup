@@ -1612,42 +1612,58 @@ function Install-Vibe {   # Mistral Vibe with uv; one already on this computer i
   if (-not (Have 'uv')) { Fail 'Mistral Vibe' 'uv is not installed, so it cannot be installed'; return }
   $tools = "$((& uv tool dir) 2>$null | Select-Object -First 1)".Trim(); $bin = "$((& uv tool dir --bin) 2>$null | Select-Object -First 1)".Trim()
   if (-not $tools -or -not $bin) { Fail 'Mistral Vibe' "uv did not say where it keeps its tools; see $LogFile"; return }
+  # uv writes uv-receipt.toml last: a folder with it is a finished install, one without it was left by a run that was cut off
+  $vdir = Join-Path $tools 'mistral-vibe'; $cut = $false
+  if (Test-Path -LiteralPath $vdir) {
+    $f = Join-Path $StateDir 'installed.tsv'
+    $ours = (Test-Path -LiteralPath $f) -and (@(Get-Content -LiteralPath $f -Encoding UTF8) -contains "vibe`tdir`t$vdir")
+    if (Test-Path -LiteralPath (Join-Path $vdir 'uv-receipt.toml')) {
+      # the student's own, which this terminal cannot find: another version is never put over it
+      if (-not $ours) { Warn 'Mistral Vibe' "already installed with uv, but this terminal does not find it ($bin); kept as it is"; return }
+    } else { $cut = $true }
+  }
   # what it brings: its folder, its commands, and its sign-in and settings (made the first time it is used)
   $made = @(, @('dir', (Join-Path $tools 'mistral-vibe'))) + @('vibe', 'vibe-acp', 'vibe-app-server' | ForEach-Object { , @('file', (Join-Path $bin "$_.exe")) })
-  $made = @($made | Where-Object { -not (Test-Path -LiteralPath $_[1]) })
+  $made = @($made | Where-Object { $cut -or -not (Test-Path -LiteralPath $_[1]) })
   $home2 = Join-Path $env:USERPROFILE '.vibe'
-  if (-not (Test-Path -LiteralPath $home2)) { Record-Install 'vibe' 'dir' $home2 }
+  $newHome = -not (Test-Path -LiteralPath $home2); $said = 'installed'
   # --compile-bytecode: Python's files are prepared now. Otherwise Vibe does it at its first start, which on a slow laptop
   # passed Vibe's own 30-second limit (its sign-out failed so on 2026-12-23)
   $code = Run-Native 'uv' @('tool', 'install', '--compile-bytecode', '--python', '3.12', '--exclude-newer', $VibeCutoff, $VibePkg) 1800
   if ($code -ne 0) { Log "uv tool install with the date limit: exit $code; once more with the version only"
-                     $code = Run-Native 'uv' @('tool', 'install', '--compile-bytecode', '--python', '3.12', $VibePkg) 1800 }
+                     $code = Run-Native 'uv' @('tool', 'install', '--compile-bytecode', '--python', '3.12', $VibePkg) 1800
+                     $said = 'installed, with the newest supporting packages instead of the tested ones' }
   foreach ($m in $made) { if (Test-Path -LiteralPath $m[1]) { Record-Install 'vibe' $m[0] $m[1] } }
   if ($code -ne 0) { Fail 'Mistral Vibe' "uv could not install it; see $LogFile"; return }
+  if ($newHome) { Record-Install 'vibe' 'dir' $home2 }   # only now: after a failed install a sign-in made there is the student's own
   Add-UserPath $bin   # uv's own folder for commands: it belongs to the AI part, like uv
-  if (Is-Tool 'vibe') { Ok 'Mistral Vibe' 'installed' } else { Fail 'Mistral Vibe' "installed, but 'vibe' does not start; see $LogFile" }
+  if (Is-Tool 'vibe') { Ok 'Mistral Vibe' $said } else { Fail 'Mistral Vibe' "installed, but 'vibe' does not start; see $LogFile" }
 }
+function Missing-Of($paths) { @($paths | Where-Object { -not (Test-Path -LiteralPath $_) }) }
 function Install-Extras {
+  # A tool's sign-in and settings folder is recorded only when this setup installed the tool and the folder was not there
+  # before. Never when the install failed: the student may install and sign in by themselves later, and the uninstall
+  # would delete that sign-in (review 2026-12-23).
   Step '4b/9  Optional: website tools, Codex, Claude Code, Mistral Vibe'
   foreach ($p in 'web', 'codex', 'claude', 'vibe') { if (-not (Has-Part $p)) { Skip $PartInfo[$p].name } }
   if (Has-Part 'web') {
-    # their sign-ins (paths read from each tool's own code, 2026-11-16), recorded only for a tool this setup installs
-    # and only when the folder is not there yet, so a student's existing sign-in is never removed
+    # their sign-ins (paths read from each tool's own code, 2026-11-16)
     $signins = @{ vercel = @((Join-Path $env:APPDATA 'com.vercel.cli'), (Join-Path $env:LOCALAPPDATA 'com.vercel.cli'))
                   neonctl = @(Join-Path $env:USERPROFILE '.config\neon'); railway = @(Join-Path $env:USERPROFILE '.railway') }
-    foreach ($c in $signins.Keys) { if (-not (Have $c)) { foreach ($d in $signins[$c]) { if (-not (Test-Path -LiteralPath $d)) { Record-Install 'web' 'dir' $d } } } }
+    $new = @{}; foreach ($c in $signins.Keys) { if (-not (Have $c)) { $new[$c] = Missing-Of $signins[$c] } }
     Install-GhCli; Install-NpmTools 'web' $WebTools '20.19.0'
+    foreach ($c in $new.Keys) { if (Have $c) { foreach ($d in $new[$c]) { Record-Install 'web' 'dir' $d } } }
   }
   if (Has-Part 'codex') {
-    if (-not (Have 'codex') -and -not (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.codex'))) { Record-Install 'codex' 'dir' (Join-Path $env:USERPROFILE '.codex') }   # its sign-in and settings
+    $new = @(); if (-not (Have 'codex')) { $new = Missing-Of (Join-Path $env:USERPROFILE '.codex') }   # its sign-in and settings
     Install-NpmTools 'codex' @(@{ pkg = $CodexPkg; cmd = 'codex'; name = 'Codex' }) '20.19.0'
+    if (Have 'codex') { foreach ($d in $new) { Record-Install 'codex' 'dir' $d } }
   }
   if (Has-Part 'claude') {
-    if (-not (Have 'claude')) {   # its sign-in and settings, when this is the first Claude Code on this account
-      if (-not (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.claude'))) { Record-Install 'claude' 'dir' (Join-Path $env:USERPROFILE '.claude') }
-      if (-not (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.claude.json'))) { Record-Install 'claude' 'file' (Join-Path $env:USERPROFILE '.claude.json') }
-    }
+    $new = @()   # its sign-in and settings, when this is the first Claude Code on this account
+    if (-not (Have 'claude')) { $new = Missing-Of @((Join-Path $env:USERPROFILE '.claude'), (Join-Path $env:USERPROFILE '.claude.json')) }
     Install-NpmTools 'claude' @(@{ pkg = $ClaudePkg; cmd = 'claude'; name = 'Claude Code' }) '22.0.0'
+    if (Have 'claude') { foreach ($d in $new) { Record-Install 'claude' $(if ($d -like '*.json') { 'file' } else { 'dir' }) $d } }
   }
   if (Has-Part 'vibe') { Install-Vibe }
   if (Has-Part 'web')    { Say '  Website tools: nothing to sign in to now. When you want to publish, follow Part 6 of the student guide.' }
