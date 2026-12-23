@@ -31,6 +31,10 @@ stop_pid() { # on Windows (Git Bash) a plain kill can leave the OpenCode server 
   wait "$1" 2>/dev/null; return 0; }
 T="$(mktemp -d)"; trap 'stop_pid "${SRV:-}"; stop_pid "$MOCK"; sleep 1; rm -rf "$T" 2>/dev/null' EXIT
 export XDG_DATA_HOME="$T/xdg/data" XDG_CONFIG_HOME="$T/xdg/config" XDG_STATE_HOME="$T/xdg/state" XDG_CACHE_HOME="$T/xdg/cache"
+# its own empty home folder: OpenCode also reads and watches ~/.claude/skills and ~/.agents/skills, and reloads at every
+# change there. With a large, busy skills folder a chat got no answer in 17 minutes, on 2.4.2 and 2.6.6 alike (d-6969fa)
+mkdir -p "$T/home"; export HOME="$T/home" USERPROFILE="$T/home"
+command -v cygpath >/dev/null 2>&1 && USERPROFILE="$(cygpath -w "$T/home")"
 export MS_FREE_AI_FALLBACK="$T/fallback.json" MS_FREE_AI_STATE="$T/state.json" OPENCODE_DISABLE_AUTOUPDATE=1
 export OPENCODE_PASSWORD="test-$$" # OpenCode 2's server asks every request for this password (user name: opencode)
 FAIL=0; SLOW=0
