@@ -126,6 +126,7 @@ gh_rec() { # $1 = yes | no: is gh in the archive
     add_path() { :; }
     have() { return 1; }
     is_tool() { return 1; }
+    not_tool() { :; }
     retry() { :; }
     sha256_of() { echo x; }
     gh_sha256() { echo x; }
