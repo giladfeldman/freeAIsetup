@@ -117,6 +117,23 @@ try {
           . ([scriptblock]::Create($src)); Install-Extras; ($rec | Sort-Object) -join ', ' }
     } finally { $env:USERPROFILE = $old[0]; $env:APPDATA = $old[1]; $env:LOCALAPPDATA = $old[2] }
   }
+  # the GitHub CLI: its zip unpacks, or does not
+  function Gh-Records([bool]$Works) {
+    Make-State; $eh = D 'ghh'; New-Item -ItemType Directory -Force -Path (Join-Path $eh 'AppData\Local'), (Join-Path $eh 'AppData\Roaming') | Out-Null
+    $tk = $null; $er = $null; $a = [Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'setup-windows.ps1'), [ref]$tk, [ref]$er)
+    $src = @($a.FindAll({ param($x) $x -is [Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq 'Install-GhCli' }, $true))[0].Extent.Text
+    $old = $env:APPDATA, $env:LOCALAPPDATA
+    try { $env:APPDATA = Join-Path $eh 'AppData\Roaming'; $env:LOCALAPPDATA = Join-Path $eh 'AppData\Local'
+      & { $rec = New-Object System.Collections.ArrayList; $DryRun = $false; $GhVersion = 'test'; $GhSha256 = @{ amd64 = 'x'; arm64 = 'x' }; $LogFile = D 'g.log'
+          function Is-Tool { $false }; function Have { $false }; function Ok { }; function Fail { }; function Log { }; function Add-UserPath { }; function Download { $true }
+          function Get-FileHash { [pscustomobject]@{ Hash = 'X' } }
+          function Expand-Archive($LiteralPath, $DestinationPath, [switch]$Force) { New-Item -ItemType Directory -Force -Path (Join-Path $DestinationPath 'bin') | Out-Null; if ($Works) { Set-Content -LiteralPath (Join-Path $DestinationPath 'bin\gh.exe') -Value 'x' } else { throw 'cut off' } }
+          function Record-Install($part, $kind, $target) { [void]$rec.Add("$part $kind $($target.Substring($eh.Length + 1))") }
+          . ([scriptblock]::Create($src)); Install-GhCli; ($rec | Sort-Object) -join ', ' }
+    } finally { $env:APPDATA = $old[0]; $env:LOCALAPPDATA = $old[1] }
+  }
+  $o = Gh-Records $false; Check 'GitHub CLI, unpacking failed: the half-made folder recorded, its sign-in folder not' ($o -eq 'web dir AppData\Local\Programs\GitHubCLI') $o
+  $o = Gh-Records $true; Check 'GitHub CLI installed: its folder and sign-in folder recorded' ($o -eq 'web dir AppData\Local\Programs\GitHubCLI, web dir AppData\Roaming\GitHub CLI') $o
   $all = @{ vercel = 'web dir AppData\Local\com.vercel.cli, web dir AppData\Roaming\com.vercel.cli'; neonctl = 'web dir .config\neon'; railway = 'web dir .railway'; codex = 'codex dir .codex'; claude = 'claude dir .claude, claude file .claude.json' }
   $o = Extras-Records ''; Check 'optional tools, every install failed: no sign-in folder recorded' ($o -eq '') $o
   foreach ($t in $all.Keys) { $o = Extras-Records $t; Check "optional tools, only $t installed: its sign-in recorded, no other" ($o -eq $all[$t]) $o }

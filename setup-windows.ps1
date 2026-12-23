@@ -1562,9 +1562,12 @@ function Install-GhCli {
   try { Expand-Archive -LiteralPath $zip -DestinationPath $dir -Force } catch { Log "GitHub CLI unpack failed: $_" }
   Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
   if ($new -and (Test-Path -LiteralPath $dir)) { Record-Install 'web' 'dir' $dir }
-  if (-not (Test-Path -LiteralPath (Join-Path $env:APPDATA 'GitHub CLI'))) { Record-Install 'web' 'dir' (Join-Path $env:APPDATA 'GitHub CLI') }   # its sign-in
   $bin = Join-Path $dir 'bin'
-  if (Test-Path -LiteralPath (Join-Path $bin 'gh.exe')) { Add-UserPath $bin 'web'; Ok 'GitHub CLI' "installed $GhVersion" }
+  if (Test-Path -LiteralPath (Join-Path $bin 'gh.exe')) {
+    $signin = Join-Path $env:APPDATA 'GitHub CLI'   # recorded only when gh is in place (see Install-Extras)
+    if (-not (Test-Path -LiteralPath $signin)) { Record-Install 'web' 'dir' $signin }
+    Add-UserPath $bin 'web'; Ok 'GitHub CLI' "installed $GhVersion"
+  }
   else { Fail 'GitHub CLI' "could not unpack it; see $LogFile" }
 }
 function Npm-Install($part, [string[]]$pkgs) {   # $true when npm installed them into this part's own folder

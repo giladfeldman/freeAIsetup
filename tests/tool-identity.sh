@@ -115,5 +115,16 @@ extra "only vibe installed" vibe "" "$ALL4" "vibe dir .vibe,vibe dir uvt/mistral
 extra "sign-in folders from before are never recorded" "codex claude vibe" "eh/.codex eh/.claude eh/.vibe" "codex claude vibe" "claude file .claude.json,vibe dir uvt/mistral-vibe,vibe file uvb/vibe,vibe file uvb/vibe-acp,vibe file uvb/vibe-app-server"
 extra "the student's own vibe outside PATH: said, not replaced, nothing recorded" vibe "uvt/mistral-vibe" vibe "WARN already installed with uv*" receipt
 extra "vibe after a run that was cut off: the half-made folder is recorded too" vibe "uvt/mistral-vibe" vibe "vibe dir .vibe,vibe dir uvt/mistral-vibe,*"
+# the GitHub CLI: its download unpacks with gh in it, or without
+gh_rec() { # $1 = yes | no: is gh in the archive
+  rm -rf "$W/gh"; mkdir -p "$W/gh/home"
+  ( HOME="$W/gh/home"; DRY_RUN=0; BLOCKED=" "; PLATFORM=linux; ARCH_ID=x64; GH_VERSION=t; LOG_FILE="$W/log.txt"
+    ok() { :; }; fail() { :; }; warn() { :; }; say() { :; }; add_path() { :; }; have() { return 1; }; is_tool() { return 1; }; retry() { :; }; sha256_of() { echo x; }; gh_sha256() { echo x; }
+    tar() { [ "$GH_IN" = no ] || { mkdir -p "$4/g/bin"; echo x > "$4/g/bin/gh"; }; }; GH_IN="$1"
+    record_install() { echo "$1 $2 ${3#"$HOME"/}"; }
+    eval "$(sed -n '/^install_gh() {/,/^}/p' "$ROOT/setup-mac.sh")"; install_gh ) 2>/dev/null | sort | tr '\n' ','
+}
+out="$(gh_rec no)"; check "GitHub CLI, gh not unpacked: its sign-in folder not recorded (got: $out)" 'case "$out" in *config/gh*) false ;; *metascience-web*) true ;; *) false ;; esac'
+out="$(gh_rec yes)"; check "GitHub CLI installed: its sign-in folder recorded (got: $out)" 'case "$out" in *config/gh*) true ;; *) false ;; esac'
 echo "tool-identity.sh: $pass passed, $fail failed"
 [ "$fail" = 0 ]

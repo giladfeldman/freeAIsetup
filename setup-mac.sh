@@ -1091,8 +1091,8 @@ install_gh() {
   if [ "$ext" = zip ]; then unzip -o -q "$tmp/gh.zip" -d "$tmp/x"; else tar -xzf "$tmp/gh.tar.gz" -C "$tmp/x"; fi
   local bin; bin="$(find "$tmp/x" -type f -path '*/bin/gh' | head -1)"
   [ -d "$prefix" ] || record_install web dir "$prefix"
-  [ -e "$HOME/.config/gh" ] || record_install web dir "$HOME/.config/gh"   # its sign-in
   if [ -n "$bin" ] && mkdir -p "$prefix/bin" && cp "$bin" "$prefix/bin/gh" && chmod +x "$prefix/bin/gh"; then
+    [ -e "$HOME/.config/gh" ] || record_install web dir "$HOME/.config/gh"   # its sign-in: recorded only when gh is in place
     add_path "$prefix/bin" web; ok "GitHub CLI" "installed $GH_VERSION"
   else fail "GitHub CLI" "could not unpack it; see $LOG_FILE"; fi
   rm -rf "$tmp"
