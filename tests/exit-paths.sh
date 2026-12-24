@@ -6,7 +6,7 @@
 # (a terminal), because the offer is only made to a person at a keyboard.
 set -u
 export MS_LOG_ENV=local
-{ mkdir -p /tmp/ss && tar -C /src --exclude=./.claude/worktrees --exclude=./logs-worker/node_modules -cf - . | tar -C /tmp/ss -xf -; } && cd /tmp/ss
+{ mkdir -p /tmp/ss && tar -C /src --exclude=./.claude/worktrees --exclude=./logs-worker/node_modules --exclude=./tmp -cf - . | tar -C /tmp/ss -xf -; } && cd /tmp/ss
 REC=/tmp/record.jsonl; : > "$REC"; PORT=28765
 python3 tests/fake_logbox.py "$PORT" "$REC" & BOX=$!
 # wait until the box answers (a fixed 2 s was sometimes too short: the first case then found no box, 2026-11-16)

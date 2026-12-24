@@ -3,7 +3,7 @@
 # (tests/run-tests.ps1 -Only uninstall) and removes nothing real: the record points at scratch folders, and other
 # programs' removers (brew, apt, launchctl, crontab, R, uv) are only named in the log (MS_TEST_FAKE_UNINSTALL).
 set -u
-{ mkdir -p /tmp/us && tar -C /src --exclude=./.claude/worktrees --exclude=./logs-worker/node_modules -cf - . | tar -C /tmp/us -xf -; } && cd /tmp/us
+{ mkdir -p /tmp/us && tar -C /src --exclude=./.claude/worktrees --exclude=./logs-worker/node_modules --exclude=./tmp -cf - . | tar -C /tmp/us -xf -; } && cd /tmp/us
 W=/tmp/uw; export MS_STATE_DIR="$W/state" MS_TEST_FAKE_UNINSTALL=1
 pass=0; failn=0
 check() { if eval "$2"; then echo "PASS $1"; pass=$((pass+1)); else echo "FAIL $1"; failn=$((failn+1)); fi; }

@@ -5,7 +5,7 @@
 set -u
 export MS_LOG_ENV=local MS_NO_COUNT=1
 pass=0; failn=0; check() { if eval "$2"; then echo "PASS $1"; pass=$((pass+1)); else echo "FAIL $1"; failn=$((failn+1)); fi; }
-{ mkdir -p "$HOME/student-setup" && tar -C /src --exclude=./.claude/worktrees --exclude=./logs-worker/node_modules -cf - . | tar -C "$HOME/student-setup" -xf -; }
+{ mkdir -p "$HOME/student-setup" && tar -C /src --exclude=./.claude/worktrees --exclude=./logs-worker/node_modules --exclude=./tmp -cf - . | tar -C "$HOME/student-setup" -xf -; }
 cd "$HOME/student-setup" || exit 1
 rec="$HOME/.local/share/MetaScience/installed.tsv"
 bash setup-mac.sh --yes --no-gui --skip-ai --components=vibe > /tmp/s.txt 2>&1; echo "SETUP_EXIT=$?"; grep -i "vibe\|FAIL\|WARN" /tmp/s.txt
