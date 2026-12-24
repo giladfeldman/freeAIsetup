@@ -47,7 +47,7 @@ export PATH="$STUB:$PATH" HOME=/tmp/fakehome; mkdir -p "$HOME"
 export MS_TEST_OC_UNCHECKED=1   # the stand-in downloads cannot match the pinned OpenCode checksums (tests/opencode-sums.sh tests the check)
 # make /Applications writable for the fake install
 /usr/bin/sudo mkdir -p /Applications && /usr/bin/sudo chmod 777 /Applications
-{ mkdir -p /tmp/student-setup && tar -C /src --exclude=./.claude/worktrees --exclude=./logs-worker/node_modules -cf - . | tar -C /tmp/student-setup -xf -; } && cd /tmp/student-setup
+{ mkdir -p /tmp/student-setup && tar -C /src --exclude=./.claude/worktrees --exclude=./logs-worker/node_modules --exclude=./tmp -cf - . | tar -C /tmp/student-setup -xf -; } && cd /tmp/student-setup
 bash setup-mac.sh --yes --skip-ai > /tmp/run.log 2>&1; rc=$?
 echo "exit=$rc"; echo "--- calls ---"; cat "$CALLS" | grep -v '^uname\|^sw_vers\|^df' | head -40
 echo "--- checks ---"

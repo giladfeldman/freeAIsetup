@@ -45,6 +45,7 @@ const PART = {
   "GitHub CLI": "web", "gh": "web", "Vercel CLI (websites)": "web", "vercel": "web", "Neon CLI (databases)": "web",
   "neonctl": "web", "Railway CLI (small servers)": "web", "railway": "web", "Website tools": "web",
   "Codex": "codex", "codex": "codex", "Claude Code": "claude", "claude": "claude",
+  "Mistral Vibe": "vibe", "vibe": "vibe",
   "Windows version": "computer", "macOS version": "computer", "Free disk space": "computer", "Internet access": "computer",
   "Proxy": "computer", "Blocked site": "computer", "GitHub": "computer", "System": "computer",
   "Smart App Control": "computer", "Administrator password": "computer", "winget": "computer", "Homebrew": "computer",

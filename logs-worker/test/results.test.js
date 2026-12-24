@@ -116,7 +116,7 @@ test("normalizeResult keeps only known parts, stages and modes, clips text, and 
 test("componentOf maps every part's step names, and anything unknown to core", () => {
   const cases = { "R step": "r", "R packages": "r", "RStudio": "rstudio", "Quarto": "quarto", "Python step": "python",
     "Node.js": "node", "VS Code": "vscode", "GitHub CLI": "web", "Vercel": "web", "Neon": "web", "Railway": "web",
-    "Codex": "codex", "Claude Code": "claude", "Free disk space": "computer", "Smart App Control": "computer",
+    "Codex": "codex", "Claude Code": "claude", "Mistral Vibe": "vibe", "Free disk space": "computer", "Smart App Control": "computer",
     "Course folder": "course", "OpenRouter key": "course", "Installer download": "installer", "Setup stopped": "stopped",
     "OpenCode": "core", "Git": "core", "uv": "core", "Something new": "core" };
   for (const [label, c] of Object.entries(cases)) assert.equal(componentOf(label), c, label);
@@ -135,8 +135,8 @@ test("componentStatus: chosen parts are ok only when the run reached its end; a 
 test("componentStatus (d-c6d7f3): with the OK steps sent, a chosen part is ok only with a step of its own that worked", () => {
   // every part and the always-run ones, each with and without a step that worked: the step names of both setups
   const oksFor = { r: "R", rstudio: "RStudio", quarto: "Quarto", python: "Python environment", node: "Node.js",
-    vscode: "VS Code", web: "GitHub CLI", codex: "Codex", claude: "Claude Code", core: "OpenCode command line", course: "Course folder" };
-  const parts = "r,rstudio,quarto,python,node,vscode,web,codex,claude";
+    vscode: "VS Code", web: "GitHub CLI", codex: "Codex", claude: "Claude Code", vibe: "Mistral Vibe", core: "OpenCode command line", course: "Course folder" };
+  const parts = "r,rstudio,quarto,python,node,vscode,web,codex,claude,vibe";
   for (const [part, label] of Object.entries(oksFor)) {
     const all = normalizeResult(JSON.stringify(RUN({ parts, issues: [], oks: Object.values(oksFor) })), "windows").rec;
     assert.equal(componentStatus(all)[part], "ok", `${part} with its OK step`);

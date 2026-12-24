@@ -1191,9 +1191,9 @@ class Table:
 # Parts a student may leave out (setup -Components / --components); the AI assistant, Git and uv are always installed.
 PARTS = ("r", "rstudio", "quarto", "python", "node", "vscode")
 # optional extras (owner request 2026-11-16): checked only when chosen
-EXTRA_PARTS = ("web", "codex", "claude", "articles")
+EXTRA_PARTS = ("web", "codex", "claude", "articles", "vibe")
 EXTRA_TOOLS = (("gh", "web"), ("vercel", "web"), ("neonctl", "web"), ("railway", "web"),
-               ("codex", "codex"), ("claude", "claude"))
+               ("codex", "codex"), ("claude", "claude"), ("vibe", "vibe"))
 # what a check without --parts covers: the parts of every setup before VS Code was added (2026-11-16)
 DEFAULT_PARTS = ("r", "rstudio", "quarto", "python", "node")
 PART_NAMES = {"r": "R", "quarto": "Quarto", "python": "Python course packages", "node": "Node.js", "vscode": "VS Code"}
