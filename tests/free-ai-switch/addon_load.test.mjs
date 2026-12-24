@@ -187,7 +187,7 @@ for (const [name, text] of [["null", "null"], ["number", "5"], ["list", "[1]"], 
   const M = { providerID: "opencode", id: "muse-ember-1.1-free" }, G = { providerID: "groq-free", id: "openai/gpt-oss-120b" }
   const D = { providerID: "opencode", id: "deepseek-v4.1-flash-free" }
   const cases = [["not listed: skipped", async () => ({ data: [D, G] }), G.id], ["listed: used", async () => ({ data: [D, M, G] }), M.id],
-    ["a listing without any backup: the first is tried", async () => ({ data: [D] }), M.id], ["an empty listing", async () => ({ data: [] }), M.id],
+    ["the only one not listed: the next is tried", async () => ({ data: [D] }), G.id], ["an empty listing", async () => ({ data: [] }), M.id],
     ["a listing that fails", async () => { throw new Error("busy") }, M.id], ["an OpenCode without a listing", undefined, M.id]]
   for (const [i, [what, list, want]] of cases.entries()) {
     const { plugin } = await load("listed-" + i)
@@ -198,6 +198,21 @@ for (const [name, text] of [["null", "null"], ["number", "5"], ["list", "[1]"], 
     await ctx.hooks.retry({ sessionID: "l" + i, attempt: 0, model: D, error: { type: "provider.free-limit", message: "Free usage limit reached." } })
     await sleep(50)
     check(switched.join() === want, `8c ${what} (${switched})`)
+  }
+  // OpenCode's list is unfinished for its first 20-40 seconds and leaves out the services from the settings file: the
+  // student's own account, first in the order, is used all the same, and a chat already on it stays there
+  {
+    const { plugin } = await load("listed-early")
+    fs.writeFileSync(process.env.MS_FREE_AI_FALLBACK, JSON.stringify([groq, muse]))
+    const switched = []
+    let on = D
+    const ctx = fullCtx({ model: { list: async () => ({ data: [D, M] }) }, session: { get: async () => ({ model: on }), switchModel: async ({ model }) => { on = model; switched.push(model.id) } } })
+    await plugin.setup(ctx)
+    await ctx.hooks.retry({ sessionID: "early", attempt: 0, model: D, error: { type: "provider.free-limit", message: "Free usage limit reached." } })
+    await sleep(50)
+    check(switched.join() === G.id, `8c an unfinished listing: the student's own account still comes first (${switched})`)
+    await ctx.hooks.prompt({ sessionID: "early" })
+    check(on.id === G.id, `8c an unfinished listing: a chat on the own account stays there (${on.id})`)
   }
   // a chat already on a backup that has left the list: its next message goes to the next backup
   const { plugin } = await load("listed-later")

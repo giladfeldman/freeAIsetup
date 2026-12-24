@@ -147,17 +147,18 @@ async function register(ctx) {
         return undefined
       }
     }
-    const unlisted = async (sessionID, ref) => {
-      const listed = await listedNow(sessionID)
-      return Boolean(listed) && !listed.has(key(ref.providerID, ref.id))
-    }
-    // the first backup with free use left that OpenCode still lists. A listing can come back short on a busy computer
-    // (d-bcde84): when it names none of them, the first one is tried all the same
+    // gone = its service is in the list and the model is not. For its first 20-40 seconds OpenCode's list is unfinished and
+    // leaves out whole services from the settings file (the student's own accounts; measured 2026-12-22, 2.4.2 and 2.6.6):
+    // a missing service says nothing, so the student's own account keeps its place before the shared backups
+    const goneFrom = (listed, providerID, modelID) =>
+      Boolean(listed) && !listed.has(key(providerID, modelID)) && [...listed].some((k) => k.startsWith(providerID + "/"))
+    const unlisted = async (sessionID, ref) => goneFrom(await listedNow(sessionID), ref.providerID, ref.id)
+    // the first backup with free use left that is not gone; when all seem gone, the first one is tried all the same
     async function pick(sessionID) {
       const left = fallbacks().filter((m) => !exhausted(m.providerID, m.modelID))
       if (!left.length) return undefined
       const listed = await listedNow(sessionID)
-      return (listed && left.find((m) => listed.has(key(m.providerID, m.modelID)))) || left[0]
+      return left.find((m) => !goneFrom(listed, m.providerID, m.modelID)) || left[0]
     }
     const isBackup = (ref) => fallbacks().some((m) => m.providerID === ref.providerID && m.modelID === ref.id)
 
