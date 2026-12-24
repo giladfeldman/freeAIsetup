@@ -72,7 +72,7 @@ export const RESULT_MAX_BYTES = 16_000;
 const OUTCOMES = ["ok", "failed", "stopped"];
 const STAGES = ["done", "precheck", "install", "crash", "stopped", "installer"];
 const MODES = ["first", "rerun", "update", "installer"];
-const PART_IDS = ["r", "rstudio", "quarto", "python", "node", "vscode", "web", "codex", "claude"];
+const PART_IDS = ["r", "rstudio", "quarto", "python", "node", "vscode", "web", "codex", "claude", "vibe"];
 const clip = (v, n) => String(v ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, n);
 
 // The setups remove these before sending (setup-windows.ps1 Scrub, setup-mac.sh scrub, the installers); the log box
@@ -112,7 +112,7 @@ const COMPONENT_OF = [
   [/^(Quarto|quarto|Report step)$/i, "quarto"], [/^(Python (step|environment|course packages))$/i, "python"],
   [/^(Node\.js|node)$/i, "node"], [/^(VS Code.*|code|R in VS Code)$/i, "vscode"],
   [/^(GitHub CLI|gh|Vercel( CLI\b.*)?|vercel|Neon( CLI\b.*)?|neonctl|Railway( CLI\b.*)?|railway|Website tools?)$/i, "web"],
-  [/^(Codex|codex)$/i, "codex"], [/^(Claude Code|claude)$/i, "claude"],
+  [/^(Codex|codex)$/i, "codex"], [/^(Claude Code|claude)$/i, "claude"], [/^(Mistral Vibe|vibe)$/i, "vibe"],
   // apt packages: the Linux system packages the setup needs (git, curl, build tools), not one optional part
   [/^(Windows version|macOS version|Free disk space|Internet access|Proxy|Blocked site|GitHub|System|Smart App Control|Administrator password|winget|Homebrew|apt|apt packages|Managed computer)$/i, "computer"],
   [/^(Course folder|Course kit|Check|AI step|MCP tools|OpenRouter|Automatic AI switch|Last-resort AI backup|article-finder|Key: .+|.*key)$/i, "course"],
@@ -561,7 +561,7 @@ export function summarizeResults(metas, env) {
   for (const m of metas) for (const kv of String(m.c || "").split(",").filter(Boolean)) {
     const [c, v] = kv.split(":"); (comps[c] ||= {})[LONG[v] || v] = (comps[c]?.[LONG[v] || v] || 0) + 1;
   }
-  const order = ["core", "r", "rstudio", "quarto", "python", "node", "vscode", "web", "codex", "claude", "course", "computer", "installer", "stopped"];
+  const order = ["core", "r", "rstudio", "quarto", "python", "node", "vscode", "web", "codex", "claude", "vibe", "course", "computer", "installer", "stopped"];
   const compRows = Object.keys(comps).sort((a, b) => order.indexOf(a) - order.indexOf(b)).map((c) =>
     [c, ["ok", "failed", "warned", "not reached"].filter((k) => comps[c][k]).map((k) => `${k} ${comps[c][k]}`).join(", ")]);
   const chosen = by((m) => String(m.p || "").split(",").filter(Boolean));
