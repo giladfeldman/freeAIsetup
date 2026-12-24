@@ -45,6 +45,7 @@ $hosts = [ordered]@{
   'https://router.requesty.ai/v1/models'                = 'Requesty (optional free AI account)'
   'https://api.z.ai/api/paas/v4/models'                 = 'Z.ai (optional free AI account)'
   'https://api.cloudflare.com/client/v4/accounts/0/ai/v1/models' = 'Cloudflare Workers AI (optional free AI account)'
+  'https://api.blablador.fz-juelich.de/v1/models'       = 'Blablador (optional free AI account)'
 }
 foreach ($u in $hosts.Keys) {
   $code = 0; $note = ''

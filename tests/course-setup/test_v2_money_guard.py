@@ -297,7 +297,65 @@ ENV_ALWAYS = {"cloudflare-workers-ai": {"CLOUDFLARE_ACCOUNT_ID": "0123456789abcd
 
 def test_every_offered_provider_is_proven_here():
     """A provider added to the course list without a case below would go out with its money guard untested."""
-    assert set(ENV_KEY) == set(cs.FREE_MODELS), sorted(set(cs.FREE_MODELS) ^ set(ENV_KEY))
+    proven = set(ENV_KEY) | set(cs.CUSTOM_PROVIDERS)   # the second: test_a_provider_opencode_does_not_know_...
+    assert proven == set(cs.FREE_MODELS), sorted(set(cs.FREE_MODELS) ^ proven)
+
+
+@pytest.mark.parametrize("pid", list(cs.CUSTOM_PROVIDERS))
+def test_a_provider_opencode_does_not_know_offers_only_the_tested_models(fake, pid):
+    """Blablador is not in OpenCode's catalogue; a student who followed its own OpenCode guide has it in their global
+    settings with every model. Control: there, an untested model is sent to the fake service. Course settings: the same
+    model is refused before sending, none of that provider is listed, and a tested model goes out through ours."""
+    h0, url, requests = fake
+    hs = h0 / f"custom-{pid}"
+    key = hs / f"{pid}.key"
+    (hs / ".config" / "opencode").mkdir(parents=True, exist_ok=True)
+    key.write_text(f"{pid}-test-not-a-real-key", encoding="utf-8")
+    ref = "{file:" + key.as_posix() + "}"
+    (hs / ".config" / "opencode" / "opencode.json").write_text(json.dumps({"providers": {pid: {
+        "package": "@opencode/ai/providers/openai-compatible", "name": pid,
+        "settings": {"baseURL": f"{url}/{pid}/v1", "apiKey": ref},
+        "models": {"alias-untested": cs.free_entry()}}}}), encoding="utf-8")
+    control = folder(hs, "control", {})
+    v1, v2 = cs.free_provider(pid, ref, api=f"{url}/{pid}free/v1")
+    cfg = {"policies": cs.deny_policies(), "provider": {pid: v1}, "providers": {f"{pid}-free": v2}}
+    guarded = folder(hs, "guarded", cs.provider_lists(cfg, 2))
+    untested = f"{pid}/alias-untested"
+
+    def sent(where, model, prefix):
+        before = len(requests())
+        out = run(BIN[2], where, hs, ["run", "--standalone", "-m", model, cs.PONG_PROMPT])
+        return [r for r in requests()[before:] if r["path"].startswith(prefix)], out
+    assert sent(control, untested, f"/{pid}/")[0], "control: the untested model never left, so a refusal proves nothing"
+    for _ in range(RUNS):
+        got, out = sent(guarded, untested, f"/{pid}")
+        assert not got, got[:2]
+        assert "model unavailable" in out.lower(), out[-300:]
+        listed = run(BIN[2], guarded, hs, ["models", "--standalone"]).split()
+        assert not [m for m in listed if m.startswith(pid + "/")], listed
+    for model in cs.FREE_MODELS[pid]:
+        got, out = sent(guarded, f"{pid}-free/{model}", f"/{pid}free/")
+        assert got and all(r["model"] == model for r in got), (model, out[-300:])
+
+
+@pytest.mark.skipif(1 not in BIN, reason="no OpenCode 1.x binary in tmp/")
+@pytest.mark.parametrize("pid", list(cs.CUSTOM_PROVIDERS))
+def test_opencode_1_can_use_a_provider_it_does_not_know(fake, pid):
+    """OpenCode 1.x gets the address and the models written out (it has neither); it lists exactly the tested models."""
+    _h0, url, requests = fake
+    h1 = pathlib.Path(tempfile.mkdtemp(prefix="ms-v1custom-"))
+    key = h1 / f"{pid}.key"
+    key.write_text(f"{pid}-test-not-a-real-key", encoding="utf-8")
+    v1, _v2 = cs.free_provider(pid, "{file:" + key.as_posix() + "}", api=f"{url}/{pid}one/v1")
+    course = folder(h1, "course", cs.provider_lists({"provider": {pid: v1}}, 1))
+    try:
+        listed = [m for m in run(BIN[1], course, h1, ["models"]).split() if m.startswith(pid + "/")]
+        out = run(BIN[1], course, h1, ["run", "-m", f"{pid}/{cs.FREE_MODELS[pid][0]}", cs.PONG_PROMPT])
+    finally:
+        shutil.rmtree(h1, ignore_errors=True)
+    assert listed == [f"{pid}/{m}" for m in cs.FREE_MODELS[pid]] or sorted(listed) == sorted(f"{pid}/{m}" for m in cs.FREE_MODELS[pid]), listed
+    got = [r for r in requests() if r["path"].startswith(f"/{pid}one/")]
+    assert got and got[0]["model"] == cs.FREE_MODELS[pid][0], out[-400:]
 
 
 @pytest.mark.parametrize("source", ["settings", "env", "signin"])

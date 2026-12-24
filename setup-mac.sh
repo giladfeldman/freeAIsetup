@@ -1363,14 +1363,14 @@ Commands that need the computer password (sudo) cannot be typed into the AI: ask
 EOF
   model="$(free_model)"
   # OpenCode's own providers that list paid models (the same list as lib/course_setup.py GUARDED_PROVIDERS: OpenRouter,
-  # Groq, Google, NVIDIA, Requesty, Z.ai and Cloudflare, with the providers that read the same keys) are switched off
+  # Groq, Google, NVIDIA, Requesty, Z.ai, Cloudflare and Blablador, with the providers that read the same keys) are switched off
   # here as in the course folder (money guard): a key, environment variable or sign-in the student saved could otherwise
   # let the helper pick a paid model. GitHub Copilot too: it would use (and show) a Codespace's GITHUB_TOKEN (d-464503).
   # The helper uses only OpenCode's free models; "disabled_providers" hides the paid ones from its model list as well
   # (d-d6c1f0), and "enabled_providers" allows OpenCode's own free models only, so no other provider (Anthropic,
   # OpenAI, ...) from a student's own key shows either (d-5ac597). OpenCode before 1.19 refuses these settings.
   local ocv p guard=', "policies": [' off='"github-copilot"'
-  for p in openrouter groq google nvidia requesty zai zai-coding-plan zhipuai zhipuai-coding-plan cloudflare-workers-ai cloudflare-ai-gateway kilo; do
+  for p in openrouter groq google nvidia requesty zai zai-coding-plan zhipuai zhipuai-coding-plan cloudflare-workers-ai cloudflare-ai-gateway kilo blablador; do
     guard="$guard { \"action\": \"provider.use\", \"resource\": \"$p\", \"effect\": \"deny\" },"
     off="$off, \"$p\""
   done

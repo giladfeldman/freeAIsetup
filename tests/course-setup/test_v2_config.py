@@ -523,7 +523,8 @@ SAID_DEAD_PROXY = ("! retrying (attempt 11): ECONNREFUSED: Unable to connect. Is
 KEY_MODELS = {"openrouter": "openrouter-free/google/gemma-4-31b-it:free", "groq": "groq-free/openai/gpt-oss-120b",
               "google": "google-free/gemini-3.5-flash-lite", "nvidia": "nvidia-free/z-ai/glm-5.3-flash",
               "requesty": "requesty-free/nvidia/nemotron-3-ultra-550b-a55b", "zai": "zai-free/glm-4.7-flash",
-              "cloudflare-workers-ai": "cloudflare-workers-ai-free/@cf/zai-org/glm-4.7-flash"}
+              "cloudflare-workers-ai": "cloudflare-workers-ai-free/@cf/zai-org/glm-4.7-flash",
+              "blablador": "blablador-free/alias-code"}
 PROXY_VARS = ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy")
 
 
@@ -607,7 +608,7 @@ def test_ai_step_access_denied_is_a_refusal(cs):
 
 
 # ------------------------------------------------------------------ only the free models of Groq, Google and NVIDIA (d-1716fb)
-OTHERS = ("groq", "google", "nvidia", "requesty", "zai", "cloudflare-workers-ai")
+OTHERS = ("groq", "google", "nvidia", "requesty", "zai", "cloudflare-workers-ai", "blablador")
 
 
 def test_the_course_list_passes_its_own_checks_and_names_free_models(cs):
@@ -768,8 +769,10 @@ def test_key_check_lists_our_free_provider_on_opencode_2(cs, monkeypatch, versio
 # file unchanged; tmp/provider-pilot, 2026-12-07): requesty nvidia/nemotron-3-ultra-550b-a55b 172 s, zai glm-4.7-flash
 # 202 s, cloudflare-workers-ai @cf/zai-org/glm-4.7-flash 83 s. Failed and NOT offered: requesty google/gemma-4-31b-it
 # (rate-limited 11 times), cloudflare-workers-ai @cf/openai/gpt-oss-120b (refuses OpenCode's message format).
+# Blablador, 2026-12-22, OpenCode 2.6.6: alias-code 189, 133, 192 and 127 s, alias-large 213 and 116 s. alias-fast passed too but is NOT
+# offered: one of its two runs rewrote the whole file and made the mean of an empty list 0.
 PILOTED = {"requesty": ["nvidia/nemotron-3-ultra-550b-a55b"], "zai": ["glm-4.7-flash"],
-           "cloudflare-workers-ai": ["@cf/zai-org/glm-4.7-flash"]}
+           "cloudflare-workers-ai": ["@cf/zai-org/glm-4.7-flash"], "blablador": ["alias-code", "alias-large"]}
 # OpenCode's own providers that read the same key (OpenCode's catalogue, models.dev "env", 2026-12-07): a student who
 # sets ZHIPU_API_KEY also gets zhipuai's paid models, so each must be switched off with the one we offer
 SAME_KEY = {"requesty": ["requesty"], "zai": ["zai", "zai-coding-plan", "zhipuai", "zhipuai-coding-plan"],
@@ -789,6 +792,17 @@ def test_the_piloted_providers_are_offered_with_only_their_tested_models(cs):
         assert pid in ids and cs.FREE_MODELS.get(pid) == models, pid
     for pid, _n, url, hints in cs.PROVIDERS:   # every key page is https and every hint finds a free model
         assert url.startswith("https://") and (pid == "openrouter" or cs.pick([f"{pid}/{m}" for m in cs.FREE_MODELS[pid]], hints))
+
+
+def test_blablador_prefers_alias_code_and_states_its_limits(cs):
+    hints = dict((p, h) for p, _n, _u, h in cs.PROVIDERS)["blablador"]
+    listed = ["blablador-free/alias-fast", "blablador-free/alias-large", "blablador-free/alias-code"]
+    assert cs.picks(listed, hints, 3) == ["blablador-free/alias-code", "blablador-free/alias-large"]   # never alias-fast
+    assert cs.PROVIDERS[-1][0] == "blablador"   # up about 90% of the time: after every other service
+    v1, v2 = cs.free_provider("blablador", "{file:x}")
+    for m in cs.FREE_MODELS["blablador"]:
+        assert v1["models"][m]["limit"] == v2["models"][m]["limit"] == cs.MODEL_LIMITS["blablador"][m]
+    assert v1["options"]["baseURL"] == v2["settings"]["baseURL"] == "https://api.blablador.fz-juelich.de/v1"
 
 
 def test_the_built_in_lists_offer_what_the_course_list_offers(cs, tmp_path):
@@ -838,7 +852,9 @@ def test_every_provider_sharing_a_key_with_an_offered_one_is_switched_off(cs):
     for p, v in cat.items():
         for e in v.get("env", []) if isinstance(v, dict) else []:
             by_env.setdefault(e, set()).add(p)
-    offered = [p for p, _n, _u, _h in cs.PROVIDERS]
+    # one OpenCode's catalogue gains later must leave CUSTOM_PROVIDERS and get its same-key providers switched off
+    assert not [p for p in cs.CUSTOM_PROVIDERS if p in cat]
+    offered = [p for p, _n, _u, _h in cs.PROVIDERS if p not in cs.CUSTOM_PROVIDERS]
     missing = {p: sorted(q for e in cat.get(p, {}).get("env", []) for q in by_env[e] if q not in cs.GUARDED_PROVIDERS)
                for p in offered}
     assert all(p in cat for p in offered), [p for p in offered if p not in cat]

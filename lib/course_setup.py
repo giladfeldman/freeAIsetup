@@ -84,8 +84,10 @@ DISABLED_PROVIDERS = ["github-copilot"]
 # Cloudflare AI Gateway, which sells paid models (test_every_provider_sharing_a_key_with_an_offered_one_is_switched_off).
 # "kilo": OpenCode's own Kilo provider lists Kilo's paid models from KILO_API_KEY (451 of them in a course folder without
 # the guard, 0 with it, 2026-12-10); the course reaches Kilo's free gateway only through KILO_ID below.
+# "blablador" is not in OpenCode's catalogue (330 providers, 2026-12-22), but its own OpenCode add-on uses that name; the
+# course offers only its tested models there (CUSTOM_PROVIDERS).
 GUARDED_PROVIDERS = ["openrouter", "groq", "google", "nvidia", "requesty", "zai", "zai-coding-plan", "zhipuai",
-                     "zhipuai-coding-plan", "cloudflare-workers-ai", "cloudflare-ai-gateway", "kilo"]
+                     "zhipuai-coding-plan", "cloudflare-workers-ai", "cloudflare-ai-gateway", "kilo", "blablador"]
 
 # Kilo's free gateway: no account and no key; its limit (200 requests an hour) counts per internet address, so everyone
 # on one Wi-Fi shares it, and some of its free models may keep what they are sent (kilo.ai/docs/gateway, read
@@ -107,6 +109,8 @@ PROVIDERS = [
     ("zai", "Z.ai", "https://z.ai/manage-apikey/apikey-list", ["glm-4.7-flash"]),
     ("cloudflare-workers-ai", "Cloudflare Workers AI", "https://dash.cloudflare.com/?to=/:account/ai/workers-ai",
      ["glm-4.7-flash"]),
+    # last on purpose: up about 90% of the time in the 90 days before 2026-12-22, so never a student's only service
+    ("blablador", "Blablador (German research centre)", "https://token.blablador.fz-juelich.de", ["alias-code", "alias-large"]),
 ]
 # The free models of each provider other than OpenRouter (whose free models are read from its price list) and the
 # address of its OpenAI-style service. Only these are offered; lib/free-ai.json replaces them (load_free_ai).
@@ -121,6 +125,11 @@ FREE_MODELS = {
     "requesty": ["nvidia/nemotron-3-ultra-550b-a55b"],
     "zai": ["glm-4.7-flash"],
     "cloudflare-workers-ai": ["@cf/zai-org/glm-4.7-flash"],
+    # piloted 2026-12-22 with OpenCode 2.6.6 (alias-code 4 of 4 runs, alias-large 2 of 2). alias-fast is left out: in one
+    # of its 2 runs it rewrote the whole file and made the mean of an empty list 0. The aliases are the service's stable
+    # names; the model behind one changes without notice (that day alias-code was Qwen3.8-27B in the service's
+    # documentation and Qwen4-35B-A3B-FP8 in its live list; the last two alias-code runs were on the latter).
+    "blablador": ["alias-code", "alias-large"],
 }
 PROVIDER_API = {
     "groq": "https://api.groq.com/openai/v1",
@@ -130,7 +139,14 @@ PROVIDER_API = {
     "zai": "https://api.z.ai/api/paas/v4",
     # each student's own account ID goes where {account} stands (ACCOUNT_PROVIDERS, provider_api)
     "cloudflare-workers-ai": "https://api.cloudflare.com/client/v4/accounts/{account}/ai/v1",
+    "blablador": "https://api.blablador.fz-juelich.de/v1",
 }
+# providers OpenCode's own catalogue does not have: OpenCode 1.x needs the whole provider written out (free_provider)
+CUSTOM_PROVIDERS = ("blablador",)
+# what the service states for a model (Blablador's models page and OpenCode guide, read 2026-12-22): with it OpenCode
+# shortens a long chat in time instead of being refused
+MODEL_LIMITS = {"blablador": {"alias-code": {"context": 262144, "output": 16384},
+                              "alias-large": {"context": 262144, "output": 16384}}}
 # the only host each provider's key may be sent to; lib/free-ai.json cannot change these (free_ai_problems)
 API_HOSTS = {pid: urllib.parse.urlsplit(url).hostname for pid, url in PROVIDER_API.items()}
 # the only host each provider's key page may be on (the student is sent there to make a key): taken from the built-in
@@ -550,10 +566,14 @@ def provider_lists(cfg: dict, major: int) -> dict:
     return cfg
 
 
-def free_entry() -> dict:
-    """A free model in a provider of ours when its limits are not known: it can use tools (the course's tasks read and
-    write files; an entry without "tools" left OpenCode without them, d-1716fb)."""
-    return {"capabilities": {"tools": True, "input": ["text"], "output": ["text"]}}
+def free_entry(pid: str = "", model: str = "") -> dict:
+    """A free model in a provider of ours: it can use tools (the course's tasks read and write files; an entry without
+    "tools" left OpenCode without them, d-1716fb), with its limits when they are known (MODEL_LIMITS)."""
+    entry: dict = {"capabilities": {"tools": True, "input": ["text"], "output": ["text"]}}
+    limit = MODEL_LIMITS.get(pid, {}).get(model)
+    if limit:
+        entry["limit"] = dict(limit)
+    return entry
 
 
 def deny_policies() -> list[dict]:
@@ -587,9 +607,14 @@ def free_provider(pid: str, key_ref: str, api: str | None = None) -> tuple[dict,
     if pid in ACCOUNT_PROVIDERS:   # OpenCode's own provider would read the account from CLOUDFLARE_ACCOUNT_ID instead
         v1["options"]["baseURL"] = api
     name = dict((p, n) for p, n, _u, _h in PROVIDERS).get(pid, pid)
+    if pid in CUSTOM_PROVIDERS:   # OpenCode 1.x knows neither its address nor its models
+        v1.update(npm="@ai-sdk/openai-compatible", name=f"{name} (free models only)", models={
+            m: {"name": m, "tool_call": True, **({"limit": dict(MODEL_LIMITS[pid][m])} if m in MODEL_LIMITS.get(pid, {}) else {})}
+            for m in free})
+        v1["options"]["baseURL"] = api
     v2 = {"package": "@opencode/ai/providers/openai-compatible", "name": f"{name} (free models only)",
           "settings": {"baseURL": api, "apiKey": key_ref},
-          "models": {m: free_entry() for m in free}}
+          "models": {m: free_entry(pid, m) for m in free}}
     return v1, v2
 
 

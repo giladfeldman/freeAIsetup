@@ -50,7 +50,7 @@ Your job: find out why, and guide the student until every check passes.
   `opencode mcp list --standalone`. Without it OpenCode 2 starts a background service that keeps running.
 - `opencode models <provider>` only prints help in OpenCode 2: list all with `opencode models --standalone` and look
   for lines starting `opencode/` (the free models end in `-free`), or `openrouter-free/`, `groq-free/`, `google-free/`,
-  `nvidia-free/`, `requesty-free/`, `zai-free/`, `cloudflare-workers-ai-free/` (the free models of a key the student
+  `nvidia-free/`, `requesty-free/`, `zai-free/`, `cloudflare-workers-ai-free/`, `blablador-free/` (the free models of a key the student
   connected).
 - OpenCode updates itself: `"update": "auto"` in the student's global settings `~/.config/opencode/opencode.json`
   (also on Windows). Keep the student's other settings in that file when you edit it.
@@ -58,7 +58,7 @@ Your job: find out why, and guide the student until every check passes.
   the first free model that answers now; the setup writes it into `MetaScience/opencode.json` as `model`.
 - OpenRouter: the course folder switches off OpenCode's own `openrouter` provider and offers only OpenRouter's free
   models, as `openrouter-free/<model>:free`. Never change this to show other OpenRouter models: they cost money.
-  Groq, Google, NVIDIA, Requesty, Z.ai and Cloudflare Workers AI the same way: their own providers (and those that
+  Groq, Google, NVIDIA, Requesty, Z.ai, Cloudflare Workers AI and Blablador the same way: their own providers (and those that
   read the same keys: zhipuai, the Z.ai coding plans, Cloudflare AI Gateway) are switched off, and the `<id>-free/`
   providers list only the models on the course's free list (`lib/free-ai.json`). Never switch them back on.
   Cloudflare also needs the student's Account ID, saved beside the key (`~/.config/metascience/keys/
