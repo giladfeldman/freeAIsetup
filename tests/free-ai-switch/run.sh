@@ -29,7 +29,7 @@ stop_pid() { # on Windows (Git Bash) a plain kill can leave the OpenCode server 
   [ -n "${1:-}" ] || return 0; local win; win="$(cat "/proc/$1/winpid" 2>/dev/null)"; kill "$1" 2>/dev/null
   [ -n "$win" ] && command -v taskkill >/dev/null 2>&1 && taskkill //F //T //PID "$win" >/dev/null 2>&1
   wait "$1" 2>/dev/null; return 0; }
-# on Windows outside the home folder: OpenCode looks for .claude/skills and .agents/skills in every folder above the
+# on Windows outside the home folder: OpenCode looks for other AI tools' skills folders in every folder above the
 # course too, and the usual temporary folder is inside the home folder (2026-12-24, d-6969fa)
 PUB=""; command -v cygpath >/dev/null 2>&1 && [ -d "${PUBLIC:-}" ] && PUB="$(cygpath -u "$PUBLIC")"
 if [ -n "$PUB" ]; then T="$(mktemp -d "$PUB/ms-switch-XXXXXX")"; else T="$(mktemp -d)"; fi
