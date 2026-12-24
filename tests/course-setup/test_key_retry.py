@@ -95,6 +95,28 @@ def test_an_own_count_free_model_is_the_last_backup(cs, tmp_path, monkeypatch, l
     assert (backups[-1]["modelID"] == "subq-savant-1.4-free") is want
 
 
+MUSE = "opencode/muse-ember-1.1-free"
+REFUSALS = ["Error: this model is not available in your region", "Error: 403 Forbidden",
+            "Error: Upstream request failed: Model is unavailable.", "Error: Free usage limit reached"]
+
+
+@pytest.mark.parametrize("listed,answer,want", [(True, "PONG", True), (False, "PONG", False),
+                                                *[(True, r, False) for r in REFUSALS]])
+def test_muse_ember_is_a_backup_only_where_it_answers(cs, tmp_path, monkeypatch, listed, answer, want):
+    """OpenCode offers it "only in certain regions": the student's own computer decides, after SubQ Savant."""
+    monkeypatch.setattr(cs, "list_models", lambda provider, cwd, record=None:
+                        [SUBQ] + ([MUSE] if listed else []) if provider == "opencode" else [])
+    backups, tried, rows = run(cs, tmp_path, monkeypatch, {MODELS[0]: "PONG", SUBQ: "PONG", MUSE: answer})
+    assert (MUSE in tried) is listed
+    assert [b["modelID"] for b in backups] == ["openai/gpt-oss-120b", "subq-savant-1.4-free"] + \
+        (["muse-ember-1.1-free"] if want else [])
+    assert not [r for r in rows if r[0] == "WARN"]   # a refusal is no problem the student has to solve
+
+
+def test_muse_ember_is_never_a_first_choice(cs):
+    assert MUSE not in cs.DEFAULT_MODEL_PREFERENCE
+
+
 def test_a_codespace_without_an_own_account_is_still_told_to_connect_one(cs, tmp_path, monkeypatch):
     (cs.KEY_DIR / "groq").unlink()
     monkeypatch.setenv("CODESPACES", "true")

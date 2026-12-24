@@ -4,6 +4,8 @@
                   (OpenCode 2 reads this body as error type "provider.free-limit" and does not retry it)
   /backup/v1/...  acts like a working free backup account: streams a short answer
   /tired/v1/...   acts like a backup that is out of free requests: HTTP 429 rate limit (OpenCode 2 retries it)
+  /gone/v1/...    acts like a model withdrawn since the setup tested it: HTTP 400 "Model is unavailable", as OpenCode's
+                  server answered on 2026-12-22
 Every request is appended to the log file given as the second argument (path, model), so a test can see
 which provider each message went to.
 """
@@ -69,6 +71,9 @@ class H(BaseHTTPRequestHandler):
         if self.path.startswith("/tired/"):
             return self._send(429, json.dumps({"error": {"message": "Rate limit exceeded: free-models-per-day",
                               "code": 429}}))
+        if self.path.startswith("/gone/"):
+            return self._send(400, json.dumps({"error": {"type": "server_error",
+                              "message": "Upstream request failed: Model is unavailable."}}))
         # a working backup: a streamed chat completion
         model = body.get("model", "backup")
         chunks = [
