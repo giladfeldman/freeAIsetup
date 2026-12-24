@@ -16,7 +16,7 @@ It installs, on Windows, Mac and Linux:
 - optionally (opt-in): [consult](https://github.com/giladfeldman/consult), an AI skill that gets a second opinion
   from another AI model on the AI's work and checks that model really read it; with the free AI it asks one of
   OpenCode's free models, normally not the one the assistant itself uses (its report says so when it was the same).
-  Version 1.2.1, installed and checked the same way
+  Version 1.2.2, installed and checked the same way
 
 The setup never upgrades or removes software you already have, with two exceptions: a VS Code add-on the course uses that is older than the tested version is updated, and an OpenCode older than the course minimum (2.4.2) is replaced by the version the setup installs (2.6.6), which then updates itself (OpenCode's own `"update": "auto"` setting), because OpenCode's server stops serving the free models to older versions (OpenCode 1.x lost them in November 2026). The setup never changes security settings.
 (Next to an R older than 4.5, which the course packages no longer support, it installs the current R (on
