@@ -51,7 +51,7 @@ def helper_cfg_windows(version: str) -> dict:
         pytest.skip("no PowerShell")
     script = ("function OpenCode-ExeVersion { param($x) return $env:FAKE_V }\n$model = 'opencode/x-free'\n"
               + win_lines() + "\n[Console]::Out.Write($cfg)\n")
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         f = pathlib.Path(d) / "h.ps1"
         f.write_text(script, encoding="utf-8-sig")
         out = subprocess.run([ps, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(f)], capture_output=True,
@@ -68,7 +68,7 @@ def helper_cfg_mac(version: str) -> dict:
         pytest.skip("no bash")
     s = (ROOT / "setup-mac.sh").read_text(encoding="utf-8")
     oc_version = re.search(r"^oc_version\(\) \{.*?^\}", s, re.M | re.S).group(0)
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         script = (oc_version + "\nopencode() { echo \"$FAKE_V\"; }\nmodel=opencode/x-free\nhelp=\"$1\"\n"
                   "w() {\n" + mac_lines() + "\n}\nw\ncat \"$help/opencode.json\"\n")
         f = pathlib.Path(d) / "h.sh"

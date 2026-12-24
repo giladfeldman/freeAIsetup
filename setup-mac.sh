@@ -13,7 +13,7 @@
 #          bash setup-mac.sh --fix      start the AI setup helper on the last setup log
 #          bash setup-mac.sh --dry-run  show what would be done, change nothing
 #          bash setup-mac.sh --choose   ask again which parts to install
-#          bash setup-mac.sh --components=r,rstudio,quarto,python,node,vscode,web,codex,claude,articles,vibe   (or all / none) the parts, without asking
+#          bash setup-mac.sh --components=r,rstudio,quarto,python,node,vscode,web,codex,claude,articles,vibe,consult   (or all / none) the parts, without asking
 #          bash setup-mac.sh --uninstall   remove some or all of what this setup installed
 #                                          (with --yes --remove-course: the course folder too)
 #          bash setup-mac.sh --help
@@ -21,26 +21,28 @@
 # =============================================================================
 set -u
 
-# OpenCode: the version this pack downloads (with the checksums below) is also the lowest it accepts. A newer OpenCode
-# stays as it is: OpenCode updates itself (its own updater recognises only a copy at ~/.opencode/bin/opencode, so that
-# is where the pack puts it). OpenCode's server refuses free models to OpenCode 1.x.
+# OpenCode: OPENCODE_PIN is the version this pack downloads (with the checksums below); OPENCODE_MIN is the lowest one
+# already on the computer that it accepts. A copy from OPENCODE_MIN on stays as it is: OpenCode updates itself (its own
+# updater recognises only a copy at ~/.opencode/bin/opencode, so that is where the pack puts it), and replacing a copy
+# that works could fail while it is running or where GitHub is blocked. OpenCode's server refuses free models to 1.x.
 OPENCODE_MIN="2.4.2"
-# The checksum of each OpenCode $OPENCODE_MIN download, so a changed file is never used (d-8e46a7). GitHub's own
-# SHA-256 of each release file (read with the GitHub API 2026-11-29) and npm's sha512 of each npm package (the second
-# source; read with npm view ... dist.integrity 2026-11-29). A new OPENCODE_MIN needs new lines here: without them
+OPENCODE_PIN="2.6.6"
+# The checksum of each OpenCode $OPENCODE_PIN download, so a changed file is never used (d-8e46a7). GitHub's own
+# SHA-256 of each release file (read with the GitHub API 2026-12-22) and npm's sha512 of each npm package (the second
+# source; read with npm view ... dist.integrity 2026-12-22). A new OPENCODE_PIN needs new lines here: without them
 # the download is refused, never used unchecked (tests/opencode-sums.sh checks every line).
 oc_sum() {
-  case "$OPENCODE_MIN:$1" in
-    2.4.2:opencode-darwin-arm64.zip)          echo d5a8c9fb4b121ebd531d9369d7ba6ce8af91c9d4d51d6685dbb4e0c7224fa5f3 ;;
-    2.4.2:opencode-darwin-x64-baseline.zip)   echo a0db4020a7e1195a3a66c6a6a28fb05132d3c407ea73bb7548fbea4121f603f5 ;;
-    2.4.2:opencode-linux-arm64.tar.gz)        echo bf8d18dde87224629341ff398e76c7c17216b9b406affc728b6c1a5c136abf93 ;;
-    2.4.2:opencode-linux-x64-baseline.tar.gz) echo 452912288f934d1771bd5bd0d8611ba3a6adc3db3ac3333c37facf373770ba66 ;;
-    2.4.2:opencode-desktop-mac-arm64.zip)     echo 7823a188dcf89b8e1112c2e8e029dfda84b97938b0e35cb8af591739e357eb6a ;;
-    2.4.2:opencode-desktop-mac-x64.zip)       echo bb0d59b60896624fb360e317fa517d6bf0f23ebded4476a252276d50a21190a5 ;;
-    2.4.2:cli-darwin-arm64.tgz)               echo sha512-vQr0GEmoWTqtd1u0JTmakB9Gy4E1gXGssEPTNc4rJAcXpWhcjnXaDqJ8VgD8cuC/qLz9BTC8aiGhEALMJ32GcA== ;;
-    2.4.2:cli-darwin-x64-baseline.tgz)        echo sha512-A/31ZymVNpAnjxW8uZ3V9WpOKwk9TmPs05HTeDjBIDXyWyA19Rlf8OcXx1fu+KI5H4eTAE4ixMtpG8HzySt3qA== ;;
-    2.4.2:cli-linux-arm64.tgz)                echo sha512-OCK0FwedJUQyY2oafpnSau6Fmd9KkLvkq6f2h2Lh6DFiRSh6FIutbbBicQbgJVlzgWJxG9B33sjmE4TBuw/xYQ== ;;
-    2.4.2:cli-linux-x64-baseline.tgz)         echo sha512-MrvUZ8Utg/kKpsIIRu7NrShw20CLbibw482lprMHwJtTLLJfoRqrq9n12eV4LFe7iTtD35GkA/q4pn4/zIpWzw== ;;
+  case "$OPENCODE_PIN:$1" in
+    2.6.6:opencode-darwin-arm64.zip)          echo bb743972e90a818371c432e7076646b7fb2872b94c8b3ebd31717de4c636253d ;;
+    2.6.6:opencode-darwin-x64-baseline.zip)   echo 49824b8285542ca3fa1650b0292ac67cc907b7b8371fa81c910281db9573043f ;;
+    2.6.6:opencode-linux-arm64.tar.gz)        echo 503b9673ef2d38ff0ac9253388b9eb51a239d7d11af2fc8388d9872e0a67bba2 ;;
+    2.6.6:opencode-linux-x64-baseline.tar.gz) echo 66c939505a2f03124afbe472501be419ab12c41458563ae09932c8bc6aa5072e ;;
+    2.6.6:opencode-desktop-mac-arm64.zip)     echo 20af1d334cabf606299df88e18bd460328e5a5eee0e3f6ac34af21cd7edd197d ;;
+    2.6.6:opencode-desktop-mac-x64.zip)       echo 627f71551e728a99124491b4629edbfd0bd19a5c585a223a4e8a6ac3f126676e ;;
+    2.6.6:cli-darwin-arm64.tgz)               echo sha512-GLOV/hcst/74FYx4Zmc+RsZpmhs5pMxRhW43pl53cP+PyVZRMBfBjT6w1KVq7g1wzuxNiA2nzIAXyVdWg05PMw== ;;
+    2.6.6:cli-darwin-x64-baseline.tgz)        echo sha512-LjGRSlpx/SO2Vj2yF9wzrO5Kjco8JGiICxxRGHiD+fAuYFODHnk9OZaicMEt4YtXYZVj6U4o/uleH11DwMmrdg== ;;
+    2.6.6:cli-linux-arm64.tgz)                echo sha512-fRVjNMeXr2wWKay90Zb31FAZQmTawM3Izwd3jOMA/FB2cF1zqfHd9ScaC6udfoay2drUxFhXqHGzj4y7P7OcrQ== ;;
+    2.6.6:cli-linux-x64-baseline.tgz)         echo sha512-tzhBmvOjF2LAA1L8/3Pv3ReIJ1fqVKnEUvNHMhPP93bx+rrq7DVr/uq2hfcZQsElpvKo7V0BHet4kHCVczTlUQ== ;;
   esac
 }
 oc_version() { # X.Y.Z from "1.19.5" (OpenCode 1.x) or "opencode v2.4.2" (2.x); nothing for anything else
@@ -73,7 +75,7 @@ oc_ok() { # $1 = downloaded file, $2 = its name in oc_sum: 0 only when the file 
   [ "$DRY_RUN" = 1 ] && return 0   # nothing was downloaded
   [ "${MS_TEST_OC_UNCHECKED:-}" = 1 ] && { echo "OpenCode checksum not checked (test stand-in files)" >> "$LOG_FILE"; return 0; }
   local want got; want="$(oc_sum "$2")"
-  [ -n "$want" ] || { echo "no checksum for $2 of OpenCode $OPENCODE_MIN: refused" >> "$LOG_FILE"; return 1; }
+  [ -n "$want" ] || { echo "no checksum for $2 of OpenCode $OPENCODE_PIN: refused" >> "$LOG_FILE"; return 1; }
   case "$want" in sha512-*) got="sha512-$(openssl dgst -sha512 -binary "$1" 2>/dev/null | openssl base64 -A 2>/dev/null)" ;;
                   *) got="$(sha256_of "$1")" ;; esac
   [ "$got" = "$want" ] && return 0
@@ -351,14 +353,15 @@ setup_network() {
 # ---------- 1. pre-checks ----------------------------------------------------
 # ---------- parts the student chooses (owner request 2026-11-12) ---------------------
 # The AI assistant (OpenCode), Git and uv (which runs the setup's own Python helper) are always installed.
-ALL_PARTS="r rstudio quarto python node vscode web codex claude articles vibe"
+ALL_PARTS="r rstudio quarto python node vscode web codex claude articles vibe consult"
 MENU_PARTS="r rstudio quarto python node vscode"   # the numbered list; Enter = all of these (that this computer is offered)
 # Owner request 2026-11-16: these three are each explained and asked on their own, and only a typed yes or no counts
 # (Enter alone does not). Recommended answers: web yes; codex and claude no (they need a ChatGPT or Claude plan).
 # article-finder (added 2026-12-19, recommended yes) is asked the same way; a student who answered the first three
 # with an older setup is asked only this one, once (never by an update). Mistral Vibe (added 2026-12-23, recommended no:
 # a backup for students whose free AI runs out) is asked the same way, and is never part of an unattended run.
-ASK_PARTS="web codex claude articles vibe"
+# consult (added 2026-12-24, recommended no: opt-in) is asked the same way, and is never part of an unattended run.
+ASK_PARTS="web codex claude articles vibe consult"
 DEFAULT_PARTS="r rstudio quarto python node vscode web articles"   # unattended runs (--yes, a new Codespace)
 # The parts of a setup from before the student could choose (no parts.txt). An update never adds a part the student
 # did not choose: VS Code and the three extras (added 2026-11-16) come only when they run the setup themselves.
@@ -388,13 +391,20 @@ part_name() {
     web) echo "Website tools (GitHub CLI, Vercel, Neon, Railway)" ;; codex) echo "Codex (OpenAI; for a ChatGPT plan)" ;;
     claude) echo "Claude Code (Anthropic; for a paid Claude plan)" ;;
     articles) echo "article-finder (an AI skill: finds open-access papers)" ;;
-    vibe) echo "Mistral Vibe (a backup AI assistant with its own free allowance)" ;; esac
+    vibe) echo "Mistral Vibe (a backup AI assistant with its own free allowance)" ;;
+    consult) echo "consult (an AI skill: a second opinion from another AI model)" ;; esac
 }
 # where article-finder's installer puts the skill (Claude Code, Codex, OpenCode); part_gb and step 6b use these
 af_dirs() { printf '%s\n' "$HOME/.claude/skills/article-finder" "$HOME/.agents/skills/article-finder" "$HOME/.config/opencode/skills/article-finder"; }
 af_here() { local d; while IFS= read -r d; do [ -f "$d/.article-finder-install" ] && return 0; done <<EOF_AF
 $(af_dirs)
 EOF_AF
+  return 1; }
+# the same for consult (step 6c)
+consult_dirs() { printf '%s\n' "$HOME/.claude/skills/consult" "$HOME/.agents/skills/consult" "$HOME/.config/opencode/skills/consult"; }
+consult_here() { local d; while IFS= read -r d; do [ -f "$d/.consult-install" ] && return 0; done <<EOF_CS
+$(consult_dirs)
+EOF_CS
   return 1; }
 r_current() { # R 4.5 or newer is here (an older R gets a current one next to it)
   local rv; have R || return 1; rv="$(R --version 2>/dev/null | head -1 | sed -n 's/^R version \([0-9]*\.[0-9]*\).*/\1/p')"
@@ -417,6 +427,7 @@ part_gb() {
     claude) if is_tool claude; then echo 0; else echo 0.4; fi ;;
     articles) if af_here; then echo 0; else echo 0.1; fi ;;   # 1 MB, and its PDF reader via uv
     vibe) if is_tool vibe; then echo 0; else echo 0.6; fi ;;   # 528 MB on Linux, 2026-12-23; Macs not measured
+    consult) if consult_here; then echo 0; else echo 0.1; fi ;;   # 2 MB; it runs on uv's Python
   esac
 }
 estimate_gb() { # disk space this run will use: only the chosen parts that are not on this computer yet
@@ -435,7 +446,7 @@ PARSED=""; BAD_PARTS=""
 parse_parts() { # $1 = text -> PARSED (valid parts, in order) and BAD_PARTS (unknown words)
   local w want="" p; BAD_PARTS=""
   for w in $(printf '%s' "$1" | tr ',;' '  ' | tr 'A-Z' 'a-z'); do
-    case "$w" in all) want="$want $ALL_PARTS" ;; none) ;; r|rstudio|quarto|python|node|vscode|web|codex|claude|articles|vibe) want="$want $w" ;; *) BAD_PARTS="$BAD_PARTS $w" ;; esac
+    case "$w" in all) want="$want $ALL_PARTS" ;; none) ;; r|rstudio|quarto|python|node|vscode|web|codex|claude|articles|vibe|consult) want="$want $w" ;; *) BAD_PARTS="$BAD_PARTS $w" ;; esac
   done
   case " $want " in *" rstudio "*) case " $want " in *" r "*) ;; *) want="$want r" ;; esac ;; esac   # RStudio needs R
   case " $want " in *" web "*|*" codex "*|*" claude "*) want="$want node" ;; esac   # these come with npm, part of Node.js
@@ -495,6 +506,14 @@ ask_extras() { # the optional extras ($1: which, default all), each explained an
   say "  off: do that first (Part 9 of the student guide shows how). When the allowance is used up it stops until"
   say "  next month and offers paid use: say no, and never enter a payment card."
   ask_yes_no "  Install Mistral Vibe?" && EXTRA="$EXTRA vibe" ;; esac
+  case "$only" in *" consult "*)
+  say ""; say "--- Optional: consult, an AI skill for a second opinion  (recommended: no, unless you want it; about 0.1 GB) ---"
+  say "  Ask the AI assistant to \"get a second opinion from the free model\" on its work, and consult sends your"
+  say "  request to another AI model and checks that model really read the work before its answer counts."
+  say "  With the free AI it asks one of OpenCode's free models (say \"the free model\" when you ask), normally not the"
+  say "  one the assistant itself uses; its report says so when it was the same. A round takes several minutes. The first"
+  say "  time, it shows you exactly what would be sent where, and sends nothing until you say yes."
+  ask_yes_no "  Install consult?" && EXTRA="$EXTRA consult" ;; esac
   return 0
 }
 without() { # $1 minus the words in $2
@@ -505,10 +524,10 @@ load_parts() { # the parts chosen last time; everything when nothing was chosen 
   # Until the student has answered the extras questions, a saved list never brings Codex or Claude Code (their answer
   # must be a typed yes): "all" saved by an older setup meant the parts of that time. The website tools (default yes)
   # stay when an unattended run saved them.
-  if [ ! -f "$STATE_DIR/asked.txt" ]; then PARTS="$(without "$PARTS" "codex claude vibe")"; fi
-  # article-finder (added 2026-12-19) and Mistral Vibe (2026-12-23): an "all" saved by an older setup meant the parts of
+  if [ ! -f "$STATE_DIR/asked.txt" ]; then PARTS="$(without "$PARTS" "codex claude vibe consult")"; fi
+  # article-finder (added 2026-12-19), Mistral Vibe (2026-12-23) and consult (2026-12-24): an "all" saved by an older setup meant the parts of
   # that time, never these
-  local np; for np in articles vibe; do
+  local np; for np in articles vibe consult; do
     if [ -f "$STATE_DIR/parts.txt" ] && grep -qw all "$STATE_DIR/parts.txt" && ! case " $(asked_parts) " in *" $np "*) true ;; *) false ;; esac; then
       PARTS="$(without "$PARTS" "$np")"; fi; done
   only_offered; return 0
@@ -517,7 +536,7 @@ choose_parts() {
   local offer; offer="$(offered_parts)"
   if [ -n "$COMPONENTS" ]; then
     parse_parts "$COMPONENTS"
-    [ -n "$BAD_PARTS" ] && { say "Unknown part: $BAD_PARTS. Use any of: r, rstudio, quarto, python, node, vscode, web, codex, claude, articles, vibe, or all, or none."; FINISHED=1; exit 2; }
+    [ -n "$BAD_PARTS" ] && { say "Unknown part: $BAD_PARTS. Use any of: r, rstudio, quarto, python, node, vscode, web, codex, claude, articles, vibe, consult, or all, or none."; FINISHED=1; exit 2; }
     PARTS="$PARSED"; save_parts; save_asked
   elif [ -f "$STATE_DIR/parts.txt" ] && [ "$CHOOSE" = 0 ]; then
     load_parts
@@ -551,7 +570,7 @@ choose_parts() {
       break
     done
     ask_extras
-    if [ -n "$(without "$EXTRA" "articles vibe")" ]; then case " $picked " in *" node "*) ;; *) say "  Node.js is installed too: the tools you chose need it." ;; esac; fi
+    if [ -n "$(without "$EXTRA" "articles vibe consult")" ]; then case " $picked " in *" node "*) ;; *) say "  Node.js is installed too: the tools you chose need it." ;; esac; fi
     parse_parts "$picked $EXTRA"; PARTS="$PARSED"
     save_parts; save_asked
   fi
@@ -978,7 +997,7 @@ remove_old_opencode() { # setups before 2026-11-30 put OpenCode 1.x at ~/.local/
 }
 install_opencode() {
   step "4/9  OpenCode $OPENCODE_MIN or newer (AI assistant)"
-  local base="https://github.com/anomalyco/opencode/releases/download/v$OPENCODE_MIN" bindir ochome tmp
+  local base="https://github.com/anomalyco/opencode/releases/download/v$OPENCODE_PIN" bindir ochome tmp
   local old="$HOME/.local/bin/opencode" current="" where="" oursv="" ready=0 v
   bindir="$(oc_bindir)"; ochome="$(dirname "$bindir")"
   tmp="$(mktemp -d)"
@@ -995,7 +1014,7 @@ install_opencode() {
     # there but did not say its version: it may be a newer one OpenCode updated itself to; never replace it blindly
     warn "OpenCode command line" "$bindir/opencode did not say its version, so it was left as it is. Type: opencode --version"
   else
-    [ -n "$current" ] && echo "OpenCode $current found ($where): older than $OPENCODE_MIN, installing $OPENCODE_MIN in $bindir" >> "$LOG_FILE"
+    [ -n "$current" ] && echo "OpenCode $current found ($where): older than $OPENCODE_MIN, installing $OPENCODE_PIN in $bindir" >> "$LOG_FILE"
     local asset
     if [ "$PLATFORM" = mac ]; then [ "$ARCH_ID" = arm64 ] && asset="opencode-darwin-arm64.zip" || asset="opencode-darwin-x64-baseline.zip"
     else [ "$ARCH_ID" = arm64 ] && asset="opencode-linux-arm64.tar.gz" || asset="opencode-linux-x64-baseline.tar.gz"; fi
@@ -1010,7 +1029,7 @@ install_opencode() {
       # the same program, published as an npm package: npm's own site, then a mirror reachable from China (it redirects)
       pkg="cli-$( [ "$PLATFORM" = mac ] && echo darwin || echo linux )-$( [ "$ARCH_ID" = arm64 ] && echo arm64 || echo x64-baseline )"
       for reg in https://registry.npmjs.org https://registry.npmmirror.com; do
-        if curl -fsSL -m 300 -o "$tmp/oc.tgz" "$reg/@opencode/$pkg/-/$pkg-$OPENCODE_MIN.tgz" 2>>"$LOG_FILE" && oc_ok "$tmp/oc.tgz" "$pkg.tgz"; then
+        if curl -fsSL -m 300 -o "$tmp/oc.tgz" "$reg/@opencode/$pkg/-/$pkg-$OPENCODE_PIN.tgz" 2>>"$LOG_FILE" && oc_ok "$tmp/oc.tgz" "$pkg.tgz"; then
           mkdir -p "$tmp/x" && tar -xzf "$tmp/oc.tgz" -C "$tmp/x" 2>>"$LOG_FILE"
           bin="$(find "$tmp/x" -type f -name opencode | head -1)"
           if [ -n "$bin" ]; then cp "$bin" "$tmp/x/opencode" 2>/dev/null; got=1; echo "OpenCode from $reg" >> "$LOG_FILE"; break; fi
@@ -1035,7 +1054,7 @@ install_opencode() {
     av=""; [ -n "$have_app" ] && av="$(oc_version "$(app_version "$have_app")")"
     if [ -n "$have_app" ] && oc_at_least "$av"; then ok "OpenCode desktop app" "version $av already installed"
     else
-      # an older app (OpenCode 1.x, or one whose version cannot be read) is replaced by $OPENCODE_MIN, which updates itself
+      # an older app (OpenCode 1.x, or one whose version cannot be read) is replaced by $OPENCODE_PIN, which updates itself
       local app="opencode-desktop-mac-$ARCH_ID.zip" theirs=0
       [ -n "$have_app" ] && ! grep -qxF "$(printf 'core\tdir\t%s' "$have_app")" "$STATE_DIR/installed.tsv" 2>/dev/null && theirs=1
       case "$BLOCKED" in *" github.com "*) warn "OpenCode desktop app" "GitHub is blocked here, so only the command-line OpenCode is installed (type opencode in Terminal)"; rm -rf "$tmp"; return 0 ;; esac
@@ -1047,7 +1066,7 @@ install_opencode() {
           # the new app is copied in first, so a failed copy never leaves the student without one
           if run cp -R "$found" "$dest/.opencode-new.app" && run rm -rf "$have_app" && run mv "$dest/.opencode-new.app" "$dest/$(basename "$found")"; then
             [ "$theirs" = 1 ] || record_install core dir "$dest/$(basename "$found")"
-            ok "OpenCode desktop app" "updated to $OPENCODE_MIN (it updates itself from now on)"
+            ok "OpenCode desktop app" "updated to $OPENCODE_PIN (it updates itself from now on)"
           else record_leftover core dir "$dest/.opencode-new.app" 0; [ "$DRY_RUN" = 1 ] || fail "OpenCode desktop app" "could not replace the older app in $dest"; fi
         elif [ -n "$found" ] && run cp -R "$found" /Applications/; then record_install core dir "/Applications/$(basename "$found")"; ok "OpenCode desktop app" "in Applications"
         elif [ -n "$found" ] && record_leftover core dir "/Applications/$(basename "$found")" 0 && run mkdir -p "$HOME/Applications" && run cp -R "$found" "$HOME/Applications/"; then record_install core dir "$HOME/Applications/$(basename "$found")"; ok "OpenCode desktop app" "in your personal Applications folder"
@@ -1275,6 +1294,33 @@ EOF_AF
     0) ok "article-finder" "installed; ask the AI assistant to find an article by its DOI" ;;
     3) warn "article-finder" "a different skill called article-finder is already there; it was left as it is" ;;
     *) fail "article-finder" "could not be installed; see the lines above and $LOG_FILE" ;;
+  esac
+  return 0
+}
+# ---------- 6c. optional: consult, an AI skill (added 2026-12-20) ------------------------------------------------
+# The same way as 6b: consult's public release (pinned, SHA-256 checked in lib/course_setup.py CONSULT), installed by
+# consult's own installer. Its settings and consent records go to its own folder, made the first time it is used.
+install_consult() {
+  step "6c/9  Optional: consult (an AI skill: a second opinion from another AI model)"
+  has_part consult || { skip "$(part_name consult)"; return 0; }
+  [ "$DRY_RUN" = 1 ] && { say "  [dry-run] download consult (checksum checked) and install it for the AI assistant"; return 0; }
+  case "$BLOCKED" in *" github.com "*) warn "consult" "GitHub is blocked on this network; run the setup again on another network to add it"; return 0 ;; esac
+  have uv || { fail "consult" "uv is not installed, so it cannot be installed"; return 0; }
+  local agents=opencode before="" d rc cfg="${XDG_CONFIG_HOME:-$HOME/.config}/consult"
+  has_part claude && agents="$agents,claude"; has_part codex && agents="$agents,codex"
+  while IFS= read -r d; do [ -e "$d" ] && before="$before|$d|"; done <<EOF_CS
+$(consult_dirs)
+EOF_CS
+  [ -e "$cfg" ] || record_install consult dir "$cfg"   # its settings and consent records, made the first time it is used
+  py consult --agents "$agents"; rc=$?
+  while IFS= read -r d; do case "$before" in *"|$d|"*) ;; *) [ -e "$d" ] && record_install consult dir "$d" ;; esac; done <<EOF_CS
+$(consult_dirs)
+EOF_CS
+  case "$rc" in
+    0) ok "consult" "installed; ask the AI assistant for a second opinion from the free model" ;;
+    3) warn "consult" "a different skill called consult is already there; it was left as it is" ;;
+    4) warn "consult" "installed, but its installer found no Python 3.9 or newer, which it runs on" ;;
+    *) fail "consult" "could not be installed; see the lines above and $LOG_FILE" ;;
   esac
   return 0
 }
@@ -1575,7 +1621,7 @@ case "$MODE" in
          choose_parts
          if precheck && pkg_manager; then
            record_side before
-           install_tools; install_opencode; install_extras; install_r_packages; fix_pandoc; setup_course_folder; install_article_finder
+           install_tools; install_opencode; install_extras; install_r_packages; fix_pandoc; setup_course_folder; install_article_finder; install_consult
            [ "$FROM_UPDATE" = 1 ] || install_pack
            if [ "$DRY_RUN" = 0 ] && [ "$FROM_UPDATE" = 0 ]; then
              if [ "$ASSUME_YES" = 0 ] && [ -t 0 ]; then

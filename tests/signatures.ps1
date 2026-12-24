@@ -70,7 +70,7 @@ try {
     $nz = if ($sums -match '(node-v[0-9.]+-win-x64\.zip)') { $Matches[1] }
     $n = Unzip (Get "https://nodejs.org/dist/latest-v22.x/$nz" 'node.zip')
     Check "B Node.js ($nz, d-1c0491) is signed by the listed signer" (Signed-By (Join-Path $n ($nz -replace '\.zip$', '\node.exe')) 'Node.js') (Get-Content $LogFile -Tail 1)
-    $ocv = if ($body -match "\`$OpenCodeMin = '([0-9.]+)'") { $Matches[1] }
+    $ocv = if ($body -match "\`$OpenCodePin = '([0-9.]+)'") { $Matches[1] }
     $o = Unzip (Get "https://github.com/anomalyco/opencode/releases/download/v$ocv/opencode-windows-x64-baseline.zip" 'oc.zip')
     Check "B OpenCode $ocv (command line) is signed by the listed signer" (Signed-By (Join-Path $o 'opencode.exe') 'OpenCode') (Get-Content $LogFile -Tail 1)
     Check "B OpenCode $ocv (app) is signed by the listed signer" (Signed-By (Get "https://github.com/anomalyco/opencode/releases/download/v$ocv/opencode-desktop-win-x64.exe" 'ocd.exe') 'OpenCode') (Get-Content $LogFile -Tail 1)

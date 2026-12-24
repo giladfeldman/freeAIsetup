@@ -12,23 +12,29 @@ It installs, on Windows, Mac and Linux:
 - optionally (recommended): [article-finder](https://github.com/giladfeldman/article-finder), an AI skill that finds
   legal open-access copies of articles by DOI, checks each file is the right article, and keeps them in a folder
   `ArticleLibrary`; installed for OpenCode (and Claude Code or Codex when chosen) from its public release, version
-  1.1.1, whose download is checked against its published SHA-256 before anything is installed
+  1.1.2, whose download is checked against its published SHA-256 before anything is installed
 - optionally (recommended no): [Mistral Vibe](https://github.com/mistralai/mistral-vibe), Mistral's own AI assistant for
   the terminal, as a backup for students whose free AI in OpenCode runs out; version 3.2.7, installed with uv
+- optionally (opt-in): [consult](https://github.com/giladfeldman/consult), an AI skill that gets a second opinion
+  from another AI model on the AI's work and checks that model really read it; with the free AI it asks one of
+  OpenCode's free models, normally not the one the assistant itself uses (its report says so when it was the same).
+  Version 1.2.2, installed and checked like article-finder
 
-The setup never upgrades or removes software you already have, with two exceptions: a VS Code add-on the course uses that is older than the tested version is updated, and OpenCode itself is brought up to the course minimum (2.4.2) and then updates itself (OpenCode's own `"update": "auto"` setting), because OpenCode's server stops serving the free models to older versions (OpenCode 1.x lost them in November 2026). The setup never changes security settings.
+The setup never upgrades or removes software you already have, with two exceptions: a VS Code add-on the course uses that is older than the tested version is updated, and an OpenCode older than the course minimum (2.4.2) is replaced by the version the setup installs (2.6.6), which then updates itself (OpenCode's own `"update": "auto"` setting), because OpenCode's server stops serving the free models to older versions (OpenCode 1.x lost them in November 2026). The setup never changes security settings.
 (Next to an R older than 4.5, which the course packages no longer support, it installs the current R (on
 Windows for the student's account only) and keeps the old one. On a Mac the new R becomes the one that starts; the old one stays
 in the R framework and can still be chosen.)
 The AI assistant is always installed; R, RStudio, Quarto, the Python course packages, Node.js and VS Code are optional (the
 setup asks once, and installs all of them when you press Enter). Then it explains five more optional parts and asks
 about each one, accepting only a typed yes or no: the website tools (recommended yes), Codex and Claude Code
-(recommended no, unless the student already has a ChatGPT or paid Claude plan), article-finder (recommended yes), and
-Mistral Vibe (recommended no, unless the student's free AI often runs out).
-Unattended runs (`-Yes`, a new Codespace) install the website tools and article-finder, not Codex, Claude Code or
-Mistral Vibe. A student who answered the earlier questions with an earlier version is asked once about the parts added since, the next time
+(recommended no, unless the student already has a ChatGPT or paid Claude plan), article-finder (recommended yes),
+Mistral Vibe (recommended no, unless the student's free AI often runs out), and consult (recommended no: for students
+who want it).
+Unattended runs (`-Yes`, a new Codespace) install the website tools and article-finder, not Codex, Claude Code,
+Mistral Vibe or consult. A student who answered the earlier questions with an earlier version is asked once about the parts added since, the next time
 they run the setup themselves (an update never adds them). The course check asks article-finder for one open-access
-article; until the student has given it an email address, the check only confirms that it runs.
+article; until the student has given it an email address, the check only confirms that it runs. For consult the
+check only confirms that it starts and names its version: it asks no AI model, which needs the student's consent.
 
 ## Students who installed before 30 November 2026
 
@@ -118,7 +124,7 @@ scheduled task, no background check, no program that starts with the computer.
 
 - **Parts:** the setup asks once which optional parts to install and remembers the answer. To choose again:
   `install-windows.cmd -Choose` (Windows) or `bash setup-mac.sh --choose` (Mac). Without asking:
-  `-Components r,quarto` (`-Parts` works too) / `--components=r,quarto` (`--parts=` works too) (any of `r`, `rstudio`, `quarto`, `python`, `node`, `vscode`, `web`, `codex`, `claude`, `articles` (article-finder), `vibe` (Mistral Vibe), `all`, `none`).
+  `-Components r,quarto` (`-Parts` works too) / `--components=r,quarto` (`--parts=` works too) (any of `r`, `rstudio`, `quarto`, `python`, `node`, `vscode`, `web`, `codex`, `claude`, `articles` (article-finder), `vibe` (Mistral Vibe), `consult`, `all`, `none`).
 - **VS Code** (on Windows and Mac, chosen by default): the code editor, with OpenCode's own add-on (a button at the
   top right of an open file starts OpenCode in a terminal next to the code, with the same free models), Microsoft's
   Python add-on and, when R is chosen, the R add-on (with the R package `languageserver` it needs). A VS Code that is
@@ -133,7 +139,8 @@ scheduled task, no background check, no program that starts with the computer.
 - **Removing it:** `install-windows.cmd -Uninstall` (Windows) or `bash setup-mac.sh --uninstall` (Mac), run from the
   installed pack. The setup keeps a record of what it installed itself (since November 2026); the uninstall removes
   some or all of that record and nothing else, so software that was on the computer before is never touched
-  (removing article-finder removes the skill folder it made and its settings, never the student's ArticleLibrary). The
+  (removing article-finder removes the skill folder it made and its settings, never the student's ArticleLibrary;
+  removing consult removes its skill folder and its settings and consent records). The
   course folder is kept unless the student types DELETE; with `-Uninstall -Yes -RemoveCourse` (Windows) or
   `--uninstall --yes --remove-course` (Mac) it is deleted too, without asking. A folder the setup created and added
   to the PATH is removed once it is empty; the sign-in folders of the website tools, Codex and Claude Code are
@@ -227,6 +234,11 @@ the setup never sends it anywhere. The course check sends one request for one op
 
 **Mistral Vibe (optional)** sends what you type, and the files it reads, to Mistral. On a free account Mistral trains its
 models on that unless you switch it off (admin.mistral.ai > Manage > Vibe > Privacy); the guide says to do that first.
+
+**consult (optional) is separate from the log box too.** It sends nothing until you ask for a second opinion. Then
+it sends your request (and the files it names, which the other model opens) to that model's provider under your own
+sign-in with that tool: for the free AI, the free model's host through OpenCode. The first time a model would receive
+anything, it shows exactly what would be sent where and waits for your yes. The course check asks no model.
 
 The free AI models may use what you type to train their models. **Never paste identifiable participant data
 or anything confidential into them.**

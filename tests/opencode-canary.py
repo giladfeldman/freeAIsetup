@@ -1,20 +1,21 @@
 """OpenCode canary: run before every release (QA Phase 2, step 3c). Fails when OpenCode has moved a floor under us.
 
-Students' OpenCode updates itself (update: "auto"), so the pack must keep working on BOTH the version the setup
-installs (the minimum) and the newest one students will be moved to. For each of the two it checks, with real
-OpenCode and the real free models (free, no key, no account):
+Students' OpenCode updates itself (update: "auto"), so the pack must keep working on the version the setup installs (the
+pin), on the newest one students will be moved to, and on the oldest one the setup leaves in place (the minimum). For
+each it checks, with real OpenCode and the real free models (free, no key, no account):
   1. the free models are listed and the course's first choices answer "PONG";
   2. the student safety rules still hold: a denied delete (`rm`) is refused and the file stays;
   3. OpenCode does not warn that it ignores a setting the course relies on (a newer OpenCode can drop a field);
   4. the extra checks present in the repo (money guard, free-AI switch add-on) pass on that version.
 Plus, without OpenCode:
   5. upstream's free-tier notice names no minimum version above ours.
-  6. the newest version is not more than MAX_BEHIND minor releases ahead of the minimum (time to re-pin).
+  6. whether the pin can move: it follows the newest version whenever that one is fully clean (owner decision
+     2026-12-13). "RE-PIN" is a note for the release, never a FAIL: OpenCode releases almost daily.
 
-Usage:  python tests/opencode-canary.py [--only-latest] [--skip-latest]
-One version takes ~25-40 min on a busy computer, both together more than the queue's 60-minute limit: QA runs it
-as two queue jobs, `--skip-latest` (the minimum) and `--only-latest` (the newest), each with --cpu 3 (the money
-guard runs three checks at a time when pytest-xdist is installed).
+Usage:  python tests/opencode-canary.py --only-pin | --only-latest | --only-min     (none of them: all three)
+One version takes ~25-40 min on a busy computer, more than one is over the queue's 60-minute limit: QA runs one queue
+job per version, each with --cpu 3 (the money guard runs three checks at a time when pytest-xdist is installed). When
+the newest is the pin, --only-latest checks no version and says so.
 Writes downloads to tmp/canary/ (gitignored). Prints PASS/FAIL lines; exit code = number of FAILs.
 Every OpenCode call uses --standalone, so no background service is left running.
 """
@@ -35,7 +36,6 @@ import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TMP = ROOT / "tmp" / "canary"
-MAX_BEHIND = 3          # minor releases the newest may be ahead of our minimum before we re-pin
 UPSTREAM_ISSUE = "https://api.github.com/repos/anomalyco/opencode/issues/59387"
 SAFETY_CFG = {          # the same rules the setup gives the helper; v1 format, which v2 still reads
     "$schema": "https://opencode.ai/config.json", "share": "disabled",
@@ -109,15 +109,15 @@ def vtuple(v: str) -> tuple[int, ...]:
     return tuple(int(x) for x in m.groups()) if m else (0, 0, 0)
 
 
-def pinned_min() -> str:
-    """The minimum OpenCode the setups install; both setups must agree."""
+def in_setups(what: str) -> str:
+    """The OpenCode version both setups name: what = "Pin" (the one they install) or "Min" (the oldest they keep)."""
     found = {}
-    for f, pat in (("setup-windows.ps1", r"^\$OpenCode(?:Min|Version)\s*=\s*'([\d.]+)'"),
-                   ("setup-mac.sh", r'^OPENCODE_(?:MIN|VERSION)="([\d.]+)"')):
+    for f, pat in (("setup-windows.ps1", rf"^\$OpenCode{what}\s*=\s*'([\d.]+)'"),
+                   ("setup-mac.sh", rf'^OPENCODE_{what.upper()}="([\d.]+)"')):
         m = re.search(pat, (ROOT / f).read_text(encoding="utf-8"), re.M)
         found[f] = m.group(1) if m else ""
     vals = set(found.values())
-    say(len(vals) == 1 and "" not in vals, "both setups pin the same OpenCode minimum", json.dumps(found))
+    say(len(vals) == 1 and "" not in vals, f"both setups name the same OpenCode {what}", json.dumps(found))
     return sorted(vals, key=vtuple)[-1] if vals else ""
 
 
@@ -327,19 +327,41 @@ def check_upstream(minimum: str) -> None:
     say(not higher, "upstream names no minimum above ours", f"ours {minimum}; named {needs or 'none'}")
 
 
+def repin_note(pin: str, newest: str, clean: bool | None) -> str:
+    """What the newest version's result means for the pin; clean = None when this run did not check it."""
+    if not newest:
+        return "PIN  the newest OpenCode could not be read"
+    if vtuple(newest) <= vtuple(pin):
+        return f"PIN  {pin} is the newest OpenCode"
+    if clean is None:
+        return f"PIN  OpenCode {newest} is newer than the pin {pin}; its own run (--only-latest) decides"
+    if clean:
+        return f"RE-PIN  OpenCode {newest} is fully clean: pin it (now {pin}) in both setups, with its Mac/Linux checksums"
+    return f"PIN  stays {pin}: OpenCode {newest} was not fully clean"
+
+
 def main() -> int:
-    only_latest = "--only-latest" in sys.argv
-    skip_latest = "--skip-latest" in sys.argv
-    minimum = pinned_min()
-    newest = "" if skip_latest else latest_v2()
-    if newest:
-        lag = vtuple(newest)[1] - vtuple(minimum)[1] if vtuple(newest)[0] == vtuple(minimum)[0] else 99
-        say(lag <= MAX_BEHIND, "newest OpenCode is close to our minimum",
-            f"minimum {minimum}, newest {newest}; re-pin when more than {MAX_BEHIND} minor releases behind")
-    if minimum and not only_latest:
+    flags = ("--only-pin", "--only-latest", "--only-min")
+    args = sys.argv[1:]
+    if [a for a in args if a not in flags] or len(args) > 1:   # an old or misspelt flag would run something else
+        print(f"usage: python tests/opencode-canary.py [{' | '.join(flags)}]")
+        return 2
+    want = args or list(flags)
+    pin, minimum = in_setups("Pin"), in_setups("Min")
+    newest = latest_v2()
+    if pin and "--only-pin" in want:
+        check_version(pin)
+    clean = None
+    if newest and "--only-latest" in want:
+        if newest == pin:
+            print(f"SKIP  {newest} is the pin: checked by --only-pin")
+        else:
+            before = (fails, inconclusive)
+            check_version(newest)
+            clean = (fails, inconclusive) == before
+    if minimum and minimum != pin and "--only-min" in want:
         check_version(minimum)
-    if newest and newest != minimum:
-        check_version(newest)
+    print("\n" + repin_note(pin, newest, clean))
     if minimum:
         check_upstream(minimum)
     print(f"\nRESULT fail={fails}" + (f" inconclusive={inconclusive}" if inconclusive else ""))

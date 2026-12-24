@@ -2,11 +2,11 @@
 # QA step 3b on Linux (the Codespace is Linux): the free-AI switch test and the start page test, in the test image
 # that tests/run-tests.ps1 builds once (python3 and curl already in it), so nothing is installed on each run (d-a907cb).
 #   powershell -ExecutionPolicy Bypass -File tests\run-tests.ps1 -Only switch
-# Downloads OpenCode at the setup's pinned minimum (OPENCODE_MIN in setup-mac.sh) and checks it against the setup's
+# Downloads OpenCode at the setup's pinned minimum (OPENCODE_PIN in setup-mac.sh) and checks it against the setup's
 # own checksum before using it. Ends "ALL PASS" or exits 1.
 set -u
 SRC="${1:-/src}"
-V="$(sed -n 's/^OPENCODE_MIN="\([0-9.]*\)".*/\1/p' "$SRC/setup-mac.sh" | head -1)"
+V="$(sed -n 's/^OPENCODE_PIN="\([0-9.]*\)".*/\1/p' "$SRC/setup-mac.sh" | head -1)"
 A="opencode-linux-x64-baseline.tar.gz"
 SUM="$(sed -n "s/^ *$V:$A) echo \([0-9a-f]\{64\}\) ;;.*/\1/p" "$SRC/setup-mac.sh" | head -1)"
 [ -n "$V" ] && [ -n "$SUM" ] || { echo "FAIL no pinned OpenCode version or checksum for $A in setup-mac.sh"; exit 1; }
@@ -18,7 +18,8 @@ echo "$SUM  $W/$A" | sha256sum -c --quiet - || { echo "FAIL OpenCode $V does not
 tar -xzf "$W/$A" -C "$W"; OC="$(find "$W" -type f -name opencode | head -1)"; chmod +x "$OC"
 FAIL=0
 echo "== free-AI switch (OpenCode $V)"
-out="$(bash "$SRC/tests/free-ai-switch/run.sh" "$OC" 2>&1)"; echo "$out" | grep -E '^(PASS|FAIL|ALL|TIMEOUT|INCONCLUSIVE)'
+# 150 s per answer: the first answer after a switch took up to 78 s here (2026-12-23)
+out="$(MS_TEST_WAIT=150 bash "$SRC/tests/free-ai-switch/run.sh" "$OC" 2>&1)"; echo "$out" | grep -E '^(PASS|FAIL|ALL|TIMEOUT|INCONCLUSIVE)'
 echo "$out" | grep -q '^ALL PASS' || FAIL=1
 echo "== control: without the add-on the same test must FAIL (not only time out)"
 if MS_TEST_NO_PLUGIN=1 bash "$SRC/tests/free-ai-switch/run.sh" "$OC" 2>&1 | grep -q '^FAIL '; then

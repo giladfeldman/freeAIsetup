@@ -29,8 +29,16 @@ stop_pid() { # on Windows (Git Bash) a plain kill can leave the OpenCode server 
   [ -n "${1:-}" ] || return 0; local win; win="$(cat "/proc/$1/winpid" 2>/dev/null)"; kill "$1" 2>/dev/null
   [ -n "$win" ] && command -v taskkill >/dev/null 2>&1 && taskkill //F //T //PID "$win" >/dev/null 2>&1
   wait "$1" 2>/dev/null; return 0; }
-T="$(mktemp -d)"; trap 'stop_pid "${SRV:-}"; stop_pid "$MOCK"; sleep 1; rm -rf "$T" 2>/dev/null' EXIT
+# on Windows outside the home folder: OpenCode looks for other AI tools' skills folders in every folder above the
+# course too, and the usual temporary folder is inside the home folder (2026-12-24, d-6969fa)
+PUB=""; command -v cygpath >/dev/null 2>&1 && [ -d "${PUBLIC:-}" ] && PUB="$(cygpath -u "$PUBLIC")"
+if [ -n "$PUB" ]; then T="$(mktemp -d "$PUB/ms-switch-XXXXXX")"; else T="$(mktemp -d)"; fi
+[ -n "$T" ] && [ -d "$T" ] || { echo "FAIL no temporary folder"; exit 1; }
+trap 'stop_pid "${SRV:-}"; stop_pid "$MOCK"; sleep 1; rm -rf "$T" 2>/dev/null' EXIT
 export XDG_DATA_HOME="$T/xdg/data" XDG_CONFIG_HOME="$T/xdg/config" XDG_STATE_HOME="$T/xdg/state" XDG_CACHE_HOME="$T/xdg/cache"
+# and its own empty home folder: OpenCode reads and watches the skills folders there and starts over at every change
+mkdir -p "$T/home"; export HOME="$T/home" USERPROFILE="$T/home"
+command -v cygpath >/dev/null 2>&1 && USERPROFILE="$(cygpath -w "$T/home")"
 export MS_FREE_AI_FALLBACK="$T/fallback.json" MS_FREE_AI_STATE="$T/state.json" OPENCODE_DISABLE_AUTOUPDATE=1
 export OPENCODE_PASSWORD="test-$$" # OpenCode 2's server asks every request for this password (user name: opencode)
 FAIL=0; SLOW=0
@@ -176,6 +184,12 @@ else pass "the add-on loaded without an error or warning"; fi
 # the add-on's own record of its start (the start page shows a failure): this OpenCode started it
 "$PY" -c 'import json,sys; a=json.load(open(sys.argv[1])).get("addon") or {}; sys.exit(0 if a.get("ok") is True else 1)' "$MS_FREE_AI_STATE" 2>/dev/null \
   && pass "the add-on recorded that it started (state.addon.ok)" || fail "no started record: $(cat "$MS_FREE_AI_STATE" 2>/dev/null | head -c 300)"
+
+# no skills folder of this computer was read: they change while other programs work, and OpenCode starts over each time
+seen="$(grep -o 'path="[^"]*[\\/]skills"' "$T/serve.log" | grep -v "$(basename "$T")" | sort -u | head -3)"
+if ! grep -q "$(basename "$T")" "$T/serve.log"; then fail_hard "the server log names no folder of this test, so the skills check proves nothing"
+elif [ -n "$seen" ]; then fail_hard "OpenCode read skills folders outside the test: $seen"
+else pass "OpenCode read no skills folder outside the test"; fi
 
 # a paid-looking entry is never used: an OpenRouter model without :free must be ignored by the add-on
 grep -q 'endsWith(":free")' "$PLUGIN" && grep -q '\^openrouter' "$PLUGIN" && pass "guard: OpenRouter entries must end in :free" || fail_hard "guard missing"

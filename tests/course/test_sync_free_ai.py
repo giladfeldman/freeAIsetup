@@ -36,7 +36,7 @@ def check(name, ok, detail=""):
     print(("PASS " if ok else "FAIL ") + name + ("" if ok else f"  {detail}"))
     passed, failed = passed + ok, failed + (not ok)
 
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     target = pathlib.Path(d) / "free-ai.json"
     target.write_text(json.dumps(current), encoding="utf-8")
     sync.URL, sync.FREE_AI_FILE = url, target
@@ -59,7 +59,7 @@ for pr in gateway_now["providers"]:
     if pr["id"] != "openrouter":
         pr.pop("free_models", None); pr.pop("api", None)
 BODY[0] = json.dumps(gateway_now).encode()
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     target = pathlib.Path(d) / "free-ai.json"
     target.write_text(json.dumps(current), encoding="utf-8")
     sync.URL, sync.FREE_AI_FILE = url, target

@@ -1,7 +1,7 @@
 # Runs the Docker tests for the setup scripts. Needs Docker Desktop running (Linux containers).
 #   powershell -ExecutionPolicy Bypass -File tests\run-tests.ps1            # both tests
 #   powershell -ExecutionPolicy Bypass -File tests\run-tests.ps1 -Only stub # quick Mac-branch test only
-param([ValidateSet('all','stub','intel','full','exits','uninstall','switch','articles','vibe')][string]$Only = 'all')
+param([ValidateSet('all','stub','intel','full','exits','uninstall','switch','articles','vibe','consult')][string]$Only = 'all')
 $src = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 docker build --label vibe.project=freeAIsetup -t metascience-setup-test (Join-Path $src 'tests')
 if ($LASTEXITCODE -ne 0) { Write-Host 'FAIL docker build'; exit 1 }
@@ -16,9 +16,9 @@ if ($Only -eq 'vibe') { docker run --rm --label vibe.project=freeAIsetup --label
 # article-finder under student conditions (OpenCode free model, no sign-in), not in 'all' (downloads it and uses the
 # free model's daily limit). $env:AF_TEST_EMAIL = a real contact address for the article services (passed at run time,
 # never stored); the AI answers land in tmp\af-out
-if ($Only -eq 'articles') {
+if ($Only -in 'articles', 'consult') {   # consult: only the consult requests (saves the free model's daily limit)
   $out = Join-Path $src 'tmp\af-out'; New-Item -ItemType Directory -Force -Path $out | Out-Null
-  docker run --rm --label vibe.project=freeAIsetup --label vibe.ephemeral=true -e AF_TEST_EMAIL -v "${src}:/src:ro" -v "${out}:/out" metascience-setup-test bash /src/tests/article-finder.sh
+  docker run --rm --label vibe.project=freeAIsetup --label vibe.ephemeral=true -e AF_TEST_EMAIL -e "SKILL_TEST_ONLY=$Only" -v "${src}:/src:ro" -v "${out}:/out" metascience-setup-test bash /src/tests/article-finder.sh
   if ($LASTEXITCODE -ne 0) { $failed += 'article-finder' }
 }
 if ($failed) { Write-Host "FAILED: $($failed -join ', ')"; exit 1 }

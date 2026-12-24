@@ -21,7 +21,7 @@ FAILS = 0
 
 
 def run(env_on: bool) -> bool:
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         course = pathlib.Path(d) / "course"
         course.mkdir()
         log = pathlib.Path(d) / "setup.log"

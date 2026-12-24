@@ -33,7 +33,7 @@ CASES = {  # name: (file bytes, should pass)
 
 def run(root: pathlib.Path) -> int:
     passed = failed = 0
-    with tempfile.TemporaryDirectory(prefix="ms-checkpy-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="ms-checkpy-", ignore_cleanup_errors=True) as tmp:
         t = pathlib.Path(tmp)
         (t / "stubs").mkdir()
         for m in ("pandas", "matplotlib", "pymupdf"):

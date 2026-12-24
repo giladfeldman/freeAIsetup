@@ -12,7 +12,7 @@ pass=0; fail=0
 check() { if eval "$2"; then echo "PASS $1"; pass=$((pass+1)); else echo "FAIL $1"; fail=$((fail+1)); fi; }
 LOG_FILE="$T/log"; DRY_RUN=0; : > "$LOG_FILE"
 have() { command -v "$1" >/dev/null 2>&1; }
-eval "$(sed -n '/^OPENCODE_MIN=/p' "$ROOT/setup-mac.sh")"
+eval "$(sed -n '/^OPENCODE_PIN=/p' "$ROOT/setup-mac.sh")"
 eval "$(sed -n '/^oc_sum() {/,/^}/p; /^oc_ok() {/,/^}/p; /^sha256_of() {/p' "$ROOT/setup-mac.sh")"
 unset MS_TEST_OC_UNCHECKED
 
@@ -21,10 +21,10 @@ for a in opencode-darwin-arm64.zip opencode-darwin-x64-baseline.zip opencode-lin
          opencode-desktop-mac-arm64.zip opencode-desktop-mac-x64.zip cli-darwin-arm64.tgz cli-darwin-x64-baseline.tgz \
          cli-linux-arm64.tgz cli-linux-x64-baseline.tgz; do
   case "$a" in *.tgz) re='^sha512-[A-Za-z0-9+/]{86}==$' ;; *) re='^[0-9a-f]{64}$' ;; esac
-  check "OpenCode $OPENCODE_MIN: a checksum for $a" '[[ "$(oc_sum "$a")" =~ $re ]]'
+  check "OpenCode $OPENCODE_PIN: a checksum for $a" '[[ "$(oc_sum "$a")" =~ $re ]]'
 done
 # 1b. the npm package the setup downloads is the one these lines are for (cli-<platform>, the names of OpenCode 2.x)
-check "the setup asks npm for @opencode/cli-<platform> and checks it as cli-<platform>.tgz"   'grep -q "pkg=\"cli-" "$ROOT/setup-mac.sh" && grep -qF "\$reg/@opencode/\$pkg/-/\$pkg-\$OPENCODE_MIN.tgz" "$ROOT/setup-mac.sh" && grep -qF "oc_ok \"\$tmp/oc.tgz\" \"\$pkg.tgz\"" "$ROOT/setup-mac.sh"'
+check "the setup asks npm for @opencode/cli-<platform> and checks it as cli-<platform>.tgz"   'grep -q "pkg=\"cli-" "$ROOT/setup-mac.sh" && grep -qF "\$reg/@opencode/\$pkg/-/\$pkg-\$OPENCODE_PIN.tgz" "$ROOT/setup-mac.sh" && grep -qF "oc_ok \"\$tmp/oc.tgz\" \"\$pkg.tgz\"" "$ROOT/setup-mac.sh"'
 # 2. the check itself: the right file is used, a changed one refused and deleted, an unknown one refused
 printf 'stand-in\n' > "$T/f"; good256="$(sha256_of "$T/f")"; good512="sha512-$(openssl dgst -sha512 -binary "$T/f" | openssl base64 -A)"
 oc_sum() { case "$1" in a.zip) echo "$good256" ;; a.tgz) echo "$good512" ;; esac; }

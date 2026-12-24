@@ -53,7 +53,7 @@ if m2:
     cases.append(("Mac/Linux", m2.group(1).replace("$ua", "").replace("$pkgs", FAKE).replace("$lib", "LIBDIR")
                   .replace("$repo", "http://127.0.0.1:9")))
 
-with tempfile.TemporaryDirectory() as tmp:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     env = dict(os.environ, R_LIBS_USER=tmp)
     for name, expr in cases:
         expr = expr.replace("LIBDIR", tmp.replace("\\", "/"))

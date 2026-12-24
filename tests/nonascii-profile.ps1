@@ -24,9 +24,17 @@ if (-not $RBin) {   # the newest R on this computer
 if (-not $RBin -or -not (Test-Path -LiteralPath (Join-Path $RBin 'Rscript.exe'))) { "FAIL no R found"; exit 1 }
 if ((Want 'quarto') -and -not $QuartoZip) {   # the Quarto the setup's direct route installs (version of the 2026-11-30 report)
   $QuartoZip = Join-Path ([IO.Path]::GetTempPath()) 'ms-test-quarto-1.11.9-win.zip'
-  if (-not (Test-Path -LiteralPath $QuartoZip)) {
-    $ProgressPreference = 'SilentlyContinue'
-    Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/quarto-dev/quarto-cli/releases/download/v1.11.9/quarto-1.11.9-win.zip' -OutFile $QuartoZip
+  # kept between runs, so only a whole file (Quarto's published SHA-256) is used: a cut-off download was kept once and
+  # failed two checks that had nothing to do with the setup (2026-12-24); curl goes on where a download stopped
+  $sum = 'eda220a2f39c392f622049de013ddf7b4dfdf019ba877f251be14ce43e5734d1'
+  $good = { (Test-Path -LiteralPath $QuartoZip) -and (Get-FileHash -LiteralPath $QuartoZip -Algorithm SHA256).Hash -eq $sum }
+  if (-not (& $good)) {
+    Remove-Item -LiteralPath $QuartoZip -Force -ErrorAction SilentlyContinue
+    foreach ($try in 1..8) {
+      & "$env:SystemRoot\System32\curl.exe" -fsSL -C - -m 900 -o $QuartoZip 'https://github.com/quarto-dev/quarto-cli/releases/download/v1.11.9/quarto-1.11.9-win.zip'
+      if ($LASTEXITCODE -eq 0) { break }; Start-Sleep -Seconds 3
+    }
+    if (-not (& $good)) { "FAIL Quarto for the test could not be downloaded whole (nothing was tested)"; exit 1 }
   }
 }
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}   # as setup-windows.ps1 does: read programs' output as UTF-8

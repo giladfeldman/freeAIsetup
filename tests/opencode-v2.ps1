@@ -22,12 +22,20 @@ $ast = [Management.Automation.Language.Parser]::ParseFile($Setup, [ref]$tokens, 
 $names = 'Have', 'OpenCode-Version', 'OpenCode-AtLeast', 'OpenCode-BinDir', 'OpenCode-ExeVersion', 'Desktop-IsCurrent',
          'Record-Install', 'Record-Leftover', 'Add-UserPath', 'Split-PathList', 'Remove-OldOpenCode', 'OpenCode-First', 'Install-OpenCode'
 $defs = @($ast.FindAll({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $names -contains $a.Name }, $true))
-$assign = @($ast.FindAll({ param($a) $a -is [Management.Automation.Language.AssignmentStatementAst] -and $a.Left.Extent.Text -in '$OpenCodeMin', '$OpenCodeVersion' -and $a.Parent.Parent -is [Management.Automation.Language.ScriptBlockAst] }, $true))
+$assign = @($ast.FindAll({ param($a) $a -is [Management.Automation.Language.AssignmentStatementAst] -and $a.Left.Extent.Text -in '$OpenCodeMin', '$OpenCodePin' -and $a.Parent.Parent -is [Management.Automation.Language.ScriptBlockAst] }, $true))
 $lib = (@($assign | ForEach-Object { $_.Extent.Text }) + @($defs | ForEach-Object { $_.Extent.Text })) -join "`n"
 # for case C only: the real download and signature check (defined after the stand-ins, so they replace them)
 $realNames = 'Download', 'Signed-By', 'Not-Signed'
 $realLib = (@($ast.FindAll({ param($a) $a -is [Management.Automation.Language.AssignmentStatementAst] -and $a.Left.Extent.Text -eq '$Signers' -and $a.Parent.Parent -is [Management.Automation.Language.ScriptBlockAst] }, $true) | ForEach-Object { $_.Extent.Text }) +
             @($ast.FindAll({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $realNames -contains $a.Name }, $true) | ForEach-Object { $_.Extent.Text })) -join "`n"
+# the versions the cases use come from the setup itself ($Pin = installed, $Min = the oldest kept), so a re-pin needs no
+# edit here
+$src = @($assign | ForEach-Object { $_.Extent.Text }) -join "`n"
+$Pin = if ($src -match "\`$OpenCodePin = '([0-9.]+)'") { $Matches[1] } else { '0.0.0' }
+$Min = if ($src -match "\`$OpenCodeMin = '([0-9.]+)'") { $Matches[1] } else { '0.0.0' }
+$mv = [version]$Min
+$Below = if ($mv.Build -gt 0) { "$($mv.Major).$($mv.Minor).$($mv.Build - 1)" } else { "$($mv.Major).$($mv.Minor - 1).99" }
+$PinRx = [regex]::Escape($Pin); $MinRx = [regex]::Escape($Min)
 "tested: $Setup ($($defs.Count) of $($names.Count) functions found)"
 
 try {
@@ -37,8 +45,9 @@ try {
     $got = Try-Value { OpenCode-Version $c[0] }
     Check "A version read from '$($c[0])' is '$($c[1])'" ($got -eq $c[1]) "got '$got'"
   }
-  Check 'A the minimum is 2.4.2' ((Try-Value { $OpenCodeMin }) -eq '2.4.2') "got '$(Try-Value { $OpenCodeMin })'"
-  foreach ($c in @(@('1.19.6', $false), @('1.19.5', $false), @('2.4.1', $false), @('2.4.2', $true), @('2.10.0', $true), @('3.0.0', $true), @('', $false))) {
+  Check "A the lowest OpenCode kept is the setup's own ($Min)" ($Min -ne '0.0.0' -and (Try-Value { $OpenCodeMin }) -eq $Min) "got '$(Try-Value { $OpenCodeMin })'"
+  Check "A the OpenCode downloaded is the setup's own ($Pin), not below the lowest kept" ($Pin -ne '0.0.0' -and (Try-Value { $OpenCodePin }) -eq $Pin -and [version]$Pin -ge [version]$Min) "got '$(Try-Value { $OpenCodePin })'"
+  foreach ($c in @(@('1.19.6', $false), @('1.19.5', $false), @($Below, $false), @($Min, $true), @($Pin, $true), @('2.10.0', $true), @('3.0.0', $true), @('', $false))) {
     $got = Try-Value { OpenCode-AtLeast $c[0] }
     Check "A $($c[0]) counts as at least the minimum: $($c[1])" ($got -eq $c[1]) "got '$got'"
   }
@@ -49,8 +58,8 @@ try {
   $v2loc = '"C:\Users\x\AppData\Local\Programs\ai.opencode.desktop\Uninstall OpenCode.exe" /currentuser /S'
   $desk = @(
     @('1.19.5', 'OpenCode', '"C:\Users\x\AppData\Local\OpenCode\uninstall.exe" /S', $false),
-    @('2.4.2', 'OpenCode 2.4.2', $v2loc, $true),
-    @('2.5.0', 'OpenCode 2.5.0', $v2loc, $true),
+    @($Min, "OpenCode $Min", $v2loc, $true),
+    @($Pin, "OpenCode $Pin", $v2loc, $true),
     @('2.2.6', 'OpenCode 2.2.6', $v2loc, $false),
     @('', 'OpenCode', '"C:\Users\x\AppData\Local\OpenCode\uninstall.exe" /S', $false),
     @('', 'OpenCode', $v2loc, $true))
@@ -64,7 +73,7 @@ try {
   # stand-in opencode.exe programs: each prints one fixed line, as the real ones do
   $fakes = @{}
   # vnote: a newer OpenCode that prints a notice before its version line; vbad: one that prints no version (d-1716fb)
-  foreach ($v in @(@('v1', '1.19.5'), @('v2', 'opencode v2.4.2'), @('v210', 'opencode v2.10.0'), @('vnote', 'A new version is available\nopencode v2.9.0'), @('vbad', 'Error: something went wrong'))) {
+  foreach ($v in @(@('v1', '1.19.5'), @('v24', "opencode v$Min"), @('v2', "opencode v$Pin"), @('v210', 'opencode v2.10.0'), @('vnote', 'A new version is available\nopencode v2.9.0'), @('vbad', 'Error: something went wrong'))) {
     $d = Join-Path $work "exe-$($v[0])"; New-Item -ItemType Directory -Force -Path $d | Out-Null
     $exe = Join-Path $d 'opencode.exe'
     Add-Type -OutputType ConsoleApplication -OutputAssembly $exe -TypeDefinition ("public static class P { public static void Main() { System.Console.WriteLine(""" + $v[1] + """); } }")
@@ -82,7 +91,7 @@ try {
     if ($records.Count) { Set-Content -LiteralPath (Join-Path $c 'state\installed.tsv') -Value ($records | ForEach-Object { $_.Replace('<c>', $c) }) -Encoding UTF8 }
     $s = Join-Path $c 'step.ps1'
     Set-Content -LiteralPath $s -Encoding UTF8 -Value @"
-`$ErrorActionPreference = 'Continue'
+`$ErrorActionPreference = 'Continue'; `$ProgressPreference = 'SilentlyContinue'   # as setup-windows.ps1 sets it: the progress bar slows real downloads in PowerShell 5.1
 `$env:USERPROFILE = '$c\profile'; `$env:LOCALAPPDATA = '$c\local'; `$env:TEMP = '$c\temp'
 `$env:Path = '$up' + ';' + `$env:SystemRoot + '\System32;' + `$env:SystemRoot + '\System32\WindowsPowerShell\v1.0'
 `$StateDir = '$c\state'; `$LogFile = '$c\setup.log'; `$DryRun = `$false; `$NoGui = `$$([bool]$NoGui); `$script:Failed = 0
@@ -125,7 +134,7 @@ $After
   $r = Run-Case 'b1' @('<c>\local\Programs\opencode-cli') -NoGui -records @("core`tdir`t<c>\local\Programs\opencode-cli", "core`tpath`t<c>\local\Programs\opencode-cli")
   $new = Join-Path $r.dir 'profile\.opencode\bin'
   Check 'B1 1.x of an older setup: 2.x installed in .opencode\bin' (Test-Path (Join-Path $new 'opencode.exe')) $r.log
-  Check 'B1 ... and reported as installed 2.4.2' ($r.log -match 'OK OpenCode command line installed 2\.4\.2') $r.log
+  Check "B1 ... and reported as installed $Pin" ($r.log -match "OK OpenCode command line installed $PinRx") $r.log
   Check 'B1 ... the old copy and its folder are gone' (-not (Test-Path (Join-Path $r.dir 'local\Programs\opencode-cli')))
   Check 'B1 ... the old folder is off the user PATH, the new one on it' ($r.path -notmatch 'opencode-cli' -and $r.path -match [regex]::Escape($new)) $r.path
   Check 'B1 ... typing opencode starts the new one' ($r.resolved -eq (Join-Path $new 'opencode.exe')) "resolved '$($r.resolved)'"
@@ -147,7 +156,7 @@ $After
   Plant 'b3' 'roaming\npm' 'v1'
   $r = Run-Case 'b3' @('<c>\roaming\npm') -NoGui
   $new = Join-Path $r.dir 'profile\.opencode\bin'
-  Check 'B3 own OpenCode 1.x: 2.x installed' ($r.log -match 'OK OpenCode command line installed 2\.4\.2') $r.log
+  Check 'B3 own OpenCode 1.x: 2.x installed' ($r.log -match "OK OpenCode command line installed $PinRx") $r.log
   Check 'B3 ... the new folder comes first on the user PATH' (($r.path -split ';')[0] -eq $new) $r.path
   Check 'B3 ... typing opencode starts the new one' ($r.resolved -eq (Join-Path $new 'opencode.exe')) "resolved '$($r.resolved)'"
   Check 'B3 ... the student''s own copy is not deleted' (Test-Path (Join-Path $r.dir 'roaming\npm\opencode.exe'))
@@ -155,8 +164,15 @@ $After
   # B4: the same version run twice: the second run finds it in .opencode\bin and downloads nothing
   Plant 'b4' 'profile\.opencode\bin' 'v2'
   $r = Run-Case 'b4' @() -NoGui
-  Check 'B4 2.4.2 already in .opencode\bin (not on PATH yet): kept, put on PATH' ($r.log -match 'OK OpenCode command line version 2\.4\.2 already installed' -and $r.path -match '\.opencode\\bin') "$($r.log) / $($r.path)"
+  Check "B4 $Pin already in .opencode\bin (not on PATH yet): kept, put on PATH" ($r.log -match "OK OpenCode command line version $PinRx already installed" -and $r.path -match '\.opencode\\bin') "$($r.log) / $($r.path)"
   Check 'B4 ... nothing downloaded' ($r.dl.Count -eq 0) ($r.dl -join ' ')
+
+  # B4b (2026-12-22): older than the one the setup downloads, not older than its minimum: the student's working copy is
+  # kept (it updates itself); replacing it failed while OpenCode was running
+  Plant 'b4b' 'profile\.opencode\bin' 'v24'
+  $r = Run-Case 'b4b' @() -NoGui
+  $same = (Get-FileHash (Join-Path $r.dir 'profile\.opencode\bin\opencode.exe')).Hash -eq (Get-FileHash $fakes['v24']).Hash
+  Check "B4b $Min already in .opencode\bin: kept, nothing downloaded" ($same -and $r.dl.Count -eq 0 -and $r.log -match "OK OpenCode command line version $MinRx already installed") "$($r.log) / $($r.dl -join ' ')"
 
   # B9 (d-1716fb): a newer OpenCode in .opencode\bin that prints a notice before its version line: read, kept
   Plant 'b9' 'profile\.opencode\bin' 'vnote'
@@ -172,12 +188,12 @@ $After
   $v1app = '[pscustomobject]@{ DisplayName = ''OpenCode''; DisplayVersion = ''1.19.5''; QuietUninstallString = ''"C:\old\OpenCode\uninstall.exe" /S''; PSPath = ''Microsoft.PowerShell.Core\Registry::HKEY_CURRENT_USER\x'' }'
   Plant 'b5' 'profile\.opencode\bin' 'v2'
   $r = Run-Case 'b5' @('<c>\profile\.opencode\bin') "@($v1app)" -records @("core`tapp`tOpenCode*")
-  Check 'B5 desktop app 1.19.5: the 2.4.2 installer is downloaded and run silently' (($r.dl -match '/v2\.4\.2/opencode-desktop-win-x64\.exe$').Count -eq 1 -and ($r.runs -match 'opencode-desktop-win-x64\.exe /S$').Count -eq 2) "$($r.dl -join ' ') / $($r.runs -join ' | ')"
+  Check "B5 desktop app 1.19.5: the $Pin installer is downloaded and run silently" (($r.dl -match "/v$PinRx/opencode-desktop-win-x64\.exe`$").Count -eq 1 -and ($r.runs -match 'opencode-desktop-win-x64\.exe /S$').Count -eq 2) "$($r.dl -join ' ') / $($r.runs -join ' | ')"
   # d-cc698e: the new app first; the old one's uninstaller only after that worked; then the new installer once more,
   # so a Start-menu entry the old uninstaller removed (same name) is put back
   Check 'B5 ... the new app installed first, the 1.x app in its other folder uninstalled after it' ($r.runs.Count -eq 3 -and $r.runs[0] -match 'opencode-desktop-win-x64\.exe /S$' -and $r.runs[1] -eq 'C:\old\OpenCode\uninstall.exe /S' -and $r.runs[2] -match 'opencode-desktop-win-x64\.exe /S$') ($r.runs -join ' | ')
-  Check 'B5 ... reported as updated' ($r.log -match 'OK OpenCode desktop app updated to 2\.4\.2') $r.log
-  foreach ($dv in '2.4.2', '2.5.0') {
+  Check 'B5 ... reported as updated' ($r.log -match "OK OpenCode desktop app updated to $PinRx") $r.log
+  foreach ($dv in $Min, $Pin) {
     $case = "b6-$dv"; Plant $case 'profile\.opencode\bin' 'v2'
     $r = Run-Case $case @('<c>\profile\.opencode\bin') "@([pscustomobject]@{ DisplayName = 'OpenCode $dv'; DisplayVersion = '$dv'; QuietUninstallString = '""C:\u\Programs\ai.opencode.desktop\Uninstall OpenCode.exe"" /currentuser /S' })"
     Check "B6 desktop app $($dv): kept, nothing downloaded or run" ($r.dl.Count -eq 0 -and $r.runs.Count -eq 0 -and $r.log -match "OK OpenCode desktop app version $([regex]::Escape($dv)) already installed") "$($r.dl -join ' ') / $($r.runs -join ' | ') / $($r.log)"
@@ -230,7 +246,7 @@ foreach ($m in 'opencode/deepseek-v4.1-flash-free', 'opencode/mimo-v2.6-flash-fr
     $r = Run-Case 'c1' @('<c>\local\Programs\opencode-cli') -NoGui -Real -After $afterScript -records @("core`tdir`t<c>\local\Programs\opencode-cli", "core`tpath`t<c>\local\Programs\opencode-cli")
     $new = Join-Path $r.dir 'profile\.opencode\bin\opencode.exe'
     Check 'C real: the download from GitHub passed the signature check (Anomaly Innovations)' ($r.log -match "signed by 'Anomaly Innovations, Inc https://anoma.ly/'" -and $r.log -notmatch 'NOT SIGNED|is not signed') $r.log
-    Check 'C real: OpenCode 2.4.2 installed in .opencode\bin, the real 1.19.6 removed' ((Test-Path $new) -and -not (Test-Path (Join-Path $d 'opencode.exe')) -and $r.log -match 'OK OpenCode command line installed 2\.4\.2') $r.log
+    Check "C real: OpenCode $Pin installed in .opencode\bin, the real 1.19.6 removed" ((Test-Path $new) -and -not (Test-Path (Join-Path $d 'opencode.exe')) -and $r.log -match "OK OpenCode command line installed $PinRx") $r.log
     Check 'C real: typing opencode starts OpenCode 2' ($r.resolved -eq $new -and $r.out -match 'version=opencode v2\.') "$($r.resolved) / $($r.out)"
     Check 'C real: a free model answers through the installed OpenCode' ($r.out -match 'answered=opencode/') $r.out
     Check 'C real: no OpenCode process left running' ($r.out -match 'leftover=0') $r.out

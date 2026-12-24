@@ -53,7 +53,7 @@ GOOD = [("article-finder", "dir"), ("article-finder/SKILL.md", "file"), ("articl
 
 
 def main() -> int:
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         d = pathlib.Path(d)
         rel = d / "rel.tar.gz"
         sha = make_tar(rel, GOOD)
