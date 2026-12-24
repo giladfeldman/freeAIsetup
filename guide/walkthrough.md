@@ -63,7 +63,7 @@ You copy **one line** into a window and press Enter. Nothing to download or unzi
    - ✋ **If the window fills with program text** (lines starting with `#` and `$`) and nothing installs: the end of the line, ` | iex`, was missing. Nothing was installed and nothing is broken. Copy the **whole** line again, including ` | iex` at the end, and paste it.
 4. It says *"downloading the setup files"*, then *"downloaded and checked. Starting the setup"*, and shows the steps. Leave the window open.
    - ✋ It asks *"What should the setup install?"* and lists R, RStudio, Quarto, the Python course packages, Node.js and VS Code, each with the space it needs. Press **Enter** to install all of them (recommended). Leave a part out only if your teacher says you will not need it: type the numbers you want (for example `1 3`) and press Enter. The AI assistant is always installed. You are asked only once (to choose again later, see Part 5).
-   - ✋ Then it asks about five **optional extras**, one at a time. Each is explained on screen. For each one, type **yes** or **no** and press Enter (Enter alone does not count):
+   - ✋ Then it asks about six **optional extras**, one at a time. Each is explained on screen. For each one, type **yes** or **no** and press Enter (Enter alone does not count):
      - *Publishing your tools as websites*: the free website tools (Part 6). Recommended: **yes**.
      - *Codex*: only if you have a ChatGPT plan (Part 7). Otherwise: **no**.
      - *Claude Code*: only if you pay for Claude (Part 7). Otherwise: **no**.
@@ -86,7 +86,7 @@ You copy **one line** into a window and press Enter. Nothing to download or unzi
 3. Click in the Terminal window, paste with **⌘ + V**, and press **Enter**.
    - ✋ **If the window fills with program text** and nothing installs: the end of the line, ` | bash`, was missing. Nothing was installed. Copy the **whole** line again, including ` | bash`, and paste it.
 4. ✋ It asks *"What should the setup install?"* and lists R, RStudio, Quarto, the Python course packages, Node.js and VS Code, each with the space it needs. Press **Enter** to install all of them (recommended). Leave a part out only if your teacher says you will not need it: type the numbers you want (for example `1 3`) and press Enter. The AI assistant is always installed. You are asked only once (to choose again later, see Part 5).
-   - ✋ Then it asks about five **optional extras**, one at a time. Each is explained on screen. For each one, type **yes** or **no** and press Enter (Enter alone does not count):
+   - ✋ Then it asks about six **optional extras**, one at a time. Each is explained on screen. For each one, type **yes** or **no** and press Enter (Enter alone does not count):
      - *Publishing your tools as websites*: the free website tools (Part 6). Recommended: **yes**.
      - *Codex*: only if you have a ChatGPT plan (Part 7). Otherwise: **no**.
      - *Claude Code*: only if you pay for Claude (Part 7). Otherwise: **no**.

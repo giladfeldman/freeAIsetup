@@ -407,11 +407,12 @@ def skipped_model(m: str) -> bool:
 
 
 def free_model_candidates(listed: list[str]) -> list[str]:
-    """OpenCode's free models in the order to test them: the pack's preference, then the rest as listed; never one
-    that is EU-unavailable or withdrawn; at most FREE_MODEL_TRIES."""
+    """OpenCode's free models in the order to test them: the pack's preference, then the rest as listed, the backup
+    models (OWN_LIMIT_FREE) last; never one that is EU-unavailable or withdrawn; at most FREE_MODEL_TRIES."""
     free = [m for m in listed if m.startswith("opencode/") and m.endswith("-free")
             and not skipped_model(m)]
-    ordered = [m for m in DEFAULT_MODEL_PREFERENCE if m in free] + [m for m in free if m not in DEFAULT_MODEL_PREFERENCE]
+    ordered = [m for m in DEFAULT_MODEL_PREFERENCE if m in free] + sorted(
+        (m for m in free if m not in DEFAULT_MODEL_PREFERENCE), key=lambda m: m in OWN_LIMIT_FREE)   # sorted keeps the order
     return ordered[:FREE_MODEL_TRIES]
 
 
@@ -1199,12 +1200,20 @@ def install_article_finder(agents: list[str], log=print, url: str = AF_URL, sha2
     return install_skill(AF, agents, log, url, sha256)
 
 
+def skill_missing_row(pack: SkillPack, home: pathlib.Path | None = None) -> tuple[str, str]:
+    """The check's row when the setup's own copy is not there. A different skill of the same name, which the setup
+    leaves as it is, is a warning as in the setup: running the setup again would not change it."""
+    if any((d / "SKILL.md").is_file() for d in skill_dirs(pack.name, home)):
+        return "WARN", f"a different skill called {pack.name} is already there; it was left as it is"
+    return "FAIL", "not installed; run the setup again"
+
+
 def consult_check_row(record, home: pathlib.Path | None = None) -> tuple[str, str]:
     """The check's consult row: the installed engine starts and names its version. It asks no model (a model call
     would need the student's consent, which consult asks for the first time it would send anything)."""
     d = skill_installed(CONSULT, home)
     if d is None:
-        return "FAIL", "not installed; run the setup again"
+        return skill_missing_row(CONSULT, home)
     # uv brings the Python it runs on (consult needs only Python's own library), like the setup's own helper
     code, out = sh(["uv", "run", "--no-project", "--quiet", "--python", "3.12", "python",
                     str(d / "scripts" / "consult.py"), "--version"], timeout=120)
@@ -1218,7 +1227,7 @@ def af_check_row(out_dir: pathlib.Path, record, home: pathlib.Path | None = None
     """The check's article-finder row: ask the installed skill for one open-access article (status, detail)."""
     d = af_installed(home)
     if d is None:
-        return "FAIL", "not installed; run the setup again"
+        return skill_missing_row(AF, home)
     target = out_dir / "article-finder-test"
     library = target / "library"   # an empty library of its own: a copy kept earlier must not stand in for a download
     library.mkdir(parents=True, exist_ok=True)

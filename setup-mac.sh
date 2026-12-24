@@ -1280,13 +1280,16 @@ install_article_finder() {
   [ "$DRY_RUN" = 1 ] && { say "  [dry-run] download article-finder (checksum checked) and install it for the AI assistant"; return 0; }
   case "$BLOCKED" in *" github.com "*) warn "article-finder" "GitHub is blocked on this network; run the setup again on another network to add it"; return 0 ;; esac
   have uv || { fail "article-finder" "uv is not installed, so it cannot be installed"; return 0; }
-  local agents=opencode before="" d rc cfg="${XDG_CONFIG_HOME:-$HOME/.config}/article-finder"
+  local agents=opencode before="" d rc cfg="${XDG_CONFIG_HOME:-$HOME/.config}/article-finder" hadcfg=0
+  [ -e "$cfg" ] && hadcfg=1
   has_part claude && agents="$agents,claude"; has_part codex && agents="$agents,codex"
   while IFS= read -r d; do [ -e "$d" ] && before="$before|$d|"; done <<EOF_AF
 $(af_dirs)
 EOF_AF
-  [ -e "$cfg" ] || record_install articles dir "$cfg"   # its settings (the email address), made the first time it is used
   py article-finder --agents "$agents"; rc=$?
+  # its settings (the email address), made the first time it is used: recorded only when this install worked
+  # (a different skill of that name, left as it is, may keep its own settings there)
+  [ "$rc" = 0 ] && [ "$hadcfg" = 0 ] && record_install articles dir "$cfg"
   while IFS= read -r d; do case "$before" in *"|$d|"*) ;; *) [ -e "$d" ] && record_install articles dir "$d" ;; esac; done <<EOF_AF
 $(af_dirs)
 EOF_AF
@@ -1306,13 +1309,16 @@ install_consult() {
   [ "$DRY_RUN" = 1 ] && { say "  [dry-run] download consult (checksum checked) and install it for the AI assistant"; return 0; }
   case "$BLOCKED" in *" github.com "*) warn "consult" "GitHub is blocked on this network; run the setup again on another network to add it"; return 0 ;; esac
   have uv || { fail "consult" "uv is not installed, so it cannot be installed"; return 0; }
-  local agents=opencode before="" d rc cfg="${XDG_CONFIG_HOME:-$HOME/.config}/consult"
+  local agents=opencode before="" d rc cfg="${XDG_CONFIG_HOME:-$HOME/.config}/consult" hadcfg=0
+  [ -e "$cfg" ] && hadcfg=1
   has_part claude && agents="$agents,claude"; has_part codex && agents="$agents,codex"
   while IFS= read -r d; do [ -e "$d" ] && before="$before|$d|"; done <<EOF_CS
 $(consult_dirs)
 EOF_CS
-  [ -e "$cfg" ] || record_install consult dir "$cfg"   # its settings and consent records, made the first time it is used
   py consult --agents "$agents"; rc=$?
+  # its settings and consent records, made the first time it is used: recorded only when this install worked
+  # (a different skill of that name, left as it is, may keep its own settings there)
+  { [ "$rc" = 0 ] || [ "$rc" = 4 ]; } && [ "$hadcfg" = 0 ] && record_install consult dir "$cfg"
   while IFS= read -r d; do case "$before" in *"|$d|"*) ;; *) [ -e "$d" ] && record_install consult dir "$d" ;; esac; done <<EOF_CS
 $(consult_dirs)
 EOF_CS

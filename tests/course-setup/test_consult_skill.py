@@ -105,7 +105,7 @@ def main() -> int:
             (skill / "scripts").mkdir(parents=True)
             (skill / "SKILL.md").write_text("x", encoding="utf-8")
             st, _ = course_setup.consult_check_row(lambda *a: None, home=home)
-            check("no installer marker: FAIL", st == "FAIL", st)
+            check("no installer marker, a different skill: WARN, as in the setup", st == "WARN", st)
             (skill / C.marker).write_text("x", encoding="utf-8")
             calls.clear()
             answer[:] = [0, f"consult {C.version}\n"]

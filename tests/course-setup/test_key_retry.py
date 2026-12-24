@@ -115,6 +115,10 @@ def test_muse_ember_is_a_backup_only_where_it_answers(cs, tmp_path, monkeypatch,
 
 def test_muse_ember_is_never_a_first_choice(cs):
     assert MUSE not in cs.DEFAULT_MODEL_PREFERENCE
+    # nor by the order OpenCode lists them in: every other free model is tried before the two backups
+    other = "opencode/some-new-model-free"
+    first = [m for m in cs.DEFAULT_MODEL_PREFERENCE][:1]
+    assert cs.free_model_candidates([MUSE, SUBQ, other] + first) == first + [other, MUSE, SUBQ]
 
 
 def test_a_codespace_without_an_own_account_is_still_told_to_connect_one(cs, tmp_path, monkeypatch):

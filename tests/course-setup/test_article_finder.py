@@ -120,7 +120,7 @@ def main() -> int:
         (skill / "scripts").mkdir(parents=True)
         (skill / "SKILL.md").write_text("x", encoding="utf-8")
         st, _ = course_setup.af_check_row(out, lambda *a: None, home=home)
-        check("a folder without the installer's marker is not ours: FAIL", st == "FAIL", st)
+        check("a folder without the installer's marker is not ours: WARN, as in the setup", st == "WARN", st)
         (skill / course_setup.AF_MARKER).write_text("x", encoding="utf-8")
 
         seen_repo: list[str | None] = []

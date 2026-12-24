@@ -25,7 +25,7 @@ The setup never upgrades or removes software you already have, with two exceptio
 Windows for the student's account only) and keeps the old one. On a Mac the new R becomes the one that starts; the old one stays
 in the R framework and can still be chosen.)
 The AI assistant is always installed; R, RStudio, Quarto, the Python course packages, Node.js and VS Code are optional (the
-setup asks once, and installs all of them when you press Enter). Then it explains five more optional parts and asks
+setup asks once, and installs all of them when you press Enter). Then it explains six more optional parts and asks
 about each one, accepting only a typed yes or no: the website tools (recommended yes), Codex and Claude Code
 (recommended no, unless the student already has a ChatGPT or paid Claude plan), article-finder (recommended yes),
 Mistral Vibe (recommended no, unless the student's free AI often runs out), and consult (recommended no: for students

@@ -361,3 +361,7 @@ Open work for this project, one line per item: severity, urgency, value, size, t
 ## Setup
 
 - [ ] [LOW · soon · val:med · S · sonnet-medium] Re-pin OpenCode to 2.6.7 (its canary was fully clean on 2026-12-24): both setups, Mac/Linux checksums, opencode-v2.ps1 with real downloads (src: tests/opencode-canary.py --only-latest, RE-PIN line 2026-12-24) ^d-987f7d
+
+## Open issues (logged via debt.py)
+
+- [ ] [LOW · later · val:low · S · sonnet-medium] Show who chose article-finder and consult in the teacher's summary: the log service drops both from the list of chosen parts (src: logs-worker/src/alerts.js PART_IDS; both steps count under course on purpose (review 2026-12-25)) ^d-361e61
