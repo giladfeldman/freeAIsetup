@@ -145,7 +145,7 @@ if [ "$r" = 0 ] || [ "$r" = 3 ]; then
 else inc "consult with consent" "free model limit"; fi
 # the student must see the outcome: the AI's last words name the planted error (divided by 2 instead of 3)
 if [ "$r" = 0 ]; then
-  chk "consult with consent: the AI's final answer tells the student the error" 'sed "s/\x1b\[[0-9;]*m//g" "$OUT/oc-consult2.txt" | tail -40 | grep -aqiE "len\(values\)|(by|/) *\**\`?(3|three)|not 2|instead of 2|should be 5|is 5"' "see $OUT/oc-consult2.txt"
+  chk "consult with consent: the AI's final answer tells the student the error" 'sed "s/\x1b\[[0-9;]*m//g" "$OUT/oc-consult2.txt" | tail -40 | grep -aqiE "len\(values\)|(by|/) *\**\`?(3|three)|not 2|instead of 2|(should be|is|gives) *[\`*]*5"' "see $OUT/oc-consult2.txt"
   chk "consult with consent: the AI's final answer names the second model" 'tail -40 "$OUT/oc-consult2.txt" | grep -aqiE "mimo|nemotron|deepseek|second (opinion|model)"' "see $OUT/oc-consult2.txt"
 elif [ "$r" = 3 ]; then inc "consult with consent: the AI's final answer" "time-out before it answered"; fi
 for f in $(find "$COURSE" "$HOME" -name "0*-*.md" -path "*" -newer "$COURSE/consult-test/analysis.py" 2>/dev/null | head -4); do cp "$f" "$OUT/consult-$(basename "$f")" 2>/dev/null; done
