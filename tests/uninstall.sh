@@ -182,7 +182,7 @@ cd /tmp/us; W=$W
 $(declare -f parts_of)
 parts_of "" /dev/tty
 EOF
-printf '3 9\n3\nno\nno\nno\nno\nno\n' | timeout 120 script -qec "bash $W/ask.sh" /dev/null > "$W/p.txt" 2>&1
+printf '3 9\n3\nno\nno\nno\nno\nno\nno\n' | timeout 120 script -qec "bash $W/ask.sh" /dev/null > "$W/p.txt" 2>&1
 check "asked: a wrong answer is asked again, then 3 = Quarto only" 'grep -q "Please type only numbers" "$W/p.txt" && grep -q "PARTS=\[quarto\]" "$W/p.txt"'
 check "asked: the list shows a size or 'already on this computer' per part" 'grep -Eq "1\. R and the course R packages +(about [0-9.]+ GB|already on this computer)" "$W/p.txt"'
 
@@ -209,48 +209,54 @@ check "another part removed: Mistral Vibe stays" '[ "$rc" = 0 ] && [ -e "$W/vb/v
 
 # 12. VS Code (added 2026-11-16): offered on a Mac only, never added by an update, its add-ons go first on removal
 rm -rf "$W/ps"; parts_of "all" > "$W/p.txt" 2>&1
-check "Linux, --components=all: VS Code is not offered (all = every part, the optional ones too)" 'grep -q "PARTS=\[r rstudio quarto python node web codex claude articles vibe\]" "$W/p.txt"'
+check "Linux, --components=all: VS Code is not offered (all = every part, the optional ones too)" 'grep -q "PARTS=\[r rstudio quarto python node web codex claude articles vibe consult\]" "$W/p.txt"'
 rm -rf "$W/ps"; PO_PLATFORM=mac parts_of "all" > "$W/p.txt" 2>&1
-check "Mac, --components=all: VS Code included" 'grep -q "PARTS=\[r rstudio quarto python node vscode web codex claude articles vibe\]" "$W/p.txt"'
+check "Mac, --components=all: VS Code included" 'grep -q "PARTS=\[r rstudio quarto python node vscode web codex claude articles vibe consult\]" "$W/p.txt"'
 rm -rf "$W/ps"; PO_PLATFORM=mac PO_YES=1 PO_CHOOSE=0 parts_of "" > "$W/p.txt" 2>&1
-check "Mac, --yes, first run: VS Code, the website tools and article-finder included, Codex, Claude Code and Mistral Vibe not (their default is no)" 'grep -q "PARTS=\[r rstudio quarto python node vscode web articles\]" "$W/p.txt"'
+check "Mac, --yes, first run: VS Code, the website tools and article-finder included, Codex, Claude Code, Mistral Vibe and consult not (their default is no)" 'grep -q "PARTS=\[r rstudio quarto python node vscode web articles\]" "$W/p.txt"'
 rm -rf "$W/ps"; PO_PLATFORM=mac PO_YES=1 PO_CHOOSE=0 PO_FROM_UPDATE=1 parts_of "" > "$W/p.txt" 2>&1
 check "Mac, an update of an older setup (no parts.txt): VS Code not added" 'grep -q "PARTS=\[r rstudio quarto python node\]" "$W/p.txt"'
 rm -rf "$W/ps"; mkdir -p "$W/ps"; echo "r rstudio quarto python node" > "$W/ps/parts.txt"; PO_PLATFORM=mac PO_YES=1 PO_CHOOSE=0 parts_of "" > "$W/p.txt" 2>&1
 check "Mac, parts chosen before VS Code existed: VS Code not added" 'grep -q "PARTS=\[r rstudio quarto python node\]" "$W/p.txt"'
 rm -rf "$W/ps"; PO_PLATFORM=mac PO_NOGUI=1 parts_of "all" > "$W/p.txt" 2>&1
-check "Mac, --no-gui: neither RStudio nor VS Code" 'grep -q "PARTS=\[r quarto python node web codex claude articles vibe\]" "$W/p.txt"'
+check "Mac, --no-gui: neither RStudio nor VS Code" 'grep -q "PARTS=\[r quarto python node web codex claude articles vibe consult\]" "$W/p.txt"'
 # a parts list saved by an older setup ("all", the three extras not yet answered) never brings Codex or Claude Code
 rm -rf "$W/ps"; mkdir -p "$W/ps"; echo all > "$W/ps/parts.txt"; PO_PLATFORM=mac PO_YES=1 PO_CHOOSE=0 parts_of "" > "$W/p.txt" 2>&1
-check "Mac, older 'all' with --yes: no Codex, Claude Code, article-finder or Mistral Vibe" 'grep -q "PARTS=\[r rstudio quarto python node vscode web\]" "$W/p.txt"'
+check "Mac, older 'all' with --yes: no Codex, Claude Code, article-finder, Mistral Vibe or consult" 'grep -q "PARTS=\[r rstudio quarto python node vscode web\]" "$W/p.txt"'
 rm -rf "$W/ps"; PO_PLATFORM=mac PO_YES=1 PO_CHOOSE=0 parts_of "" > "$W/p.txt" 2>&1
 check "Mac, --yes, first run: its parts are saved (a later check and update know them)" '[ "$(cat "$W/ps/parts.txt")" = "r rstudio quarto python node vscode web articles" ]'
 rm -rf "$W/ps"; PO_PLATFORM=mac PO_YES=1 PO_CHOOSE=0 PO_NOGUI=1 parts_of "" > "$W/p.txt" 2>&1
 check "Mac, --yes --no-gui, first run: saved without RStudio and VS Code" '[ "$(cat "$W/ps/parts.txt")" = "r quarto python node web articles" ]'
 { echo "cd /tmp/us; W=$W"; declare -f parts_of; echo 'PO_PLATFORM=mac PO_CHOOSE=0 parts_of "" /dev/tty'; } > "$W/ask3.sh"
-rm -rf "$W/ps"; mkdir -p "$W/ps"; echo "r web" > "$W/ps/parts.txt"; printf 'no\nno\nno\nno\nno\n' | timeout 120 script -qec "bash $W/ask3.sh" /dev/null > "$W/p.txt" 2>&1
-check "Mac, saved 'r web', answers no to all five: the website tools are not kept (Node.js, which they brought, stays)" 'grep -q "PARTS=\[r node\]" "$W/p.txt"'
-rm -rf "$W/ps"; mkdir -p "$W/ps"; echo all > "$W/ps/parts.txt"; printf 'yes\nno\n\n\n\nno\nno\n' | timeout 120 script -qec "bash $W/ask3.sh" /dev/null > "$W/p.txt" 2>&1
+rm -rf "$W/ps"; mkdir -p "$W/ps"; echo "r web" > "$W/ps/parts.txt"; printf 'no\nno\nno\nno\nno\nno\n' | timeout 120 script -qec "bash $W/ask3.sh" /dev/null > "$W/p.txt" 2>&1
+check "Mac, saved 'r web', answers no to all six: the website tools are not kept (Node.js, which they brought, stays)" 'grep -q "PARTS=\[r node\]" "$W/p.txt"'
+rm -rf "$W/ps"; mkdir -p "$W/ps"; echo all > "$W/ps/parts.txt"; printf 'yes\nno\n\n\n\nno\nno\nno\n' | timeout 120 script -qec "bash $W/ask3.sh" /dev/null > "$W/p.txt" 2>&1
 # every question needs its answer: under script(1) the end of the input never reaches the question, which then waits
 # for ever (2026-12-20: the article-finder question hung this suite for its whole hour)
-check "Mac, older 'all', answers yes/no/(Enter x3)/no/no: asked once, website tools only" 'grep -q "offers 5 more optional parts" "$W/p.txt" && grep -q "PARTS=\[r rstudio quarto python node vscode web\]" "$W/p.txt" && [ -f "$W/ps/asked.txt" ]'
-# Mistral Vibe (added 2026-12-23): a student who answered the four earlier extras is asked only it, once
+check "Mac, older 'all', answers yes/no/(Enter x3)/no/no/no: asked once, website tools only" 'grep -q "offers 6 more optional parts" "$W/p.txt" && grep -q "PARTS=\[r rstudio quarto python node vscode web\]" "$W/p.txt" && [ -f "$W/ps/asked.txt" ]'
+# consult (added 2026-12-24): a student who answered the five earlier extras is asked only it, once
 for an in yes no; do
-  rm -rf "$W/ps"; mkdir -p "$W/ps"; echo "r articles" > "$W/ps/parts.txt"; echo "web codex claude articles" > "$W/ps/asked.txt"; printf '%s\n' "$an" | timeout 120 script -qec "bash $W/ask3.sh" /dev/null > "$W/p.txt" 2>&1
-  [ "$an" = yes ] && wantp='r articles vibe' || wantp='r articles'
-  check "Mac, answered the four earlier extras, $an: asked only Mistral Vibe, PARTS=[$wantp], not asked again" 'grep -q "offers one more optional part" "$W/p.txt" && grep -q "paid use: say no" "$W/p.txt" && ! grep -q "Install article-finder" "$W/p.txt" && grep -q "PARTS=\[$wantp\]" "$W/p.txt" && grep -qw vibe "$W/ps/asked.txt"'
+  rm -rf "$W/ps"; mkdir -p "$W/ps"; echo "r articles" > "$W/ps/parts.txt"; echo "web codex claude articles vibe" > "$W/ps/asked.txt"; printf '%s\n' "$an" | timeout 120 script -qec "bash $W/ask3.sh" /dev/null > "$W/p.txt" 2>&1
+  [ "$an" = yes ] && wantp='r articles consult' || wantp='r articles'
+  check "Mac, answered the five earlier extras, $an: asked only consult, PARTS=[$wantp], not asked again" 'grep -q "offers one more optional part" "$W/p.txt" && grep -q -- "--- Optional: consult" "$W/p.txt" && ! grep -q -- "--- Optional: Mistral Vibe" "$W/p.txt" && grep -q "PARTS=\[$wantp\]" "$W/p.txt" && grep -qw consult "$W/ps/asked.txt"'
 done
-# article-finder (added 2026-12-19): a student who answered the first three extras is asked only the two added since, once
-rm -rf "$W/ps"; mkdir -p "$W/ps"; echo "r web" > "$W/ps/parts.txt"; echo "web codex claude" > "$W/ps/asked.txt"; printf 'yes\nno\n' | timeout 120 script -qec "bash $W/ask3.sh" /dev/null > "$W/p.txt" 2>&1
-check "Mac, answered the three earlier extras, yes: asked only article-finder and Mistral Vibe, kept the rest" 'grep -q "offers 2 more optional parts" "$W/p.txt" && ! grep -q "Install Codex" "$W/p.txt" && grep -q "PARTS=\[r node web articles\]" "$W/p.txt" && grep -qw articles "$W/ps/asked.txt"'
-rm -rf "$W/ps"; mkdir -p "$W/ps"; echo "r web" > "$W/ps/parts.txt"; echo "web codex claude" > "$W/ps/asked.txt"; printf 'no\nno\n' | timeout 120 script -qec "bash $W/ask3.sh" /dev/null > "$W/p.txt" 2>&1
-check "Mac, answered the three earlier extras, no: article-finder not added, not asked again" 'grep -q "PARTS=\[r node web\]" "$W/p.txt" && grep -qw articles "$W/ps/asked.txt"'
+# Mistral Vibe (added 2026-12-23): a student who answered the four earlier extras is asked only the two added since, once
+for an in yes no; do
+  rm -rf "$W/ps"; mkdir -p "$W/ps"; echo "r articles" > "$W/ps/parts.txt"; echo "web codex claude articles" > "$W/ps/asked.txt"; printf '%s\nno\n' "$an" | timeout 120 script -qec "bash $W/ask3.sh" /dev/null > "$W/p.txt" 2>&1
+  [ "$an" = yes ] && wantp='r articles vibe' || wantp='r articles'
+  check "Mac, answered the four earlier extras, $an/no: asked only Mistral Vibe and consult, PARTS=[$wantp], not asked again" 'grep -q "offers 2 more optional parts" "$W/p.txt" && grep -q "paid use: say no" "$W/p.txt" && grep -q -- "--- Optional: consult" "$W/p.txt" && ! grep -q -- "--- Optional: article-finder" "$W/p.txt" && grep -q "PARTS=\[$wantp\]" "$W/p.txt" && grep -qw vibe "$W/ps/asked.txt" && grep -qw consult "$W/ps/asked.txt"'
+done
+# article-finder (added 2026-12-19): a student who answered the first three extras is asked only the three added since, once
+rm -rf "$W/ps"; mkdir -p "$W/ps"; echo "r web" > "$W/ps/parts.txt"; echo "web codex claude" > "$W/ps/asked.txt"; printf 'yes\nno\nno\n' | timeout 120 script -qec "bash $W/ask3.sh" /dev/null > "$W/p.txt" 2>&1
+check "Mac, answered the three earlier extras, yes/no/no: asked only article-finder, Mistral Vibe and consult, kept the rest" 'grep -q "offers 3 more optional parts" "$W/p.txt" && ! grep -q "Install Codex" "$W/p.txt" && grep -q "PARTS=\[r node web articles\]" "$W/p.txt" && grep -qw articles "$W/ps/asked.txt" && grep -qw consult "$W/ps/asked.txt"'
+rm -rf "$W/ps"; mkdir -p "$W/ps"; echo "r web" > "$W/ps/parts.txt"; echo "web codex claude" > "$W/ps/asked.txt"; printf 'no\nno\nno\n' | timeout 120 script -qec "bash $W/ask3.sh" /dev/null > "$W/p.txt" 2>&1
+check "Mac, answered the three earlier extras, no to all: article-finder not added, not asked again" 'grep -q "PARTS=\[r node web\]" "$W/p.txt" && grep -qw articles "$W/ps/asked.txt"'
 rm -rf "$W/ps"; mkdir -p "$W/ps"; echo "r web" > "$W/ps/parts.txt"; echo "web codex claude" > "$W/ps/asked.txt"; PO_PLATFORM=mac PO_YES=1 PO_CHOOSE=0 PO_FROM_UPDATE=1 parts_of "" > "$W/p.txt" 2>&1
 check "Mac, an update after the three earlier extras: article-finder neither asked nor added" '! grep -q "more optional part" "$W/p.txt" && grep -q "PARTS=\[r node web\]" "$W/p.txt"'
 { echo "cd /tmp/us; W=$W"; declare -f parts_of; echo 'PO_PLATFORM=$1 parts_of "" /dev/tty'; } > "$W/ask2.sh"
-rm -rf "$W/ps"; printf '7\n6\nno\nno\nno\nno\nno\n' | timeout 120 script -qec "bash $W/ask2.sh mac" /dev/null > "$W/p.txt" 2>&1
+rm -rf "$W/ps"; printf '7\n6\nno\nno\nno\nno\nno\nno\n' | timeout 120 script -qec "bash $W/ask2.sh mac" /dev/null > "$W/p.txt" 2>&1
 check "Mac, asked: VS Code is number 6, 7 is refused" 'grep -Eq "6\. VS Code \(code editor; OpenCode, Python and R add-ons\) +about 1\.0 GB" "$W/p.txt" && grep -q "0 to 6" "$W/p.txt" && grep -q "PARTS=\[vscode\]" "$W/p.txt"'
-rm -rf "$W/ps"; printf '6\n\nno\nno\nno\nno\nno\n' | timeout 120 script -qec "bash $W/ask2.sh linux" /dev/null > "$W/p.txt" 2>&1
+rm -rf "$W/ps"; printf '6\n\nno\nno\nno\nno\nno\nno\n' | timeout 120 script -qec "bash $W/ask2.sh linux" /dev/null > "$W/p.txt" 2>&1
 check "Linux, asked: VS Code not in the list, 6 is refused" '! grep -q "VS Code" "$W/p.txt" && grep -q "0 to 5" "$W/p.txt"'
 
 make_state; mkdir -p "$W/dotvscode"; echo "r rstudio quarto python node vscode" > "$MS_STATE_DIR/parts.txt"
