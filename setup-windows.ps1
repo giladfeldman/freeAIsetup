@@ -2110,16 +2110,8 @@ if ($FromUpdate -and -not $env:MS_UPDATE_BY_HAND) {
   exit 0
 }
 $script:RunMode = if ($FromUpdate) { 'update' } elseif (Test-Path -LiteralPath (Join-Path $StateDir 'installed.tsv')) { 'rerun' } else { 'first' }
-Repair-UserPath
-Refresh-Path
-Add-UserPath (Join-Path $env:LOCALAPPDATA 'Programs\opencode-cli')   # OpenCode 1.x of setups before 2026-11-30, until this run replaces it
-Add-UserPath (OpenCode-BinDir)                                        # then OpenCode 2.x, first in this window's PATH
-if ($Fix) { Start-Doctor; exit 0 }
-$updaterHere = Join-Path $PackDir 'update\update.ps1'
-if (-not (Test-Path -LiteralPath $updaterHere)) { $updaterHere = Join-Path $ScriptDir 'update\update.ps1' }
-if ($Update -or $Rollback) { $env:MS_UPDATE_BY_HAND = '1' }   # the setup an updater (even one from before 2026-11-24) starts now is the student's own run
-if ($Update)   { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $updaterHere; exit $LASTEXITCODE }
-if ($Rollback) { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $updaterHere -Rollback; exit $LASTEXITCODE }
+# The uninstall goes first: the lines below may add OpenCode's folder to the PATH and record it, and that record then
+# kept the setup's own folder from going (test 2026-12-24)
 if ($Uninstall) {
   # The uninstaller removes this pack folder, and Windows cannot delete a folder that a program is working in or
   # running from (tested 2026-11-12: "it is in use"). So a copy runs from the temp folder, working there.
@@ -2133,6 +2125,16 @@ if ($Uninstall) {
   }
   & powershell.exe @un; exit $LASTEXITCODE
 }
+Repair-UserPath
+Refresh-Path
+Add-UserPath (Join-Path $env:LOCALAPPDATA 'Programs\opencode-cli')   # OpenCode 1.x of setups before 2026-11-30, until this run replaces it
+Add-UserPath (OpenCode-BinDir)                                        # then OpenCode 2.x, first in this window's PATH
+if ($Fix) { Start-Doctor; exit 0 }
+$updaterHere = Join-Path $PackDir 'update\update.ps1'
+if (-not (Test-Path -LiteralPath $updaterHere)) { $updaterHere = Join-Path $ScriptDir 'update\update.ps1' }
+if ($Update -or $Rollback) { $env:MS_UPDATE_BY_HAND = '1' }   # the setup an updater (even one from before 2026-11-24) starts now is the student's own run
+if ($Update)   { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $updaterHere; exit $LASTEXITCODE }
+if ($Rollback) { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $updaterHere -Rollback; exit $LASTEXITCODE }
 try {
   if ($env:MS_TEST_CRASH -eq 'main') { throw 'test crash (MS_TEST_CRASH)' }   # test hook: proves a crash still reaches the offer
   if ($Check) { Load-Parts; Run-Check; Summary }

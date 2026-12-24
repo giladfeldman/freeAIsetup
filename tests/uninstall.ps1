@@ -274,6 +274,12 @@ try {
   #    ('cmd, -Uninstall not first': the cmd must find -Uninstall in any place, not only as the first word)
   # 'powershell -Parts' / 'cmd -Parts': the uninstaller's own word for it works through the setup too (it was ignored, and
   #  the uninstaller then asked for -Parts again: a loop; found 2026-11-13)
+  # the setup's own start may put OpenCode's folder on the PATH and record it; the record then kept the state folder, and
+  # the student who uninstalls got a new PATH entry (found 2026-12-24). So the uninstall comes before those lines.
+  $src = Get-Content -LiteralPath (Join-Path $root 'setup-windows.ps1') -Raw
+  $iUn = [regex]::Match($src, '(?m)^if \(\$Uninstall\) \{').Index; $iPath = [regex]::Match($src, '(?m)^(Repair-UserPath|Add-UserPath)\b').Index
+  Check 'the setup starts the uninstall before it touches the PATH' ($iUn -gt 0 -and $iPath -gt 0 -and $iUn -lt $iPath) "uninstall at $iUn, PATH at $iPath"
+  $pathBefore = (Get-Item 'HKCU:\Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames')   # read only
   foreach ($route in 'powershell', 'cmd', 'cmd, -Uninstall not first', 'powershell -Parts', 'cmd -Parts') {
     Make-State
     $pack = Join-Path $state 'pack'
@@ -296,6 +302,7 @@ try {
     Check "uninstall started with $route : no FAIL line, no 'batch file cannot be found'" ($o -notmatch 'FAIL' -and $o -notmatch 'cannot be found') $o
     Check "uninstall started with $route : exit code 0 passed on" ($p.ExitCode -eq 0) "exit $($p.ExitCode)"
   }
+  Check 'uninstall through the setup: the PATH of this account is as it was' ($pathBefore -ceq (Get-Item 'HKCU:\Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames'))
   # 8b. -RemoveCourse reaches the uninstaller through the setup (it was not passed on; found 2026-11-15)
   Make-State
   $pack = Join-Path $state 'pack'
