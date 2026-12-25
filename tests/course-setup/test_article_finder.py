@@ -116,6 +116,13 @@ def main() -> int:
         rec: list[tuple] = []
         st, det = course_setup.af_check_row(out, lambda *a: rec.append(a), home=home)
         check("not installed: FAIL", st == "FAIL" and "not installed" in det, f"{st} {det}")
+        theirs = home / ".agents" / "skills" / "article-finder"   # the student's own, for an assistant not chosen
+        theirs.mkdir(parents=True)
+        (theirs / "SKILL.md").write_text("x", encoding="utf-8")
+        st, _ = course_setup.af_check_row(out, lambda *a: None, home=home)
+        check("different skill only where the setup does not install: FAIL, run it again", st == "FAIL", st)
+        st, _ = course_setup.af_check_row(out, lambda *a: None, home=home, parts=("codex",))
+        check("different skill in a chosen assistant's folder: WARN", st == "WARN", st)
         skill = home / ".config" / "opencode" / "skills" / "article-finder"
         (skill / "scripts").mkdir(parents=True)
         (skill / "SKILL.md").write_text("x", encoding="utf-8")

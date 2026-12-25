@@ -101,6 +101,13 @@ def main() -> int:
             home = d / "home"
             st, det = course_setup.consult_check_row(lambda *a: None, home=home)
             check("not installed: FAIL", st == "FAIL" and "not installed" in det, f"{st} {det}")
+            theirs = home / ".claude" / "skills" / "consult"   # the student's own, for an assistant not chosen
+            theirs.mkdir(parents=True)
+            (theirs / "SKILL.md").write_text("x", encoding="utf-8")
+            st, _ = course_setup.consult_check_row(lambda *a: None, home=home)
+            check("different skill only where the setup does not install: FAIL, run it again", st == "FAIL", st)
+            st, _ = course_setup.consult_check_row(lambda *a: None, home=home, parts=("claude",))
+            check("different skill in a chosen assistant's folder: WARN", st == "WARN", st)
             skill = home / ".config" / "opencode" / "skills" / "consult"
             (skill / "scripts").mkdir(parents=True)
             (skill / "SKILL.md").write_text("x", encoding="utf-8")

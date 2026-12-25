@@ -88,7 +88,7 @@ def test_candidates_order_and_exclusions(cs):
     got = cs.free_model_candidates(LISTED)
     assert got[:3] == ["opencode/deepseek-v4.1-flash-free", "opencode/mimo-v2.6-flash-free",
                        "opencode/nemotron-3.5-super-vl-free"]
-    assert len(got) <= 4
+    assert len([m for m in got if m not in cs.OWN_LIMIT_FREE]) <= 4
     for gone in ("glm-5.3", "tidepool", "inkling", "big-pickle", "groq/"):
         assert not any(gone in m for m in got), gone
 

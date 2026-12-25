@@ -201,7 +201,7 @@ else pass "the add-on loaded without an error or warning"; fi
 
 # no skills folder of this computer was read: they change while other programs work, and OpenCode starts over each time
 seen="$(grep -o 'path="[^"]*[\\/]skills"' "$T/serve.log" | grep -v "$(basename "$T")" | sort -u | head -3)"
-if ! grep -q "$(basename "$T")" "$T/serve.log"; then fail_hard "the server log names no folder of this test, so the skills check proves nothing"
+if ! grep -q "$(basename "$T")" "$T/serve.log"; then fail "the server log names no folder of this test, so the skills check proves nothing"
 elif [ -n "$seen" ]; then fail_hard "OpenCode read skills folders outside the test: $seen"
 else pass "OpenCode read no skills folder outside the test"; fi
 

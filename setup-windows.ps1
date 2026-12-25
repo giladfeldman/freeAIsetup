@@ -1710,9 +1710,10 @@ function Install-ArticleFinder {
   $cfg = Join-Path $env:APPDATA 'article-finder'   # its settings (the email address), made the first time it is used
   $hadCfg = Test-Path -LiteralPath $cfg
   $rc = Py @('article-finder', '--agents', ($agents -join ','))
-  # recorded only when this install worked: a different skill of that name, left as it is, may keep its own settings there
-  if ($rc -eq 0 -and -not $hadCfg) { Record-Install 'articles' 'dir' $cfg }
-  foreach ($d in (AF-Dirs)) { if (($before -notcontains $d) -and (Test-Path -LiteralPath $d)) { Record-Install 'articles' 'dir' $d } }
+  $made = $false
+  foreach ($d in (AF-Dirs)) { if (($before -notcontains $d) -and (Test-Path -LiteralPath $d)) { Record-Install 'articles' 'dir' $d; $made = $true } }
+  # recorded only when this run made a skill folder: a different skill of that name, or one the student installed, keeps its settings
+  if ($made -and -not $hadCfg) { Record-Install 'articles' 'dir' $cfg }
   if ($rc -eq 0) { Ok 'article-finder' 'installed; ask the AI assistant to find an article by its DOI' }
   elseif ($rc -eq 3) { Warn 'article-finder' 'a different skill called article-finder is already there; it was left as it is' }
   else { Fail 'article-finder' "could not be installed; see the lines above and $LogFile" }
@@ -1736,9 +1737,10 @@ function Install-Consult {
   $cfg = Join-Path $env:APPDATA 'consult'   # its settings and consent records, made the first time it is used
   $hadCfg = Test-Path -LiteralPath $cfg
   $rc = Py @('consult', '--agents', ($agents -join ','))
-  # recorded only when this install worked: a different skill of that name, left as it is, may keep its own settings there
-  if ($rc -in 0, 4 -and -not $hadCfg) { Record-Install 'consult' 'dir' $cfg }
-  foreach ($d in (Consult-Dirs)) { if (($before -notcontains $d) -and (Test-Path -LiteralPath $d)) { Record-Install 'consult' 'dir' $d } }
+  $made = $false
+  foreach ($d in (Consult-Dirs)) { if (($before -notcontains $d) -and (Test-Path -LiteralPath $d)) { Record-Install 'consult' 'dir' $d; $made = $true } }
+  # recorded only when this run made a skill folder: a different skill of that name, or one the student installed, keeps its settings
+  if ($made -and -not $hadCfg) { Record-Install 'consult' 'dir' $cfg }
   if ($rc -eq 0) { Ok 'consult' 'installed; ask the AI assistant for a second opinion from the free model' }
   elseif ($rc -eq 3) { Warn 'consult' 'a different skill called consult is already there; it was left as it is' }
   elseif ($rc -eq 4) { Warn 'consult' 'installed, but its installer found no Python 3.9 or newer, which it runs on' }

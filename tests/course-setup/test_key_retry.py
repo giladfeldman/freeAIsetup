@@ -118,7 +118,11 @@ def test_muse_ember_is_never_a_first_choice(cs):
     # nor by the order OpenCode lists them in: every other free model is tried before the two backups
     other = "opencode/some-new-model-free"
     first = [m for m in cs.DEFAULT_MODEL_PREFERENCE][:1]
-    assert cs.free_model_candidates([MUSE, SUBQ, other] + first) == first + [other, MUSE, SUBQ]
+    assert cs.free_model_candidates([MUSE, SUBQ, other] + first) == first + [other, SUBQ, MUSE]
+    # and they are still tried when more main models are listed than the setup tries (all of those may be down)
+    many = [f"opencode/new-{i}-free" for i in range(cs.FREE_MODEL_TRIES + 2)]
+    got = cs.free_model_candidates([MUSE, *many, SUBQ])
+    assert got == many[:cs.FREE_MODEL_TRIES] + [SUBQ, MUSE]
 
 
 def test_a_codespace_without_an_own_account_is_still_told_to_connect_one(cs, tmp_path, monkeypatch):
