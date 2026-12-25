@@ -28,7 +28,7 @@ LIB="$HOME/ArticleLibrary"
 echo "=== 1. setup: the AI assistant, article-finder and consult only"
 bash setup-mac.sh --yes --no-gui --skip-ai --components=articles,consult > /tmp/setup.txt 2>&1; rc=$?
 echo "setup exit $rc"; grep -E "article-finder|consult|6b/9|6c/9|checksum" /tmp/setup.txt
-chk "setup exit 0" '[ "$rc" = 0 ]' "$(tail -5 /tmp/setup.txt)"
+chk "setup exit 0" '[ "$rc" = 0 ]' "$(grep -E '^ *FAIL' /tmp/setup.txt; tail -5 /tmp/setup.txt)"
 chk "checksum checked before install" 'grep -q "article-finder [0-9.]*: downloaded, checksum matches the published one" /tmp/setup.txt'
 chk "installed for OpenCode, with the installer's marker" '[ -f "$OC_SKILL/SKILL.md" ] && [ -f "$OC_SKILL/.article-finder-install" ]'
 chk "SKILL_DIR line names the installed folder" 'grep -qxF "SKILL_DIR: $OC_SKILL" "$OC_SKILL/SKILL.md"'
