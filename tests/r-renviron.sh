@@ -4,6 +4,7 @@
 # Needs R; HOME is a scratch folder; offline.   bash tests/r-renviron.sh [repo folder]
 S="${1:-$(cd "$(dirname "$0")/.." && pwd)}"; W="$(mktemp -d)"; export HOME="$W/home"; mkdir -p "$HOME" "$W/broken" "$W/quarto/tools" "$W/noexec"
 pass=0; failn=0; check() { if eval "$2"; then echo "PASS $1"; pass=$((pass+1)); else echo "FAIL $1"; failn=$((failn+1)); fi; }
+[ "$(uname -s)" = Darwin ] || [ "$(uname -s)" = Linux ] || { echo "Mac and Linux only (the stand-in pandoc is a shell script)"; exit 2; }
 command -v Rscript >/dev/null || { echo "R is not here"; exit 2; }
 printf '#!/bin/sh\nexit 1\n' > "$W/broken/pandoc"; printf '#!/bin/sh\necho "pandoc 3.8"\n' > "$W/quarto/tools/pandoc"; chmod +x "$W/broken/pandoc" "$W/quarto/tools/pandoc"
 M="# MetaScience setup: R uses Quarto's pandoc (the first pandoc on PATH is broken for this account)"; fix() { PATH="$W/broken:$PATH" Rscript --no-environ "$S/lib/fix_pandoc.R" "$W/quarto" 2>&1; }

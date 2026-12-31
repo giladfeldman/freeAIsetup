@@ -113,7 +113,7 @@ function Ok(`$a, `$b) { `$global:said += `"OK `$a`" }; function Warn(`$a, `$b) {
   }
 
   # 6. the uninstall: the line stays while a package is still in the folder; goes, with the folder, once none is left
-  $un = Lift (Join-Path $Root 'lib\uninstall-windows.ps1') 'Remove-RlibLine', 'Remove-Folder', 'Is-Link', 'Log', 'Remove-Later'
+  $un = Lift (Join-Path $Root 'lib\uninstall-windows.ps1') 'Remove-RlibLine', 'Refusal', 'Remove-Folder', 'Is-Link', 'Log', 'Remove-Later'
   $ustub = "`$WaitPid = 0; `$PackDir = 'x:\none'; `$StateDir = 'x:\none'; `$LogFile = '$work\un.log'; `$DryRun = `$false; `$script:Later = @(); function Ok(`$a, `$b) {}; function Say(`$m) {}"
   $rlibRoot = Join-Path $plainRoot 'R'
   New-Item -ItemType Directory -Force -Path (Join-Path $rlibRoot "win-library\$ver\mypkg") | Out-Null

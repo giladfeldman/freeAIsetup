@@ -25,7 +25,7 @@ try {
   New-Item -ItemType Directory -Force -Path "$p\AppData\Local\uv" | Out-Null   # uv's local folder was there before the setup
   $state = Join-Path $work 'state'
   if ($defs -match 'function Side-Dirs') {
-    & ([scriptblock]::Create("$defs`nfunction Log(`$m) {}`n`$StateDir = '$state'; `$DryRun = `$false
+    & ([scriptblock]::Create("$defs`nfunction Log(`$m) {}`nfunction Warn(`$a, `$b) {}`n`$StateDir = '$state'; `$DryRun = `$false
       `$script:SideBefore = @(Side-Dirs | Where-Object { Test-Path -LiteralPath `$_ })
       Record-Side 'before'
       foreach (`$d in '.matplotlib', '.config\metascience\keys', 'AppData\Roaming\uv\python') { New-Item -ItemType Directory -Force -Path (Join-Path '$p' `$d) | Out-Null }
