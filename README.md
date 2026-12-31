@@ -251,7 +251,7 @@ Under active development for courses starting November 2026. More documentation 
 <!-- license-citation:start -->
 ## License and citation
 
-Copyright (C) 2026 Gilad Feldman.
+Copyright (C) 2026-2027 Gilad Feldman.
 
 This software is licensed under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0-only). You may use, study, modify and share it, including for commercial purposes, provided that the complete source code of any modified version is published under the same licence - including when the modified version is offered as a hosted online service.
 
@@ -259,6 +259,6 @@ This software is licensed under the [GNU Affero General Public License v3.0](LIC
 
 **How to cite.** If you use this software in research, please cite it. GitHub's *Cite this repository* button (from [CITATION.cff](CITATION.cff)) gives APA and BibTeX. In APA style:
 
-> Feldman, G. (2026). *freeAIsetup* [Computer software]. https://github.com/giladfeldman/freeAIsetup
+> Feldman, G. (2027). *freeAIsetup* [Computer software]. https://github.com/giladfeldman/freeAIsetup
 
 <!-- license-citation:end -->
