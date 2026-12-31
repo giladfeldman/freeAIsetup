@@ -13,6 +13,7 @@ import io
 import json
 import os
 import pathlib
+import shutil
 import sys
 import tarfile
 import tempfile
@@ -52,6 +53,15 @@ GOOD = [("article-finder", "dir"), ("article-finder/SKILL.md", "file"), ("articl
         ("article-finder/install.ps1", "file")]
 
 
+def landed(home: pathlib.Path, cmd: list, name: str, marker: str) -> None:
+    """What the skill's own installer does: a copy of the release with its marker (cmd holds the unpacked installer)."""
+    src = pathlib.Path([c for c in cmd if str(c).endswith(("install.ps1", "install.sh"))][0]).parent
+    dest = home / ".config" / "opencode" / "skills" / name
+    shutil.rmtree(dest, ignore_errors=True)
+    shutil.copytree(src, dest)
+    (dest / marker).write_text("x", encoding="utf-8")
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         d = pathlib.Path(d)
@@ -63,9 +73,12 @@ def main() -> int:
 
         def fake_sh(cmd, cwd=None, timeout=120, stop_on=()):
             calls.append([str(c) for c in cmd])
+            landed(d / "install-home", cmd, "article-finder", course_setup.AF_MARKER)
             return 0, "opencode: installed to /home/x/.config/opencode/skills/article-finder\n"
         course_setup.sh = fake_sh
         log: list[str] = []
+        real_dirs = course_setup.skill_dirs   # never the real skill folders of this computer
+        course_setup.skill_dirs = lambda name, home=None: real_dirs(name, home or d / "install-home")
 
         # 1. a download whose checksum differs: refused, the installer never runs
         rc = course_setup.install_article_finder(["opencode"], log.append, url=url, sha256="0" * 64)
@@ -161,7 +174,9 @@ def main() -> int:
         check("other error: FAIL", st == "FAIL", f"{st} {det}")
         st, det = row(127, "uv not found on PATH")
         check("uv missing: FAIL", st == "FAIL", f"{st} {det}")
-        course_setup.sh = real_sh
+        st, det = row(0, 'fetching {a} and {"b": 1}\n{"status": "found", "path": "x.pdf"}\nclosed {c}\n')
+        check("braces in the log lines around the answer: still OK", st == "OK", f"{st} {det}")
+        course_setup.sh, course_setup.skill_dirs = real_sh, real_dirs
 
         # 7. the pinned file name and checksum match the version
         check("pinned URL names the pinned version",

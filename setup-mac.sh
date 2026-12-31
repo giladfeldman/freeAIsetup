@@ -188,7 +188,7 @@ tool_id() { case "$1" in
   node) echo '^v[0-9]+[.][0-9]+' ;; gh) echo '^gh version [0-9]' ;; codex) echo '^codex-cli [0-9]' ;;
   vercel) echo '^Vercel CLI [0-9]' ;; neonctl) echo '^[0-9]+[.][0-9]+[.][0-9]+$' ;; railway) echo '^railway(-cli)? [0-9]' ;;
   claude) echo '^[0-9]+[.][0-9]+[.][0-9]+ [(]Claude Code[)]' ;;
-  vibe) echo '(^|[^[:alnum:]_])vibe([.]exe)? [0-9]+[.][0-9]+[.][0-9]+$' ;;   # older ones put their Python and folder first
+  vibe) echo '(^|[/\\])vibe([.]exe)? [0-9]+[.][0-9]+[.][0-9]+$' ;;   # older ones put their Python and folder first
   uv) echo '^uv [0-9]' ;; quarto) echo '^[0-9]+[.][0-9]+[.][0-9]+$' ;; esac; }
 is_tool() { # $1 = command: on PATH and answers --version as that tool (any of its first 5 lines)
   have "$1" || return 1
@@ -1165,7 +1165,7 @@ install_vibe() { # Mistral Vibe with uv; one already on this computer is kept as
   if have vibe; then not_tool vibe "Mistral Vibe"; return 0; fi
   if [ "$DRY_RUN" = 1 ]; then say "  [dry-run] uv tool install --compile-bytecode --python 3.12 --exclude-newer $VIBE_CUTOFF $VIBE_PKG"; return 0; fi
   have uv || { fail "Mistral Vibe" "uv is not installed, so it cannot be installed"; return 0; }
-  local tools bin made="" t p code cut=0 newhome=0 said=installed TAB=$'\t'
+  local tools bin made="" t p code cut=0 newhome=0 said=installed TAB=$'\t' from
   tools="$(uv tool dir 2>/dev/null)"; bin="$(uv tool dir --bin 2>/dev/null)"
   if [ -z "$tools" ] || [ -z "$bin" ]; then fail "Mistral Vibe" "uv did not say where it keeps its tools; see $LOG_FILE"; return 0; fi
   # uv writes uv-receipt.toml last: a folder with it is a finished install, one without it was left by a run that was cut off
@@ -1181,8 +1181,11 @@ file$TAB$bin/$t"; done
   [ -e "$HOME/.vibe" ] || newhome=1
   # --compile-bytecode: Python's files are prepared now. Otherwise Vibe does it at its first start, which on a slow laptop
   # passed Vibe's own 30-second limit (its sign-out failed so on 2026-12-23)
+  from="$(wc -l < "$LOG_FILE" 2>/dev/null || echo 0)"
   run uv tool install --compile-bytecode --python 3.12 --exclude-newer "$VIBE_CUTOFF" "$VIBE_PKG"; code=$?
-  if [ "$code" != 0 ]; then echo "uv tool install with the date limit: exit $code; once more with the version only" >> "$LOG_FILE"
+  # without the date limit only when that is what failed (a mirror that does not give upload dates; uv's words, 2026-12-31).
+  # After a lost connection or a full disk the tested packages stay the ones to install: run the setup again
+  if [ "$code" != 0 ] && tail -n "+$((from+1))" "$LOG_FILE" 2>/dev/null | grep -qi 'missing an upload date\|filtered by .exclude-newer'; then echo "uv tool install with the date limit: exit $code; once more with the version only" >> "$LOG_FILE"
     run uv tool install --compile-bytecode --python 3.12 "$VIBE_PKG"; code=$?
     said="installed, with the newest supporting packages instead of the tested ones"; fi
   while IFS="$TAB" read -r t p; do [ -n "$p" ] && [ -e "$p" ] && record_install vibe "$t" "$p"; done <<EOF_VB
@@ -1200,10 +1203,10 @@ new_signins() { # $1 = part, $2 = command, rest = kind:path ... Before the insta
   for i in "$@"; do [ -e "${i#*:}" ] || NEW_SIGNINS="$NEW_SIGNINS$part|$cmd|${i%%:*}|${i#*:}
 "; done; return 0
 }
-record_signins() { # after the install: recorded only when the tool is there now. Never when the install failed: the student may
+record_signins() { # after the install: recorded only when the tool is there now and answers as itself. Never when the install failed: the student may
   # install it and sign in by themselves later, and the uninstall would delete that sign-in (review 2026-12-23)
   local part cmd kind path
-  while IFS='|' read -r part cmd kind path; do [ -n "$path" ] && have "$cmd" && record_install "$part" "$kind" "$path"; done <<EOF_SI
+  while IFS='|' read -r part cmd kind path; do [ -n "$path" ] && is_tool "$cmd" && record_install "$part" "$kind" "$path"; done <<EOF_SI
 $NEW_SIGNINS
 EOF_SI
   NEW_SIGNINS=""; return 0

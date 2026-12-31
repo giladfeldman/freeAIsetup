@@ -239,7 +239,7 @@ folder, so click **Yes, I trust the authors**.
 
 # Part 3 — Optional: more free AI services
 
-The built-in free models are enough for the course. If they are busy, you can add more free services. Each one needs a free sign-up. **Use your university email address, and never add a card (see "Money" above).**
+The built-in free models are enough for the course. If they are busy, you can add more free services. Each one needs a free sign-up. **Use your university email address, and never add a card (see "Money" above).** Create these accounts at home, before a workshop: some services stop giving free use when many new accounts come from one internet connection.
 
 | Service | Free allowance (Nov 2026) | Card needed? | Notes |
 |---|---|---|---|
@@ -250,7 +250,7 @@ The built-in free models are enough for the course. If they are busy, you can ad
 | Requesty | 200 requests per day on its free models (Dec 2026) | No | The course uses its free NVIDIA Nemotron 3 Ultra. A free account answers only a few requests at once, so it sometimes waits a moment. Never "top up". |
 | Z.ai | GLM-4.7-Flash is free; no daily limit published (Dec 2026) | No | Sometimes busy for a moment; OpenCode tries again by itself. |
 | Cloudflare Workers AI | 10,000 "neurons" (Cloudflare's unit of use) per day (Dec 2026) | No | Paste two things: the API token and your **Account ID** (both on the Workers AI page, "Use REST API"). Never upgrade to "Workers Paid". |
-| Blablador | Free for academic use; 40 requests per minute, no daily limit published (Dec 2026) | No | Run by a research centre in Jülich, Germany, which says it neither stores your prompts nor trains AI on them. On its sign-in page choose **MyAccessID** and then your university; if your university is not listed, skip this service. Press **Create Token** and copy the key at once: it is shown only once and stops working after a year at most. It was down about one day in ten in autumn 2026, so connect another service too. |
+| Blablador | Free for academic use; 40 requests per minute, no daily limit published (Dec 2026) | No | Run by a research centre in Jülich, Germany, which says it neither stores your prompts nor trains AI on them. On its sign-in page choose **MyAccessID** and then your university; if your university is not listed, skip this service. Press **Create Token** and copy the key at once: it is shown only once and stops working after a year at most. It was down about one day in ten in autumn 2026, so connect another service too. Its model names (such as `alias-code`) stay the same while Jülich changes the model behind them, so answers can change from one month to the next. |
 
 OpenCode shows only the free models of each service you connect (for every service but OpenRouter, the ones on the
 course's list); the paid ones are hidden, so you cannot pick one by mistake. Each service counts its free use per

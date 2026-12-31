@@ -64,7 +64,7 @@ try {
     Check "$t, another program with that name: not 'already installed', nothing added over it" $okOther "said: $o"
   }
   # Mistral Vibe 2.x puts its Python and folder before its name (read 2026-12-23); a word that only ends in "vibe" is not it
-  foreach ($c in @('real', 'python.exe C:\Users\a\.local\bin\vibe 2.24.0'), @('real', 'vibe.exe 2.24.0'), @('other', 'goodvibe 1.0.0'), @('other', 'vibe player 1.0.0'), @('other', 'vibe 3.2.7 or later is needed')) {
+  foreach ($c in @('real', 'python.exe C:\Users\a\.local\bin\vibe 2.24.0'), @('real', 'vibe.exe 2.24.0'), @('other', 'goodvibe 1.0.0'), @('other', 'vibe player 1.0.0'), @('other', 'my vibe 1.2.3'), @('other', 'vibe 3.2.7 or later is needed')) {
     $was = $real['vibe']; $real['vibe'] = @($c[1]); $o = Run-Case 'vibe' 'real'; $real['vibe'] = $was
     Check "vibe answering '$($c[1])': $($c[0])" $(if ($c[0] -eq 'real') { $o -match 'already installed' } else { $o -match 'WARN' -and $o -notmatch 'already installed' }) "said: $o"
   }

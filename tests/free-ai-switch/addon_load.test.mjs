@@ -260,6 +260,28 @@ for (const [name, text] of [["null", "null"], ["number", "5"], ["list", "[1]"], 
   check(/this hour/.test(String(read().lastEvent)) || /used up/.test(String(read().lastEvent)), `9 said so (${read().lastEvent})`)
   fs.rmSync(process.env.MS_FREE_AI_FALLBACK)
 }
+// 10. going back to the built-in model: when the switch back fails the way back is kept and tried at the next message;
+//     a remembered entry this add-on did not write (another provider, no model) is left out (outside audit 2026-12-27, N7)
+{
+  const { plugin } = await load("back")
+  const mine = { providerID: "groq-free", modelID: "openai/gpt-oss-120b", name: "Groq", free: true }
+  fs.writeFileSync(process.env.MS_FREE_AI_FALLBACK, JSON.stringify([mine]))
+  const switched = [], kept = []
+  let refuse = true
+  const ctx = fullCtx({ storage: { get: async () => ({ b1: { providerID: "opencode", id: "mimo-v2.6-flash-free" },
+      b2: { providerID: "openai", id: "gpt-6" }, b3: { providerID: "opencode" }, b4: null }), set: async (_k, v) => { kept.push(Object.keys(v)) } },
+    session: { get: async () => ({ model: { providerID: "groq-free", id: "openai/gpt-oss-120b" } }),
+      switchModel: async ({ sessionID, model }) => { if (refuse) throw new Error("busy"); switched.push(sessionID + ":" + model.id) } } })
+  await plugin.setup(ctx)
+  await ctx.hooks.prompt({ sessionID: "b1" })
+  check(kept.length === 0 && switched.length === 0, `10 a failed switch back keeps the way back (${JSON.stringify(kept)})`)
+  refuse = false
+  await ctx.hooks.prompt({ sessionID: "b1" })
+  check(switched.join() === "b1:mimo-v2.6-flash-free", `10 the next message goes back (${switched})`)
+  for (const s of ["b1", "b2", "b3", "b4"]) await ctx.hooks.prompt({ sessionID: s })
+  check(switched.length === 1, `10 no second switch, and foreign entries are never used (${switched})`)
+  fs.rmSync(process.env.MS_FREE_AI_FALLBACK)
+}
 fs.rmSync(T, { recursive: true, force: true })
 console.log(`RESULT pass=${pass} fail=${fail}`)
 process.exit(fail ? 1 : 0)

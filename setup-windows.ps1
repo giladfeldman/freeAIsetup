@@ -479,7 +479,7 @@ function Is-VSCodeCli($p) {   # true when $p is VS Code's own code command (its 
 # program (VS Code's "code" was taken by another editor, d-b3f7bf); these are checked by their answer (d-adf45b).
 $ToolIds = @{ node = '^v\d+\.\d+'; gh = '^gh version \d'; codex = '^codex-cli \d'; vercel = '^Vercel CLI \d'
               neonctl = '^\d+\.\d+\.\d+$'; railway = '^railway(-cli)? \d'; claude = '^\d+\.\d+\.\d+ \(Claude Code\)'
-              vibe = '\bvibe(\.exe)? \d+\.\d+\.\d+$' }   # older ones put their Python and folder first
+              vibe = '(^|[\\/])vibe(\.exe)? \d+\.\d+\.\d+$' }   # older ones put their Python and folder first
 function Is-Tool($n) {   # $n is on PATH and answers --version as that tool (any of its first 5 lines)
   if (-not (Have $n)) { return $false }
   if (-not $ToolIds.ContainsKey($n)) { return $true }
@@ -1656,8 +1656,12 @@ function Install-Vibe {   # Mistral Vibe with uv; one already on this computer i
   $newHome = -not (Test-Path -LiteralPath $home2); $said = 'installed'
   # --compile-bytecode: Python's files are prepared now. Otherwise Vibe does it at its first start, which on a slow laptop
   # passed Vibe's own 30-second limit (its sign-out failed so on 2026-12-23)
+  $from = @(Get-Content -LiteralPath $LogFile -Encoding UTF8 -ErrorAction SilentlyContinue).Count
   $code = Run-Native 'uv' @('tool', 'install', '--compile-bytecode', '--python', '3.12', '--exclude-newer', $VibeCutoff, $VibePkg) 1800
-  if ($code -ne 0) { Log "uv tool install with the date limit: exit $code; once more with the version only"
+  # without the date limit only when that is what failed (a mirror that does not give upload dates; uv's words, 2026-12-31).
+  # After a lost connection or a full disk the tested packages stay the ones to install: run the setup again
+  $dates = $code -ne 0 -and @(Get-Content -LiteralPath $LogFile -Encoding UTF8 -ErrorAction SilentlyContinue | Select-Object -Skip $from | Where-Object { $_ -match 'missing an upload date|filtered by .exclude-newer' }).Count
+  if ($dates) { Log "uv tool install with the date limit: exit $code; once more with the version only"
                      $code = Run-Native 'uv' @('tool', 'install', '--compile-bytecode', '--python', '3.12', $VibePkg) 1800
                      $said = 'installed, with the newest supporting packages instead of the tested ones' }
   foreach ($m in $made) { if (Test-Path -LiteralPath $m[1]) { Record-Install 'vibe' $m[0] $m[1] } }
@@ -1679,18 +1683,19 @@ function Install-Extras {
                   neonctl = @(Join-Path $env:USERPROFILE '.config\neon'); railway = @(Join-Path $env:USERPROFILE '.railway') }
     $new = @{}; foreach ($c in $signins.Keys) { if (-not (Have $c)) { $new[$c] = Missing-Of $signins[$c] } }
     Install-GhCli; Install-NpmTools 'web' $WebTools '20.19.0'
-    foreach ($c in $new.Keys) { if (Have $c) { foreach ($d in $new[$c]) { Record-Install 'web' 'dir' $d } } }
+    foreach ($c in $new.Keys) { if (Is-Tool $c) {   # it answers as itself, not only a command of that name
+      foreach ($d in $new[$c]) { Record-Install 'web' 'dir' $d } } }
   }
   if (Has-Part 'codex') {
     $new = @(); if (-not (Have 'codex')) { $new = Missing-Of (Join-Path $env:USERPROFILE '.codex') }   # its sign-in and settings
     Install-NpmTools 'codex' @(@{ pkg = $CodexPkg; cmd = 'codex'; name = 'Codex' }) '20.19.0'
-    if (Have 'codex') { foreach ($d in $new) { Record-Install 'codex' 'dir' $d } }
+    if (Is-Tool 'codex') { foreach ($d in $new) { Record-Install 'codex' 'dir' $d } }
   }
   if (Has-Part 'claude') {
     $new = @()   # its sign-in and settings, when this is the first Claude Code on this account
     if (-not (Have 'claude')) { $new = Missing-Of @((Join-Path $env:USERPROFILE '.claude'), (Join-Path $env:USERPROFILE '.claude.json')) }
     Install-NpmTools 'claude' @(@{ pkg = $ClaudePkg; cmd = 'claude'; name = 'Claude Code' }) '22.0.0'
-    if (Have 'claude') { foreach ($d in $new) { Record-Install 'claude' $(if ($d -like '*.json') { 'file' } else { 'dir' }) $d } }
+    if (Is-Tool 'claude') { foreach ($d in $new) { Record-Install 'claude' $(if ($d -like '*.json') { 'file' } else { 'dir' }) $d } }
   }
   if (Has-Part 'vibe') { Install-Vibe }
   if (Has-Part 'web')    { Say '  Website tools: nothing to sign in to now. When you want to publish, follow Part 6 of the student guide.' }

@@ -72,7 +72,7 @@ export const RESULT_MAX_BYTES = 16_000;
 const OUTCOMES = ["ok", "failed", "stopped"];
 const STAGES = ["done", "precheck", "install", "crash", "stopped", "installer"];
 const MODES = ["first", "rerun", "update", "installer"];
-const PART_IDS = ["r", "rstudio", "quarto", "python", "node", "vscode", "web", "codex", "claude", "vibe"];
+const PART_IDS = ["r", "rstudio", "quarto", "python", "node", "vscode", "web", "codex", "claude", "vibe", "articles", "consult"];
 const clip = (v, n) => String(v ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, n);
 
 // The setups remove these before sending (setup-windows.ps1 Scrub, setup-mac.sh scrub, the installers); the log box
@@ -80,7 +80,8 @@ const clip = (v, n) => String(v ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").tr
 // inside an address, an e-mail address, and any account's folder name.
 export const redact = (s) => s
   .replace(/:\/\/[^/\s:@]+(:[^/\s@]*)?@/g, "://<login>@")
-  .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "<e-mail>")
+  // the look-behind: each run of letters is tried once, from its start (40,000 letters without an @ took 4 s)
+  .replace(/(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "<e-mail>")
   .replace(/\b([A-Za-z]:\\Users\\)(?!<name>)(?:[^\\\s'"<>:]+(?: [^\\\s'"<>:]+){0,3}(?=\\)|[^\\\s'"]+)/gi, "$1<name>")   // "Jane Doe" too
   .replace(/\/(Users|home)\/(?!<name>)(?:[^/\s'"<>:]+(?: [^/\s'"<>:]+){0,3}(?=\/)|[^/\s'"]+)/g, "/$1/<name>");
 // null = refused (the reason says why); otherwise the cleaned record
@@ -128,7 +129,8 @@ export function componentStatus(rec) {
   const out = {};
   const always = rec.stage === "installer" ? [] : ["core", "course"];
   const proven = Array.isArray(rec.proven) ? new Set(rec.proven) : null;
-  for (const c of [...always, ...rec.parts]) out[c] = rec.stage === "done" && (!proven || proven.has(c)) ? "ok" : "not reached";
+  // article-finder and consult are steps of the course part (COMPONENT_OF), so they get no row of their own here
+  for (const c of [...always, ...rec.parts.filter((p) => p !== "articles" && p !== "consult")]) out[c] = rec.stage === "done" && (!proven || proven.has(c)) ? "ok" : "not reached";
   for (const [st, label] of rec.issues) {
     const c = componentOf(label);
     if (st === "FAIL") out[c] = "failed";

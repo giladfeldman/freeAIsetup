@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import io
 import pathlib
+import shutil
 import sys
 import tarfile
 import tempfile
@@ -42,8 +43,17 @@ def make_tar(path: pathlib.Path, top: str) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def landed(home: pathlib.Path, cmd: list, name: str, marker: str) -> None:
+    """What the skill's own installer does: a copy of the release with its marker (cmd holds the unpacked installer)."""
+    src = pathlib.Path([c for c in cmd if str(c).endswith(("install.ps1", "install.sh"))][0]).parent
+    dest = home / ".config" / "opencode" / "skills" / name
+    shutil.rmtree(dest, ignore_errors=True)
+    shutil.copytree(src, dest)
+    (dest / marker).write_text("x", encoding="utf-8")
+
+
 def main() -> int:
-    real_sh, real_installed = course_setup.sh, course_setup.skill_installed
+    real_sh, real_dirs = course_setup.sh, course_setup.skill_dirs
     with tempfile.TemporaryDirectory() as d:
         d = pathlib.Path(d)
         rel = d / "consult.tar.gz"
@@ -54,8 +64,12 @@ def main() -> int:
 
         def fake_sh(cmd, cwd=None, timeout=120, stop_on=()):
             calls.append([str(c) for c in cmd])
+            if lands[0]:
+                landed(d / "install-home", cmd, "consult", C.marker)
             return answer[0], answer[1]
+        lands = [True]   # does the installer leave its copy
         course_setup.sh = fake_sh
+        course_setup.skill_dirs = lambda name, home=None: real_dirs(name, home or d / "install-home")
         try:
             # 1. pinned release: the URL names the version, the checksum is a SHA-256
             check("pinned URL names consult's version",
@@ -84,13 +98,18 @@ def main() -> int:
 
             # 5. consult's installer exit 3 = installed, no Python 3.9+: exit 4 only when the skill really is there
             answer[:] = [3, "WARNING: Python 3.9 or newer was not found.\n"]
-            course_setup.skill_installed = lambda pack, home=None: d if pack is C else None
             rc = course_setup.install_skill(C, ["opencode"], log.append, url=rel.as_uri(), sha256=sha)
             check("installed without Python: exit 4", rc == 4, str(rc))
-            course_setup.skill_installed = lambda pack, home=None: None
+            shutil.rmtree(d / "install-home")
+            lands[0] = False
             rc = course_setup.install_skill(C, ["opencode"], log.append, url=rel.as_uri(), sha256=sha)
             check("exit 3 but nothing installed: exit 1", rc == 1, str(rc))
-            course_setup.skill_installed = real_installed
+            answer[:] = [0, "opencode: installed\n"]
+            rc = course_setup.install_skill(C, ["opencode"], log.append, url=rel.as_uri(), sha256=sha)
+            check("the installer says OK but nothing is there: exit 1", rc == 1, str(rc))
+            answer[:] = [1, "opencode: NOT INSTALLED. Could not create a backup folder.\nnote: a different skill was seen\n"]
+            rc = course_setup.install_skill(C, ["opencode"], log.append, url=rel.as_uri(), sha256=sha)
+            check("another fault that mentions a different skill: exit 1", rc == 1, str(rc))
 
             # 6. a different skill called consult: left alone
             answer[:] = [1, "opencode: NOT INSTALLED. /h/.config/opencode/skills/consult is a different skill called consult, not one\n"]
@@ -119,6 +138,9 @@ def main() -> int:
             st, det = course_setup.consult_check_row(lambda *a: None, home=home)
             check("pinned version starts: OK", st == "OK" and C.version in det, f"{st} {det}")
             check("the check asks no model (only --version)", len(calls) == 1 and calls[0][-1] == "--version", str(calls))
+            answer[:] = [0, f"warning: uv says something\nconsult {C.version}\n"]
+            st, _ = course_setup.consult_check_row(lambda *a: None, home=home)
+            check("a warning line before the version: OK", st == "OK", st)
             answer[:] = [0, "consult 1.1.0\n"]
             st, _ = course_setup.consult_check_row(lambda *a: None, home=home)
             check("another version: FAIL", st == "FAIL", st)
@@ -126,7 +148,7 @@ def main() -> int:
             st, _ = course_setup.consult_check_row(lambda *a: None, home=home)
             check("does not start: FAIL", st == "FAIL", st)
         finally:
-            course_setup.sh, course_setup.skill_installed = real_sh, real_installed
+            course_setup.sh, course_setup.skill_dirs = real_sh, real_dirs
     print(f"{FAILS} failure(s)")
     return FAILS
 

@@ -424,9 +424,9 @@ def free_model_candidates(listed: list[str]) -> list[str]:
     the backups, which must stay reachable when all of those are down."""
     free = [m for m in listed if m.startswith("opencode/") and m.endswith("-free")
             and not skipped_model(m)]
-    main = [m for m in DEFAULT_MODEL_PREFERENCE if m in free] + [
+    main = [m for m in DEFAULT_MODEL_PREFERENCE if m in free and m not in OWN_LIMIT_FREE] + [
         m for m in free if m not in DEFAULT_MODEL_PREFERENCE and m not in OWN_LIMIT_FREE]
-    return main[:FREE_MODEL_TRIES] + [m for m in OWN_LIMIT_FREE if m in free and m not in DEFAULT_MODEL_PREFERENCE]
+    return main[:FREE_MODEL_TRIES] + [m for m in OWN_LIMIT_FREE if m in free]
 
 
 def free_model(log=print, record=None) -> tuple[str | None, list[str]]:
@@ -1079,6 +1079,8 @@ def key_wizard(course: pathlib.Path) -> None:
 # new version of this pack. Each is installed by its own installer, which copies it into the AI assistants' skill
 # folders and never overwrites a different skill of the same name.
 SKILL_MAX_BYTES = 20 * 1024 * 1024    # article-finder 1.1.2 is 175 KB, consult 1.2.2 505 KB; anything this big is not it
+SKILL_MAX_UNPACKED = 50 * 1024 * 1024   # unpacked they are 0.7 MB in 55 entries and 2 MB in 127
+SKILL_MAX_FILES = 2000
 
 
 class SkillPack:
@@ -1159,15 +1161,25 @@ def af_download(dest: pathlib.Path, url: str = AF_URL, sha256: str = AF_SHA256,
 
 def af_unpack(archive: pathlib.Path, into: pathlib.Path, name: str = AF_NAME) -> pathlib.Path:
     """Unpack the checked release file into an empty folder; returns the skill's folder inside it.
-    Only plain files and folders under <name>/ are accepted (no links, no absolute or '..' paths)."""
+    Only plain files and folders under <name>/ are accepted (no links, no absolute or '..' paths, no backslash, which
+    Windows reads as a folder sign, no name twice), and at most SKILL_MAX_FILES of them and SKILL_MAX_UNPACKED bytes."""
     import tarfile
     with tarfile.open(archive, "r:gz") as tf:
-        members = tf.getmembers()
-        for m in members:
+        members, seen, size = [], set(), 0
+        for m in tf:   # one at a time: a file that unpacks to far more than a skill is refused before it is read to its end
             parts = pathlib.PurePosixPath(m.name).parts
-            if (m.name.startswith(("/", "\\")) or ".." in parts or not parts or parts[0] != name
+            if (m.name.startswith("/") or "\\" in m.name or ".." in parts or not parts or parts[0] != name
                     or not (m.isfile() or m.isdir()) or ":" in m.name):
                 raise ValueError(f"unexpected entry in the release file: {m.name!r}")
+            if m.isfile():
+                same = "/".join(parts).lower()   # Windows and Mac folders do not tell A from a
+                if same in seen:
+                    raise ValueError(f"the release file has this name twice: {m.name!r}")
+                seen.add(same)
+                size += m.size
+            members.append(m)
+            if size > SKILL_MAX_UNPACKED or len(members) > SKILL_MAX_FILES:
+                raise ValueError("the release file unpacks to more than a skill holds")
         if hasattr(tarfile, "data_filter"):
             tf.extractall(into, members=members, filter="data")
         else:   # Python before 3.12 (3.10.12/3.11.4 have the filter too); every entry was checked above
@@ -1186,8 +1198,22 @@ def af_installer_cmd(src: pathlib.Path, agents: list[str]) -> list[str]:
     return ["bash", str(src / "install.sh"), "--agents", ",".join(agents)]
 
 
+def skill_copy_of(pack: SkillPack, src: pathlib.Path, home: pathlib.Path | None = None) -> pathlib.Path | None:
+    """The first skill folder with the installer's marker and the very scripts of this release (src), or None: an older
+    copy has the marker too."""
+    want = [f.relative_to(src) for f in (src / "scripts").rglob("*") if f.is_file() and "__pycache__" not in f.parts]
+    for d in skill_dirs(pack.name, home):
+        try:
+            if ((d / "SKILL.md").is_file() and (d / pack.marker).is_file()
+                    and all((d / f).read_bytes() == (src / f).read_bytes() for f in want)):
+                return d
+        except OSError:
+            pass
+    return None
+
+
 def install_skill(pack: SkillPack, agents: list[str], log=print, url: str | None = None,
-                  sha256: str | None = None) -> int:
+                  sha256: str | None = None, home: pathlib.Path | None = None) -> int:
     """Download (pinned, checksum checked), unpack and install a skill for these agents.
     Exit: 0 installed or already up to date; 1 failed; 3 left alone (a different skill of that name is there);
     4 installed, but the Python it runs on was not found (consult's installer exit 3)."""
@@ -1209,12 +1235,16 @@ def install_skill(pack: SkillPack, agents: list[str], log=print, url: str | None
         code, out = sh(af_installer_cmd(src, agents), timeout=300)
         for line in out.strip().splitlines():
             log(f"    {line}")
-        if code == 0:
+        there = skill_copy_of(pack, src, home)   # looked at, not taken from the installer's word
+        if code == 0 and there:
             return 0
-        if "NOT INSTALLED" in out and "different skill" in out:
+        if code == 0:
+            log(f"  {pack.name}: its installer reported success, but version {pack.version} is not in its folder")
+            return 1
+        if re.search(rf"^[^:\n]+: NOT INSTALLED\. .*is a different skill called {re.escape(pack.name)}\b", out, re.M):
             log(f"  {pack.name}: a different skill called {pack.name} is already there; it was left as it is.")
             return 3
-        if pack is CONSULT and code == 3 and skill_installed(pack):
+        if pack is CONSULT and code == 3 and there:
             log(f"  {pack.name}: installed, but Python 3.9 or newer was not found; it runs on Python")
             return 4
         log(f"  {pack.name}: its installer stopped (exit {code})")
@@ -1246,7 +1276,8 @@ def consult_check_row(record, home: pathlib.Path | None = None, parts: tuple[str
     code, out = sh(["uv", "run", "--no-project", "--quiet", "--python", "3.12", "python",
                     str(d / "scripts" / "consult.py"), "--version"], timeout=120)
     record("consult --version", code, out)
-    if code == 0 and out.strip() == f"consult {CONSULT.version}":
+    # a line of its own: uv may put a warning before it
+    if code == 0 and f"consult {CONSULT.version}" in [line.strip() for line in out.splitlines()]:
         return "OK", f"version {CONSULT.version} starts; it asks another AI model only when you ask for a second opinion"
     return "FAIL", "it did not start; see log"
 
@@ -1274,10 +1305,14 @@ def af_check_row(out_dir: pathlib.Path, record, home: pathlib.Path | None = None
             os.environ["ARTICLE_REPOSITORY"] = saved
     record(f"article-finder {AF_TEST_DOI}", code, out)
     status = ""
-    try:
-        status = json.loads(out[out.index("{"):out.rindex("}") + 1]).get("status", "")
-    except (ValueError, AttributeError):
-        pass
+    for at in [i for i, ch in enumerate(out) if ch == "{"]:   # the answer, also with braces in the log lines around it
+        try:
+            doc, _end = json.JSONDecoder().raw_decode(out, at)
+        except ValueError:
+            continue
+        if isinstance(doc, dict) and isinstance(doc.get("status"), str):
+            status = doc["status"]
+            break
     if code == 0 and status in ("found", "found_unverified"):
         return "OK", "found an open-access test article" + (" (not verified)" if status == "found_unverified" else "")
     if code == 2 and "no email address configured" in out.lower():
@@ -1446,12 +1481,17 @@ def test_keys(course: pathlib.Path, t: "Table", record) -> list[dict]:
             continue
         # the next free model when one does not answer: on OpenCode 2 the "<id>-free" providers list the course
         # settings as written, so a withdrawn or busy first choice made a good key look broken (d-ea7e4c)
+        silent = asked = 0
         for model in tries:
+            asked += 1
             code, out = sh(oc(["run"], ["-m", model, PONG_PROMPT]), cwd=course, timeout=180)
             record(f"key {pid} {model}", code, out)
             why = None if answered_pong(out) else key_refused(out, pid, name)
             if answered_pong(out) or why:
                 break   # an answer, or a refusal about the key or the network: another model cannot help
+            silent += code == 124
+            if silent == 2:
+                break   # two models of one service said nothing for 3 minutes each: the service is down, not a model
         # optional keys never turn the setup red: a key that does not answer is a warning (class 2026-11-09)
         if answered_pong(out):
             t.add("OK", f"Key: {name}", f"answered ({model})")
@@ -1459,7 +1499,7 @@ def test_keys(course: pathlib.Path, t: "Table", record) -> list[dict]:
             backups.append({"providerID": prov, "modelID": mid, "name": f"{name}: {mid}", "free": True})
         else:
             t.add("WARN", f"Key: {name}", why or (f"saved but did not answer (the service may be busy; "
-                                                 f"{len(tries)} free model(s) tried); see the log"))
+                                                 f"{asked} free model(s) tried); see the log"))
 
     own_listed = None
     for m, label in OWN_LIMIT_FREE.items():
@@ -1617,6 +1657,11 @@ def upgrade_opencode(record=None) -> str:
         return f"now {a}"
     last = (ANSI.sub("", out).strip().splitlines() or ["no output"])[-1][:120]
     return f"still {b or 'unknown'} ({last})"
+
+
+def shares_free_count(model: str | None) -> bool:
+    """One of OpenCode's free models that share one daily count (None = OpenCode's own default)."""
+    return model is None or (model.startswith("opencode/") and model not in OWN_LIMIT_FREE)
 
 
 def ai_hint(out: str, limited: bool) -> str:
@@ -1784,7 +1829,10 @@ def check(course: pathlib.Path, skip_ai: bool, log_file: pathlib.Path, parts: tu
             chosen = json.loads((course / "opencode.json").read_text(encoding="utf-8")).get("model")
         except (OSError, ValueError, AttributeError):
             chosen = None
-        tries = ([m for m in [chosen] if m in free] + [m for m in free_model_candidates(free) if m != chosen] or [None])[:2]
+        cands = free_model_candidates(free)
+        # the backups with a daily count of their own come last: they can answer when the shared count is used up
+        own = [m for m in cands if m in OWN_LIMIT_FREE and m != chosen]
+        tries = ([m for m in [chosen] if m in free] + [m for m in cands if m != chosen and m not in own] or [None])[:2]
         tries.append(tries[0])          # a third try with the first model, after a pause (free models are often briefly busy)
         # a free key the student saved is the way round "Free usage limit reached" (one per provider, after the free models)
         for pid, _name, _url, hints in PROVIDERS:
@@ -1794,9 +1842,10 @@ def check(course: pathlib.Path, skip_ai: bool, log_file: pathlib.Path, parts: tu
                 m = pick(written_models(course, catalog_id(pid)) or list_models(catalog_id(pid), course), hints)
                 if m:
                     tries.append(m)
+        tries += own
         done, out, limited, ran, upgrade = None, "", False, 0, None
         for attempt, model in enumerate(tries, 1):
-            if limited and (model is None or model.startswith("opencode/")):
+            if limited and shares_free_count(model):
                 continue                # the free models already refused this computer; only saved keys are worth trying
             if attempt == 3 and not limited:
                 print("  (the free AI models were busy; trying once more in 30 seconds)", flush=True)
@@ -1810,7 +1859,7 @@ def check(course: pathlib.Path, skip_ai: bool, log_file: pathlib.Path, parts: tu
             code, out = sh(cmd, cwd=course, timeout=420, stop_on=(FREE_LIMIT,))
             ran += 1
             record(f"opencode run attempt {attempt} ({model})", code, out)
-            if FREE_LIMIT in out.lower() and (model is None or model.startswith("opencode/")):
+            if FREE_LIMIT in out.lower() and shares_free_count(model):
                 limited = True
             if extract.is_file() and extract.stat().st_size > 0:
                 done = (attempt, model)
@@ -1924,7 +1973,11 @@ def main() -> int:
                     help="the optional parts this computer has, separated by spaces or commas "
                          "(default: all but vscode)")
     a = ap.parse_args()
-    parts = tuple(x for x in a.parts.replace(",", " ").split() if x in PARTS + EXTRA_PARTS)
+    words = a.parts.replace(",", " ").split()
+    parts = tuple(x for x in words if x in PARTS + EXTRA_PARTS)
+    unknown = [x for x in words if x not in parts and x != "none"]
+    if unknown:
+        print(f"  not a part of this setup, left out of the check: {' '.join(unknown)}", file=sys.stderr, flush=True)
     if a.command == "free-model":
         # only the winner's id on stdout (scripts read it); notes go to stderr
         won, _listed = free_model(log=lambda m: print(m, file=sys.stderr, flush=True))

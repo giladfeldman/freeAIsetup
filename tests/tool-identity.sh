@@ -52,7 +52,7 @@ for t in node gh codex vercel neonctl railway claude vibe; do
     'case "$out" in *"already installed"*|*"npm install"*|*"uv tool install"*|*"download"*) echo "  said: $out"; false ;; *"WARN "*"not "*) true ;; *) echo "  said: $out"; false ;; esac'
 done
 # Mistral Vibe 2.x puts its Python and folder before its name (read 2026-12-23); a word that only ends in "vibe" is not it
-for c in "yes|/home/a/.local/share/uv/tools/mistral-vibe/bin/python /home/a/.local/bin/vibe 2.24.0" "yes|vibe.exe 2.24.0" "no|goodvibe 1.0.0" "no|vibe player 1.0.0" "no|vibe 3.2.7 or later is needed"; do
+for c in "yes|/home/a/.local/share/uv/tools/mistral-vibe/bin/python /home/a/.local/bin/vibe 2.24.0" "yes|vibe.exe 2.24.0" "no|goodvibe 1.0.0" "no|vibe player 1.0.0" "no|my vibe 1.2.3" "no|vibe 3.2.7 or later is needed"; do
   mkdir -p "$W/bin-v"; printf '#!/bin/sh\necho "%s"\n' "${c#*|}" > "$W/bin-v/vibe"; chmod +x "$W/bin-v/vibe"
   out="$( PATH="$W/bin-v:/usr/bin:/bin"; LOG_FILE="$W/log.txt"; . "$W/lifted.sh" 2>/dev/null; is_tool vibe && echo yes || echo no )"
   check "vibe answering '${c#*|}': ${c%%|*}" '[ "$out" = "${c%%|*}" ]'
@@ -94,7 +94,7 @@ extras() { # $1 = commands whose install works, $2 = folders there before, $3 = 
   [ "${4:-}" != receipt ] || : > "$W/uvt/mistral-vibe/uv-receipt.toml"
   ( HOME="$W/eh"; unset XDG_CONFIG_HOME; PLATFORM=mac; WEB_PKGS="a:vercel b:neonctl c:railway"; CODEX_PKG=d:codex; CLAUDE_PKG=e:claude; THERE=" "; WORKS=" $1 "
     VIBE_PKG=x; VIBE_CUTOFF=x; DRY_RUN=0; LOG_FILE="$W/log.txt"; STATE_DIR="$W/est"
-    step() { :; }; skip() { :; }; say() { :; }; ok() { :; }; fail() { :; }; add_path() { :; }; install_gh() { :; }; part_name() { :; }; is_tool() { have "$1"; }
+    step() { :; }; skip() { :; }; say() { :; }; ok() { :; }; fail() { :; }; add_path() { :; }; install_gh() { :; }; part_name() { :; }; is_tool() { have "$1" && [ "$1" != "${PARTIAL:-}" ]; }
     warn() { echo "WARN $2"; }; has_part() { case " $PARTS_T " in *" $1 "*) return 0 ;; esac; return 1; }; PARTS_T="$3"
     have() { [ "$1" = uv ] && return 0; case "$THERE" in *" $1 "*) return 0 ;; esac; return 1; }
     npm_tools() { shift 3; local i; for i in "$@"; do case "$WORKS" in *" ${i##*:} "*) THERE="$THERE${i##*:} " ;; esac; done; }
@@ -115,6 +115,21 @@ extra "only vibe installed" vibe "" "$ALL4" "vibe dir .vibe,vibe dir uvt/mistral
 extra "sign-in folders from before are never recorded" "codex claude vibe" "eh/.codex eh/.claude eh/.vibe" "codex claude vibe" "claude file .claude.json,vibe dir uvt/mistral-vibe,vibe file uvb/vibe,vibe file uvb/vibe-acp,vibe file uvb/vibe-app-server"
 extra "the student's own vibe outside PATH: said, not replaced, nothing recorded" vibe "uvt/mistral-vibe" vibe "WARN already installed with uv*" receipt
 extra "vibe after a run that was cut off: the half-made folder is recorded too" vibe "uvt/mistral-vibe" vibe "vibe dir .vibe,vibe dir uvt/mistral-vibe,*"
+PARTIAL=codex; extra "codex: the install left a command that does not answer as codex: its sign-in folder is not recorded" "codex claude" "" "codex claude" "claude dir .claude,claude file .claude.json"; PARTIAL=""
+# Vibe's date limit is dropped only when the limit is what failed (uv's own words, read 2026-12-31), never after a lost connection
+vibe_runs() { # $1 = what uv says when it fails with the date limit: prints how often uv ran
+  rm -rf "$W/vr"; mkdir -p "$W/vr/uvt" "$W/vr/uvb"; : > "$W/vr/log"; : > "$W/vr/n"
+  ( HOME="$W/vr"; DRY_RUN=0; LOG_FILE="$W/vr/log"; STATE_DIR="$W/vr"; VIBE_PKG=x; VIBE_CUTOFF=2026-12-20; SAYS="$1"
+    ok() { :; }; fail() { :; }; warn() { :; }; add_path() { :; }; record_install() { :; }; is_tool() { return 1; }; have() { [ "$1" = uv ]; }
+    uv() { case "$*" in *--bin*) echo "$W/vr/uvb" ;; *) echo "$W/vr/uvt" ;; esac; }
+    run() { echo x >> "$W/vr/n"; case "$*" in *--exclude-newer*) echo "$SAYS" >> "$LOG_FILE"; return 1 ;; esac; return 0; }
+    echo "an older line: missing an upload date" >> "$LOG_FILE"; . "$W/extras.sh"; install_vibe ) >/dev/null 2>&1
+  wc -l < "$W/vr/n" | tr -d ' '
+}
+n="$(vibe_runs "warning: x.whl is missing an upload date, but user provided: 2026-12-20")"
+check "Vibe: a mirror without upload dates: once more without the date limit" '[ "$n" = 2 ]'
+n="$(vibe_runs "error: Failed to fetch: https://pypi.org/simple/x/")"
+check "Vibe: a lost connection: not installed with untested packages" '[ "$n" = 1 ]'
 # the GitHub CLI: its download unpacks with gh in it, or without
 gh_rec() { # $1 = yes | no: is gh in the archive
   rm -rf "$W/gh"; mkdir -p "$W/gh/home"

@@ -103,7 +103,7 @@ try {
   Check 'Install-Vibe after a run that was cut off: the half-made folder is recorded too' ($o -match 'vibe dir mistral-vibe') $o
 
   # 1e. the same for the other optional tools: sign-in and settings recorded after the install, only when it worked
-  function Extras-Records([string]$Works, [string[]]$Before = @()) {   # $Works = the commands whose install works
+  function Extras-Records([string]$Works, [string[]]$Before = @(), [string[]]$Other = @()) {   # $Works = the commands whose install works; $Other = a command of that name that does not answer as the tool
     Make-State; $eh = D 'exh'; New-Item -ItemType Directory -Force -Path (Join-Path $eh 'AppData\Local'), (Join-Path $eh 'AppData\Roaming') | Out-Null
     foreach ($b in $Before) { New-Item -ItemType Directory -Force -Path (Join-Path $eh $b) | Out-Null }
     $tk = $null; $er = $null; $a = [Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'setup-windows.ps1'), [ref]$tk, [ref]$er)
@@ -111,7 +111,7 @@ try {
     $old = $env:USERPROFILE, $env:APPDATA, $env:LOCALAPPDATA
     try { $env:USERPROFILE = $eh; $env:APPDATA = Join-Path $eh 'AppData\Roaming'; $env:LOCALAPPDATA = Join-Path $eh 'AppData\Local'
       & { $there = New-Object System.Collections.ArrayList; $rec = New-Object System.Collections.ArrayList; $WebTools = @(@{ cmd = 'vercel' }, @{ cmd = 'neonctl' }, @{ cmd = 'railway' })
-          function Step { }; function Skip { }; function Say { }; function Install-GhCli { }; function Install-Vibe { }; function Has-Part($p) { $true }; function Have($c) { $there -contains $c }
+          function Step { }; function Skip { }; function Say { }; function Install-GhCli { }; function Install-Vibe { }; function Has-Part($p) { $true }; function Have($c) { $there -contains $c -or $Other -contains $c }; function Is-Tool($c) { $there -contains $c }
           function Install-NpmTools($part, $tools, $min) { foreach ($t in $tools) { if ($Works.Split(' ') -contains $t.cmd) { [void]$there.Add($t.cmd) } } }
           function Record-Install($part, $kind, $target) { [void]$rec.Add("$part $kind $($target.Substring($eh.Length + 1))") }
           . ([scriptblock]::Create($src)); Install-Extras; ($rec | Sort-Object) -join ', ' }
@@ -137,6 +137,7 @@ try {
   $all = @{ vercel = 'web dir AppData\Local\com.vercel.cli, web dir AppData\Roaming\com.vercel.cli'; neonctl = 'web dir .config\neon'; railway = 'web dir .railway'; codex = 'codex dir .codex'; claude = 'claude dir .claude, claude file .claude.json' }
   $o = Extras-Records ''; Check 'optional tools, every install failed: no sign-in folder recorded' ($o -eq '') $o
   foreach ($t in $all.Keys) { $o = Extras-Records $t; Check "optional tools, only $t installed: its sign-in recorded, no other" ($o -eq $all[$t]) $o }
+  $o = Extras-Records 'claude' @() @('codex', 'railway'); Check 'optional tools: a command that does not answer as the tool: its sign-in folder is not recorded' ($o -eq $all['claude']) $o
   $o = Extras-Records 'codex claude' @('.codex', '.claude'); Check 'optional tools: a sign-in folder from before is never recorded' ($o -eq 'claude file .claude.json') $o
 
   # 2. everything, no questions: all recorded things go, the course folder and what was here before stay

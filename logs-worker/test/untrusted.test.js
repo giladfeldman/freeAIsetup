@@ -37,3 +37,10 @@ test("the size limits count bytes, not characters", async () => {
   assert.equal(kept.length, 0);
   assert.equal((await send("\u5b57".repeat(400_000), "upload?platform=mac&version=1&result=ok")).status, 200);
 });
+
+test("the e-mail mask stays fast on a long text without an @, and masks as before", () => {
+  const t0 = Date.now();
+  assert.equal(A.redact("a".repeat(200_000)).length, 200_000);
+  assert.ok(Date.now() - t0 < 1000, `took ${Date.now() - t0} ms`);   // the old pattern took 4 s on a fifth of this
+  assert.equal(A.redact("write to jane.doe+x@uni.example.org, or %a@b.co!"), "write to <e-mail>, or <e-mail>!");
+});

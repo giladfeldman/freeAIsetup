@@ -143,6 +143,10 @@ test("componentStatus (d-c6d7f3): with the OK steps sent, a chosen part is ok on
     const without = normalizeResult(JSON.stringify(RUN({ parts, issues: [], oks: Object.values(oksFor).filter((x) => x !== label) })), "windows").rec;
     assert.equal(componentStatus(without)[part], "not reached", `${part} without an OK step of its own`);
   }
+  // article-finder and consult are kept as chosen parts (d-361e61); their steps count in the course part, so no row of their own
+  const skills = normalizeResult(JSON.stringify(RUN({ parts: "r,articles,consult", issues: [["FAIL", "consult", "x"]], oks: ["R", "article-finder"] })), "windows").rec;
+  assert.deepEqual(skills.parts, ["r", "articles", "consult"]);
+  assert.deepEqual(componentStatus(skills), { core: "not reached", course: "failed", r: "ok" });
   // the names of the OK steps are not kept, only the parts they prove
   const rec = normalizeResult(JSON.stringify(RUN({ issues: [], oks: ["R", "R", "Git", "/Users/someone/x"] })), "windows").rec;
   assert.deepEqual(rec.proven, ["core", "r"]);

@@ -181,3 +181,25 @@ def test_the_student_is_told_at_setup_that_kilo_is_shared_and_may_keep_prompts(c
     cs.test_keys(tmp_path, t, lambda *a: None)
     row = [r for r in t.rows if r[1] == "Last-resort AI backup"]
     assert len(row) == 1 and "shared" in row[0][2] and "keep" in row[0][2]
+
+
+def test_a_service_that_stays_silent_is_not_waited_for_a_third_time(cs, tmp_path, monkeypatch):
+    """Each silent model costs 3 minutes: two of them mean the service is down (outside audit 2026-12-27, N10)."""
+    tried = []
+    monkeypatch.setattr(cs, "sh", lambda cmd, cwd=None, timeout=None: (tried.append(cmd[cmd.index("-m") + 1]), (124, ""))[1])
+    monkeypatch.setattr(cs, "oc", lambda a, b, **k: ["opencode", *a, *b])
+    t = cs.Table()
+    cs.test_keys(tmp_path, t, lambda *a: None)
+    row = [r for r in t.rows if r[1] == "Key: Groq"][0]
+    assert tried == MODELS[:2] and row[0] == "WARN" and "2 free model(s) tried" in row[2]
+
+
+def test_a_backup_named_in_the_course_list_stays_reachable_and_last(cs, monkeypatch):
+    many = [f"opencode/new-{i}-free" for i in range(cs.FREE_MODEL_TRIES + 2)]
+    monkeypatch.setattr(cs, "DEFAULT_MODEL_PREFERENCE", [*many, MUSE])
+    assert cs.free_model_candidates([*many, MUSE, SUBQ]) == many[:cs.FREE_MODEL_TRIES] + [SUBQ, MUSE]
+
+
+def test_only_the_shared_free_models_are_skipped_after_a_limit_refusal(cs):
+    assert cs.shares_free_count(None) and cs.shares_free_count("opencode/mimo-v2.6-flash-free")
+    assert not any(cs.shares_free_count(m) for m in (SUBQ, MUSE, "groq-free/openai/gpt-oss-20b"))

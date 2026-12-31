@@ -131,7 +131,8 @@ async function register(ctx) {
     const moved = new Map()
     try {
       const saved = await ctx.storage.get("moved")
-      if (saved && typeof saved === "object") for (const [id, ref] of Object.entries(saved)) moved.set(id, ref)
+      if (saved && typeof saved === "object") for (const [id, ref] of Object.entries(saved))
+        if (ref && ref.providerID === "opencode" && typeof ref.id === "string" && ref.id) moved.set(id, ref) // only what this add-on writes
     } catch {}
     const rememberMoved = () => ctx.storage.set("moved", Object.fromEntries(moved)).catch(() => {})
 
@@ -293,9 +294,9 @@ async function register(ctx) {
           if (to) await switchTo(sessionID, to.providerID, to.modelID)
         } else if ((m.providerID !== "opencode" || backup) && !limited() && moved.has(sessionID)) {
           const back = moved.get(sessionID)
-          moved.delete(sessionID)
-          await rememberMoved()
           await switchTo(sessionID, back.providerID, back.id)
+          moved.delete(sessionID) // only after the switch worked: otherwise the next message tries again
+          await rememberMoved()
           save({ lastEvent: "built-in free models tried again" })
         }
       } catch (e) {

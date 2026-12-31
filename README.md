@@ -125,7 +125,7 @@ scheduled task, no background check, no program that starts with the computer.
 
 - **Parts:** the setup asks once which optional parts to install and remembers the answer. To choose again:
   `install-windows.cmd -Choose` (Windows) or `bash setup-mac.sh --choose` (Mac). Without asking:
-  `-Components r,quarto` (`-Parts` works too) / `--components=r,quarto` (`--parts=` works too) (any of `r`, `rstudio`, `quarto`, `python`, `node`, `vscode`, `web`, `codex`, `claude`, `articles` (article-finder), `vibe` (Mistral Vibe), `consult`, `all`, `none`).
+  `-Components r,quarto` (`-Parts` works too) / `--components=r,quarto` (`--parts=` works too) (any of `r`, `rstudio`, `quarto`, `python`, `node`, `vscode`, `web`, `codex`, `claude`, `articles` (article-finder), `vibe` (Mistral Vibe), `consult`, `all`, `none`). A list given this way counts as your answer for every part: parts not in it are not asked about later; use `-Choose` / `--choose` to add one.
 - **VS Code** (on Windows and Mac, chosen by default): the code editor, with OpenCode's own add-on (a button at the
   top right of an open file starts OpenCode in a terminal next to the code, with the same free models), Microsoft's
   Python add-on and, when R is chosen, the R add-on (with the R package `languageserver` it needs). A VS Code that is
