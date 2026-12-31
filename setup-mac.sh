@@ -1349,7 +1349,10 @@ setup_course_folder() {
   [ -d "$COURSE_DIR" ] || record_install course dir "$COURSE_DIR"
   run mkdir -p "$COURSE_DIR"
   # copy kit files without overwriting the student's own work; course files that may be updated get a backup
-  local f rel
+  local f rel mine
+  # files the student may have changed (here already, and not one the pack keeps current): theirs, never compared below
+  mine="$( (cd "$KIT_DIR" && find . -type f) | while read -r rel; do rel="${rel#./}"; [ -e "$COURSE_DIR/$rel" ] || continue
+    case "$rel" in AGENTS.md|pyproject.toml|check/*|.opencode/plugins/*) ;; *) echo "$rel" ;; esac; done)"
   ( cd "$KIT_DIR" && find . -type f ) | while read -r rel; do
     rel="${rel#./}"; f="$COURSE_DIR/$rel"
     if [ ! -e "$f" ]; then run mkdir -p "$(dirname "$f")"; run cp "$KIT_DIR/$rel" "$f"
@@ -1357,8 +1360,10 @@ setup_course_folder() {
       cmp -s "$KIT_DIR/$rel" "$f" || { run cp "$f" "$f.bak"; run cp "$KIT_DIR/$rel" "$f"; } ;; esac
     fi
   done
-  # a copy that failed (disk full, a folder that cannot be written) is a failure, never an OK line
-  local gone=""; [ "$DRY_RUN" = 1 ] || gone="$( (cd "$KIT_DIR" && find . -type f) | while read -r rel; do [ -e "$COURSE_DIR/${rel#./}" ] || echo "${rel#./}"; done)"
+  # a copy that failed (disk full, a folder or a file that cannot be written) is a failure, never an OK line: the file
+  # is not there, or it is an old or a cut one
+  local gone=""; [ "$DRY_RUN" = 1 ] || gone="$( (cd "$KIT_DIR" && find . -type f) | while read -r rel; do rel="${rel#./}"
+    [ -e "$COURSE_DIR/$rel" ] && { printf '%s\n' "$mine" | grep -Fxq -- "$rel" || cmp -s "$KIT_DIR/$rel" "$COURSE_DIR/$rel"; } || echo "$rel"; done)"
   if [ -n "$gone" ]; then fail "Course folder" "$(printf '%s\n' "$gone" | wc -l | tr -d ' ') course file(s) could not be copied to $COURSE_DIR (first: $(printf '%s\n' "$gone" | head -1))"
   else ok "Course folder" "$COURSE_DIR"; fi
   is_tool uv || { fail "Python environment" "uv is not installed"; return 1; }

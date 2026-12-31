@@ -290,6 +290,27 @@ def exe(name: str) -> str | None:
 FREE_LIMIT = "free usage limit reached"   # OpenCode's free models refusing this internet address
 
 
+_LIVE: set = set()   # the commands running now, each as the function that stops it with its children
+
+
+def stop_with_us() -> None:
+    """Mac and Linux: a command runs in a group of its own, so the closed Terminal window (SIGHUP) or a stop request
+    (SIGTERM) reaches only this program. Stop the command first, then end as before. A signal the caller switched off
+    (nohup) stays off."""
+    if os.name == "nt":
+        return
+
+    def end(num, _frame) -> None:
+        for stop in list(_LIVE):
+            stop()
+        signal.signal(num, signal.SIG_DFL)
+        os.kill(os.getpid(), num)
+
+    for s in (signal.SIGHUP, signal.SIGTERM):
+        if signal.getsignal(s) == signal.SIG_DFL:
+            signal.signal(s, end)
+
+
 def sh(cmd: list[str], cwd: pathlib.Path | None = None, timeout: int = 120,
        stop_on: tuple[str, ...] = ()) -> tuple[int, str]:
     """Run a command, return (exit code, combined output). Never raises.
@@ -330,6 +351,7 @@ def sh(cmd: list[str], cwd: pathlib.Path | None = None, timeout: int = 120,
 
     reader = threading.Thread(target=read, daemon=True)
     reader.start()
+    _LIVE.add(kill)
     import time
     end = time.monotonic() + timeout
     try:
@@ -338,6 +360,8 @@ def sh(cmd: list[str], cwd: pathlib.Path | None = None, timeout: int = 120,
     except KeyboardInterrupt:   # Ctrl+C no longer reaches a command in its own group by itself
         kill()
         raise
+    finally:
+        _LIVE.discard(kill)
     if p.poll() is not None:
         reader.join(10)
         return p.returncode, "".join(chunks)
@@ -899,10 +923,11 @@ def write_config(course: pathlib.Path, log=print) -> pathlib.Path:
         log("note: OpenCode on this computer is older than 1.19, which refuses the automatic-update setting; it is "
             "switched on after the course update installs OpenCode 2")
     (course / "MCP-TOOLS.txt").write_text(
-        "MCP tools available in this course (all switched OFF).\n"
+        "MCP tools available in this course ("
+        + ("switched OFF unless marked ON" if switched_on else "all switched OFF") + ").\n"
         "To switch one on: open opencode.json, find the tool under \"mcp\", change\n"
         "\"enabled\": false  to  \"enabled\": true, save, and restart OpenCode.\n\n"
-        + "\n".join(f"  {n:<11} {d}" for n, (_c, d) in MCP_SERVERS.items()) + "\n",
+        + "\n".join(f"  {n:<11} {'(ON) ' if n in switched_on else ''}{d}" for n, (_c, d) in MCP_SERVERS.items()) + "\n",
         encoding="utf-8")
     log(f"wrote {target} (default model {default or 'not set'}; optional providers: {', '.join(providers) or 'none'})")
     return target
@@ -1962,6 +1987,7 @@ def check(course: pathlib.Path, skip_ai: bool, log_file: pathlib.Path, parts: tu
 
 
 def main() -> int:
+    stop_with_us()
     ap = argparse.ArgumentParser()
     ap.add_argument("command", choices=["config", "keys", "check", "backups", "free-model", "article-finder", "consult"])
     ap.add_argument("--course", default=None, help="the course folder (all commands but free-model)")

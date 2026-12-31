@@ -89,6 +89,9 @@ def test_mcp_tools_a_student_switched_on_stay_on(cs, tmp_path, monkeypatch):
     d = json.loads(f.read_text(encoding="utf-8"))
     assert [n for n in d["mcp"] if d["mcp"][n]["enabled"]] == [names[0]]
     assert cs.mcp_switched_on(course) == {names[0]}   # what the check's "MCP tools" row says
+    told = (course / "MCP-TOOLS.txt").read_text(encoding="utf-8")
+    assert "all switched OFF" not in told and told.count("(ON)") == 1
+    assert "(ON)" in next(ln for ln in told.splitlines() if ln.split()[:1] == [names[0]])
     assert d["mcp"][names[0]]["command"] == cs.MCP_SERVERS[names[0]][0]   # only the switch is the student's
     f.write_text("{ not json", encoding="utf-8")
     assert not any(v["enabled"] for v in json.loads(cs.write_config(course, log=lambda *_: None).read_text(encoding="utf-8"))["mcp"].values())
@@ -173,3 +176,37 @@ def test_another_page_cannot_press_the_buttons(page, headers, status):
     with pytest.raises(urllib.error.HTTPError) as e:
         urllib.request.urlopen(req, timeout=20)
     assert e.value.code == status
+
+
+def test_a_refused_release_leaves_the_version_alone(release, monkeypatch):
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    mod, root = release
+    key = root.parent / "key.pem"
+    key.write_bytes(rsa.generate_private_key(public_exponent=65537, key_size=2048).private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+    (root / "VERSION").write_text("2026.1.1.1\n")
+    (root / "lib/.env").write_text("x")
+    with pytest.raises(SystemExit):
+        mod.manifest("2026.1.2.1", "n", key=key, out_dir=root / "out")
+    assert (root / "VERSION").read_text() == "2026.1.1.1\n"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows closes every program of a closed window by itself")
+@pytest.mark.parametrize("name", ["SIGHUP", "SIGTERM"])
+def test_a_closed_window_stops_the_running_command(tmp_path, name):
+    import signal, subprocess, sys, time
+    pid = tmp_path / "pid"
+    code = (f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); import course_setup as c; c.stop_with_us(); "
+            f"c.sh(['sh', '-c', 'echo $$ > {pid}; exec sleep 60'])")
+    p = subprocess.Popen([sys.executable, "-c", code])
+    for _ in range(100):
+        if pid.exists() and pid.read_text().strip():
+            break
+        time.sleep(0.1)
+    child = int(pid.read_text())
+    p.send_signal(getattr(signal, name))
+    assert p.wait(10) == -getattr(signal, name)   # ended by the signal, as before
+    time.sleep(0.5)
+    state = subprocess.run(["ps", "-o", "stat=", "-p", str(child)], capture_output=True, text=True).stdout.strip()
+    assert not state or state.startswith("Z")

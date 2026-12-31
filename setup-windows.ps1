@@ -1857,33 +1857,39 @@ function Setup-CourseFolder {
   $kitHashFile = Join-Path $CourseDir '.metascience\kit-hashes.json'
   $kitHashes = @{}
   if (Test-Path -LiteralPath $kitHashFile) { try { (Get-Content -Raw -LiteralPath $kitHashFile | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $kitHashes[$_.Name] = $_.Value } } catch {} }
+  # a copy that failed (disk full, a folder or a file that cannot be written) is a failure, never an OK line: the file
+  # is not there, or it is an old or a cut one
+  $gone = @()
+  $mine = @{}   # files kept as the student changed them
   Get-ChildItem -LiteralPath $KitDir -Recurse -File | ForEach-Object {
     $rel = $_.FullName.Substring($KitDir.Length + 1)
     $dest = Join-Path $CourseDir $rel
     $courseFile = ($rel -eq 'AGENTS.md') -or ($rel -eq 'pyproject.toml') -or $rel.StartsWith('check\') -or $rel.StartsWith('.opencode\plugins\')
-    $newHash = (Get-FileHash -LiteralPath $_.FullName).Hash
-    if (-not (Test-Path -LiteralPath $dest)) {
-      New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
-      Copy-Item -LiteralPath $_.FullName -Destination $dest
-    } else {
-      $have = (Get-FileHash -LiteralPath $dest).Hash
-      if ($have -ne $newHash) {
-        if ($courseFile -or ($kitHashes.ContainsKey($rel) -and $kitHashes[$rel] -eq $have)) {
-          # a course file, or a file the student never changed: replace it (course files keep a .bak)
-          if ($courseFile) { Copy-Item -LiteralPath $dest -Destination "$dest.bak" -Force }
-          Copy-Item -LiteralPath $_.FullName -Destination $dest -Force
-        } else {
-          Copy-Item -LiteralPath $_.FullName -Destination "$dest.new" -Force   # the student changed it: keep theirs
-          Say "  Kept your version of $rel; the new course version is saved next to it as $rel.new"
+    $newHash = (Get-FileHash -LiteralPath $_.FullName).Hash; $from = $_.FullName
+    try {   # a file open in another program, or a full disk, stops this file only; the comparison below tells it
+      if (-not (Test-Path -LiteralPath $dest)) {
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
+        Copy-Item -LiteralPath $from -Destination $dest
+      } else {
+        $have = (Get-FileHash -LiteralPath $dest).Hash
+        if ($have -ne $newHash) {
+          if ($courseFile -or ($kitHashes.ContainsKey($rel) -and $kitHashes[$rel] -eq $have)) {
+            # a course file, or a file the student never changed: replace it (course files keep a .bak)
+            if ($courseFile) { Copy-Item -LiteralPath $dest -Destination "$dest.bak" -Force }
+            Copy-Item -LiteralPath $from -Destination $dest -Force
+          } else {
+            Copy-Item -LiteralPath $from -Destination "$dest.new" -Force   # the student changed it: keep theirs
+            $mine[$rel] = 1
+            Say "  Kept your version of $rel; the new course version is saved next to it as $rel.new"
+          }
         }
       }
-    }
-    $kitHashes[$rel] = $newHash
+    } catch { Log "could not copy ${rel}: $_" }
+    # only a copy that worked is remembered: a file left old would look like the student's own change next time
+    if ($mine.ContainsKey($rel) -or ((Test-Path -LiteralPath $dest) -and (Get-FileHash -LiteralPath $dest).Hash -eq $newHash)) { $kitHashes[$rel] = $newHash } else { $gone += $rel }
   }
   try { New-Item -ItemType Directory -Force -Path (Split-Path -Parent $kitHashFile) | Out-Null
         $kitHashes | ConvertTo-Json | Set-Content -LiteralPath $kitHashFile -Encoding UTF8 } catch {}
-  # a copy that failed (disk full, a folder that cannot be written) is a failure, never an OK line
-  $gone = @(Get-ChildItem -LiteralPath $KitDir -Recurse -File | ForEach-Object { $_.FullName.Substring($KitDir.Length + 1) } | Where-Object { -not (Test-Path -LiteralPath (Join-Path $CourseDir $_)) })
   if ($gone.Count) { Fail 'Course folder' "$($gone.Count) course file(s) could not be copied to $CourseDir (first: $($gone[0]))" } else { Ok 'Course folder' $CourseDir }
   if (-not (Have 'uv')) { Fail 'Python environment' 'uv is not installed'; return }
   if (-not (Has-Part 'python')) { Skip 'Python course packages' }

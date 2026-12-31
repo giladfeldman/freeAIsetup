@@ -45,14 +45,14 @@ class Box(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def run(folder: pathlib.Path, env_extra: dict) -> subprocess.CompletedProcess:
+def run(folder: pathlib.Path, env_extra: dict, answer: str = "n\r\n\r\n") -> subprocess.CompletedProcess:
     env = dict(os.environ, MS_LOG_URL=f"http://127.0.0.1:{PORT}", **env_extra)
     env.pop("MS_NO_COUNT", None)
     env.pop("NoDefaultCurrentDirectoryInExePath", None)
     if (folder / "VERSION").exists():   # the managed-computer case: the stand-in policy answer first on PATH
         env["PATH"] = str(tmp / "standin") + os.pathsep + env.get("PATH", "")
     env.update(env_extra)
-    return subprocess.run(["cmd", "/c", str(folder / "install-windows.cmd")], cwd=folder, env=env, input="n\r\n\r\n",
+    return subprocess.run(["cmd", "/c", str(folder / "install-windows.cmd")], cwd=folder, env=env, input=answer,
                           capture_output=True, text=True, timeout=120)
 
 
@@ -102,6 +102,15 @@ public static class P { public static int Main(string[] a) {
         body = b" ".join(b for _, b in POSTS).decode("utf-8", "replace")
         check(f"managed computer ({label}): nothing sent names this account",
               os.environ.get("USERNAME", "\0") not in body and str(pathlib.Path.home()) not in body, body[:300])
+
+    # the question itself: Enter or a typed yes sends, another answer or a closed input (no keyboard to answer) does not
+    for label, answer, sends in (("Enter", "\r\n\r\n", True), ("yes", "Yes\r\n\r\n", True), ("another word", "later\r\n\r\n", False),
+                                 ("closed input", "", False)):
+        POSTS.clear()
+        r = run(pack, {"MS_NO_COUNT": "1"}, answer)
+        sent = [p for p, _ in POSTS if p.startswith("/upload")]
+        check(f"managed computer, answer {label}: report {'sent' if sends else 'not sent'}",
+              r.returncode == 3 and "Send a short report" in r.stdout and len(sent) == (1 if sends else 0), f"exit {r.returncode} posts {POSTS}")
 
     # 2. started from inside a zip that cannot be found: only the cmd, in a folder with no zip near it
     lone = tmp / "lone"; lone.mkdir()

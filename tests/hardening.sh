@@ -75,6 +75,13 @@ KIT_DIR="$W/kit"; mkdir -p "$KIT_DIR/check"; : > "$KIT_DIR/a.md"; : > "$KIT_DIR/
 is_tool() { return 1; }; eval "$(fn setup_course_folder)"
 COURSE_DIR="$W/course1"; r="$(setup_course_folder)"; check "course folder: copied, OK" 'case "$r" in *"OK Course folder"*) true ;; *) false ;; esac'
 COURSE_DIR="$W/course2"; mkdir "$COURSE_DIR"; chmod 555 "$COURSE_DIR"; r="$(setup_course_folder)"; check "course folder that cannot be written: a failure" 'case "$r" in *"FAIL-ROW Course folder 2 course"*) true ;; *) false ;; esac'
+COURSE_DIR="$W/course3"; mkdir -p "$COURSE_DIR/check"; echo mine > "$COURSE_DIR/a.md"; echo old > "$COURSE_DIR/check/b.py"
+r="$(setup_course_folder)"; check "course folder: the student's own file stays and is no failure" 'case "$r" in *"OK Course folder"*) [ "$(cat "$COURSE_DIR/a.md")" = mine ] && cmp -s "$KIT_DIR/check/b.py" "$COURSE_DIR/check/b.py" ;; *) false ;; esac'
+cp() { case "$2" in *.bak) command cp "$@" ;; *) return 1 ;; esac; }; echo old > "$COURSE_DIR/check/b.py"
+r="$(setup_course_folder)"; check "course file that could not be replaced: a failure that names it" 'case "$r" in *"FAIL-ROW Course folder 1 course"*"check/b.py"*) true ;; *) false ;; esac'
+cp() { printf x > "$2"; }; COURSE_DIR="$W/course4"; echo longer > "$KIT_DIR/a.md"
+r="$(setup_course_folder)"; check "course file copied only in part: a failure" 'case "$r" in *"FAIL-ROW Course folder"*) true ;; *) false ;; esac'
+unset -f cp
 # 7. a run with a warning does not end with "Everything works"
 say() { echo "$*"; }; report_file() { :; }; has_part() { return 1; }; G=""; B=""; N=""; Y=""; R=""; FAILED=0; LOG_FILE=x; eval "$(fn summary)"
 RESULTS="OK|a|b"; r="$(summary)"; check "summary without a warning: everything works" 'case "$r" in *"Everything works"*) true ;; *) false ;; esac'

@@ -91,6 +91,7 @@ def manifest(version: str, notes: str, key: pathlib.Path = KEY, out_dir: pathlib
     if not VERSION_OK.fullmatch(version):
         sys.exit(f"FAIL {version!r} is not a version like 2026.12.22.1")
     priv = serialization.load_pem_private_key(key.read_bytes(), password=None)
+    pack_files()   # a refused release changes nothing: refuse before VERSION is written
     (ROOT / "VERSION").write_text(version + "\n", encoding="ascii", newline="\n")
     files = {f.relative_to(ROOT).as_posix(): hashlib.sha256(f.read_bytes()).hexdigest() for f in pack_files()}
     doc = {"version": version, "published": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),

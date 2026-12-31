@@ -1,7 +1,7 @@
 // Run: npm test   (node --test; no network, no Cloudflare, no SES: KV and the sender are fakes)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseFailures, onFailedReport, sendDigest, environmentOf } from "../src/alerts.js";
+import { parseFailures, onFailedReport, STEP_NAMES, sendDigest, environmentOf } from "../src/alerts.js";
 import * as A from "../src/alerts.js";
 import * as AE from "../src/admin-email.ts";
 const { sessionUrl, sessionPrompt, renderIssueAlert, reviewGroupPrompt, renderDigest } = AE;
@@ -84,7 +84,8 @@ test("every due issue goes in ONE mail; records with the same summary are one en
 
 test("many issues still make one mail (no daily cap of 10), under Gmail's 100 KB", async () => {
   const e = env(); const { sent, send } = mails();
-  for (let i = 0; i < 25; i++) await onFailedReport(e, rep(`k${i}`, { body: `FAIL  Step${"abcdefghijklmnopqrstuvwxy"[i]}              broke` }), at("2026-11-12T10:00:00Z"));
+  const steps = [...STEP_NAMES].slice(0, 25);
+  for (let i = 0; i < 25; i++) await onFailedReport(e, rep(`k${i}`, { body: `FAIL  ${steps[i]}              broke` }), at("2026-11-12T10:00:00Z"));
   await daily(e, "2026-11-13T06:00:00Z", send);
   assert.equal(sent.length, 1);
   assert.match(sent[0].subject, /25 issues today/);

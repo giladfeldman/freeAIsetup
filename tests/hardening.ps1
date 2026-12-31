@@ -79,6 +79,25 @@ try {
       @('task', $UpdateTask), @('uvdata', 'Python and downloads kept by uv'), @('renviron', 'R_LIBS_USER'), @('path', "$h\.local\bin"), @('pathdir', "$h\.local\bin")) {
       Check "accepted: $($c[0]) $($c[1])" (-not (Refusal $c[0] $c[1])) (Refusal $c[0] $c[1]) }
   }
+  # course files: an old file that cannot be replaced is a failure and is not remembered as current; a changed file stays
+  & {
+    . ([scriptblock]::Create($f['Setup-CourseFolder']))
+    function Step($a) {}; function Have($n) { $false }; function Record-Install {}; function Fail($a, $b) { $script:rows += "FAIL-ROW $a $b" }
+    $ErrorActionPreference = 'Continue'   # as in the setup
+    $DryRun = $false; $w = Join-Path ([IO.Path]::GetTempPath()) "ms-course-$([guid]::NewGuid().ToString('N'))"
+    $KitDir = "$w\kit"; $CourseDir = "$w\course"; $lock = $null
+    try {
+      $null = New-Item -ItemType Directory -Force -Path "$KitDir\check", "$CourseDir\check"
+      'new' | Set-Content "$KitDir\check\b.py"; 'new' | Set-Content "$KitDir\a.md"; 'mine' | Set-Content "$CourseDir\a.md"; 'old' | Set-Content "$CourseDir\check\b.py"
+      $lock = [IO.File]::Open("$CourseDir\check\b.py", 'Open', 'Read', 'Read')
+      $script:rows = @(); Setup-CourseFolder 2>$null
+      Check 'course file that cannot be replaced: a failure that names it' ([bool]($script:rows -match 'FAIL-ROW Course folder 1 course.*b\.py')) ($script:rows -join ' / ')
+      Check 'course file that cannot be replaced: not remembered as current' (-not ((Get-Content -Raw "$CourseDir\.metascience\kit-hashes.json") -match 'b\.py'))
+      $lock.Close(); $lock = $null
+      $script:rows = @(); Setup-CourseFolder
+      Check 'course folder: then replaced, and the changed file stays' ([bool]($script:rows -match '^OK Course folder') -and (Get-Content "$CourseDir\check\b.py") -eq 'new' -and (Get-Content "$CourseDir\a.md") -eq 'mine') ($script:rows -join ' / ')
+    } finally { if ($lock) { $lock.Close() }; if ((Split-Path -Leaf $w) -like 'ms-course-*') { Remove-Item -LiteralPath $w -Recurse -Force -ErrorAction SilentlyContinue } }
+  }
 } catch { Check 'the test ran to its end' $false "stopped at: $_ ($($_.InvocationInfo.PositionMessage))"
 } finally { foreach ($n in $saved.Keys) { [Environment]::SetEnvironmentVariable($n, $saved[$n]) } }
 "hardening.ps1: $pass passed, $fail failed"
