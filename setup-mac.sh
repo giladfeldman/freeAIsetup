@@ -1352,7 +1352,7 @@ setup_course_folder() {
   local f rel mine
   # files the student may have changed (here already, and not one the pack keeps current): theirs, never compared below
   mine="$( (cd "$KIT_DIR" && find . -type f) | while read -r rel; do rel="${rel#./}"; [ -e "$COURSE_DIR/$rel" ] || continue
-    case "$rel" in AGENTS.md|pyproject.toml|check/*|.opencode/plugins/*) ;; *) echo "$rel" ;; esac; done)"
+    case "$rel" in (AGENTS.md|pyproject.toml|check/*|.opencode/plugins/*) ;; (*) echo "$rel" ;; esac; done)"
   ( cd "$KIT_DIR" && find . -type f ) | while read -r rel; do
     rel="${rel#./}"; f="$COURSE_DIR/$rel"
     if [ ! -e "$f" ]; then run mkdir -p "$(dirname "$f")"; run cp "$KIT_DIR/$rel" "$f"
