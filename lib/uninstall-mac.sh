@@ -139,6 +139,44 @@ TODO="$(printf '%s\n' "$ITEMS" | while IFS="$TAB" read -r part kind target; do
 # the pack's OpenCode add-on in the course folder, compared now with the pack's own copy (the pack may go below; d-eaab8c)
 ADDON_DIR="${COURSE:-${METASCIENCE_DIR:-$HOME/MetaScience}}"; ADDON="$ADDON_DIR/.opencode/plugins/free-ai-switch.js"; ADDON_SAME=0
 [ -f "$ADDON" ] && cmp -s "$ADDON" "$PACK_DIR/course-kit/.opencode/plugins/free-ai-switch.js" && ADDON_SAME=1
+# A record line is trusted only when it can be one of the setup's own: the file can be damaged or changed, and what it
+# names is deleted, for some kinds with the Mac password. refusal prints why a line is not used, nothing when it is fine.
+refusal() { # $1 = kind, $2 = target
+  local t="$2" p
+  case "$1" in
+    rpkg) case "$t" in [A-Za-z]*) ;; *) echo "not an R package name"; return ;; esac; case "$t" in *[!A-Za-z0-9.]*) echo "not an R package name" ;; esac; return ;;
+    vsext) case "$t" in *[!A-Za-z0-9._-]*|.*|-*|*.) echo "not an add-on name" ;; *?.?*) ;; *) echo "not an add-on name" ;; esac; return ;;
+    brew|cask|apt) case "$t" in [A-Za-z0-9]*) ;; *) echo "not a program name"; return ;; esac; case "$t" in *[!A-Za-z0-9@+._:/-]*) echo "not a program name" ;; esac; return ;;
+    uvdata|homebrew|cron) return ;;
+    dir|file|pack|pkgdir|clt|launchd|path|pathdir|rcfile) ;;
+    *) echo "this uninstaller does not know this kind of entry"; return ;;
+  esac
+  case "$t" in /*) ;; *) echo "not a full path"; return ;; esac
+  case "$t/" in */../*|*/./*) echo "not a plain path"; return ;; esac
+  while [ "$t" != "${t%/}" ]; do t="${t%/}"; done
+  case "$1" in path|pathdir) return ;; esac   # a line of a start-up file, or a folder removed only when it is empty
+  case "$t" in ""|/*/*) ;; *) echo "a folder of the whole computer"; return ;; esac
+  [ -n "$t" ] || { echo "the whole disk"; return; }
+  case "${HOME%/}/" in "$t"/*) echo "it holds your home folder"; return ;; esac
+  for p in Documents Desktop Downloads Pictures Movies Music Public Library "Library/Application Support" Library/LaunchAgents Applications \
+           .config .local .local/bin .local/share .local/state .cache .ssh; do
+    [ "$t" = "${HOME%/}/$p" ] && { echo "your own $p folder"; return; }; done
+  case "$1" in pkgdir|clt) # removed with the Mac password: only what the setup itself installs for the whole Mac
+    [ -n "$FAKE" ] && case "$t" in "${HOME%/}"/*) ;; *) return ;; esac   # tests use scratch folders and never the password
+    case "$t" in /Applications/*/*) echo "not a program the setup installs for the whole Mac" ;; /Applications/*.app|/Applications/quarto) ;;
+      /Library/Frameworks/R.framework|/Library/Developer/CommandLineTools) ;; *) echo "not a program the setup installs for the whole Mac" ;; esac ;;
+  esac
+}
+checked=""; while IFS="$TAB" read -r part kind target; do
+  [ -n "$kind" ] || continue
+  why="$(refusal "$kind" "$target")"
+  if [ -n "$why" ]; then fail "$kind $target" "not removed, $why; the setup's record of what it installed may be damaged. Show this to the teacher"
+  else checked="${checked:+$checked
+}$part$TAB$kind$TAB$target"; fi
+done <<EOF
+$TODO
+EOF
+TODO="$checked"
 DONE=""   # lines of the record that are gone now
 done_item() { DONE="$DONE
 $1$TAB$2$TAB$3"; }

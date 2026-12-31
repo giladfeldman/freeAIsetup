@@ -38,6 +38,7 @@ const PART = {
   "Git": "core", "git": "core", "Git, R": "core", "uv": "core", "opencode": "core", "OpenCode command line": "core",
   "OpenCode desktop app": "core", "OpenCode (older copy)": "core", "OpenCode restarted": "core", "OpenCode settings": "core", "Pack copy": "core",
   "Updates": "core", "Old daily update task": "core", "Old daily update check": "core", "Test stop": "core",
+  "Record of what was installed": "core", "PATH": "core",
   "R": "r", "Rscript": "r", "R on PATH": "r", "R packages": "r", "R package folder": "r", "Pandoc for R": "r", "R step": "r",
   "RStudio": "rstudio", "Quarto": "quarto", "quarto": "quarto", "Report step": "quarto",
   "Python environment": "python", "Python step": "python", "Node.js": "node", "node": "node",

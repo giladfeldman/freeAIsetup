@@ -138,8 +138,11 @@ $want = @{}
 foreach ($p in $manifest.files.PSObject.Properties) { $want[$p.Name] = $p.Value }
 $changed = 0
 try {
+  if ("$($manifest.version)" -notmatch '^\d+(\.\d+){1,3}$') { throw 'the version in the file list is not usable' }
+  # applying an empty list would empty the pack
+  if (-not $want.ContainsKey('setup-windows.ps1')) { throw 'the file list is empty or holds no setup' }
   foreach ($rel in $want.Keys) {
-    if ($rel -match '(^|/)\.\.(/|$)' -or $rel -match '^[/\\]' -or $rel -match ':') { throw "unsafe path in manifest: $rel" }
+    if ($rel -match '(^|/)\.\.(/|$)' -or $rel -match '^[/\\]' -or $rel -match '[:\\]') { throw "unsafe path in manifest: $rel" }
     $dest = Join-Path $stage ($rel -replace '/', '\')
     if ((Test-Path -LiteralPath $dest) -and (Sha256File $dest) -eq $want[$rel]) { continue }
     $b = Get-Bytes (($fileUrl -replace '\{V\}', $manifest.version) -replace '\{P\}', $rel)

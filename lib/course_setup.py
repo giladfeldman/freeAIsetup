@@ -26,6 +26,7 @@ import pathlib
 import platform
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -192,6 +193,8 @@ def free_ai_problems(doc) -> list[str]:
             bad.append(f"provider without a valid id: {pr!r:.60}")
             continue
         pid = pr["id"]
+        if sum(isinstance(x, dict) and x.get("id") == pid for x in provs) > 1:
+            bad.append(f"{pid}: listed twice")
         if re.search(r"anthropic|claude", pid + " " + str(pr.get("hints", "")), re.I):
             bad.append(f"{pid}: Anthropic/Claude is never offered")
         if "card" in str(pr.get("signup", "")).lower():
@@ -301,7 +304,8 @@ def sh(cmd: list[str], cwd: pathlib.Path | None = None, timeout: int = 120,
         env = dict(os.environ, PWD=str(pathlib.Path(cwd).resolve()))
     try:
         p = subprocess.Popen([found, *cmd[1:]], cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                             text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL)
+                             text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
+                             start_new_session=os.name != "nt")   # its own group, so kill() reaches its children
     except OSError as e:
         return 126, str(e)
     # Read output on a thread and go by the command's own exit: a leftover child process (seen with
@@ -319,14 +323,21 @@ def sh(cmd: list[str], cwd: pathlib.Path | None = None, timeout: int = 120,
         if os.name == "nt":
             subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True)
         else:
-            p.kill()
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except OSError:
+                p.kill()
 
     reader = threading.Thread(target=read, daemon=True)
     reader.start()
     import time
     end = time.monotonic() + timeout
-    while p.poll() is None and not hit.is_set() and time.monotonic() < end:
-        time.sleep(0.5)
+    try:
+        while p.poll() is None and not hit.is_set() and time.monotonic() < end:
+            time.sleep(0.5)
+    except KeyboardInterrupt:   # Ctrl+C no longer reaches a command in its own group by itself
+        kill()
+        raise
     if p.poll() is not None:
         reader.join(10)
         return p.returncode, "".join(chunks)
@@ -347,7 +358,8 @@ def oc_major() -> int:
     global _OC_MAJOR, _OC_MINOR
     if _OC_MAJOR is None:
         code, out = sh(["opencode", "--version"], timeout=60)
-        m = re.search(r"(\d+)\.(\d+)", out) if code == 0 else None
+        # the line that is the version, never a number in a warning above it ("glibc 2.39 ...")
+        m = re.search(r"^\s*(?:opencode\s+)?v?(\d+)\.(\d+)\.\d+\S*\s*$", out, re.M | re.I) if code == 0 else None
         _OC_MAJOR, _OC_MINOR = (int(m.group(1)), int(m.group(2))) if m else (2, None)
     return _OC_MAJOR
 
@@ -473,7 +485,8 @@ def catalog_id(pid: str) -> str:
 
 
 def _all_zero(pricing) -> bool:
-    if not isinstance(pricing, dict) or not pricing:
+    # free means both prices are given and nothing costs anything; a list without one of them says nothing
+    if not isinstance(pricing, dict) or not {"prompt", "completion"} <= pricing.keys():
         return False
     try:
         return all(float(v) == 0 for v in pricing.values())
@@ -798,6 +811,16 @@ def previous_free_model(course: pathlib.Path, listed: list[str]) -> str | None:
     return m
 
 
+def mcp_switched_on(course: pathlib.Path) -> set[str]:
+    """The course's MCP tools the student switched on in opencode.json, as MCP-TOOLS.txt says to: a re-run of the setup
+    writes that file again and must not switch them off."""
+    try:
+        mcp = json.loads((course / "opencode.json").read_text(encoding="utf-8-sig"))["mcp"]
+        return {n for n in MCP_SERVERS if isinstance(mcp.get(n), dict) and mcp[n].get("enabled") is True}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return set()
+
+
 def write_config(course: pathlib.Path, log=print) -> pathlib.Path:
     course.mkdir(parents=True, exist_ok=True)
     # the default is a free model that answered just now, not merely one OpenCode lists: a listed model can already be
@@ -812,6 +835,7 @@ def write_config(course: pathlib.Path, log=print) -> pathlib.Path:
             + f" (the check tries again){dead_proxy_note()}")
     elif default != DEFAULT_MODEL_PREFERENCE[0]:
         log(f"note: using {default} (it answered the test; models before it in the course's list did not)")
+    switched_on = mcp_switched_on(course)
     cfg: dict = {"$schema": "https://opencode.ai/config.json"}
     if default:
         # the helper model OpenCode uses for titles and summaries: the same free model, never one picked by itself
@@ -822,7 +846,7 @@ def write_config(course: pathlib.Path, log=print) -> pathlib.Path:
         "permission": {"bash": dict(BASH_RULES)},
         # no "autoupdate": OpenCode updates itself (owner decision 2026-11-29); OpenCode 2 reads that setting only from
         # the student's global settings, see set_global_update
-        "mcp": {name: {"type": "local", "command": cmd, "enabled": False}
+        "mcp": {name: {"type": "local", "command": cmd, "enabled": name in switched_on}
                 for name, (cmd, _desc) in MCP_SERVERS.items()},
     })
     providers = {}
@@ -1856,7 +1880,9 @@ def check(course: pathlib.Path, skip_ai: bool, log_file: pathlib.Path, parts: tu
 
     code, out = sh(oc(["mcp", "list"]), cwd=course, timeout=60)
     record("mcp list", code, out)
-    t.add("OK" if code == 0 else "WARN", "MCP tools", f"{len(MCP_SERVERS)} configured, all switched off" if code == 0 else "could not list")
+    on = sorted(mcp_switched_on(course))
+    t.add("OK" if code == 0 else "WARN", "MCP tools", f"{len(MCP_SERVERS)} configured, "
+          + (f"switched on: {', '.join(on)}" if on else "all switched off") if code == 0 else "could not list")
 
     report = course / "setup-report.txt"
     with open(report, "w", encoding="utf-8") as r:

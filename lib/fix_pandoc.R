@@ -30,7 +30,17 @@ dir <- gsub("\\\\", "/", dirname(found[1]))
 f <- path.expand("~/.Renviron")
 marker <- "# MetaScience setup: R uses Quarto's pandoc (the first pandoc on PATH is broken for this account)"
 old <- if (file.exists(f)) readLines(f, warn = FALSE) else character()
-if (!any(old == marker)) {
-  writeLines(c(old, "", marker, sprintf('PATH="%s%s${PATH}"', dir, .Platform$path.sep)), f)
+line <- sprintf('PATH="%s%s${PATH}"', dir, .Platform$path.sep)
+at <- which(old == marker)
+new <- if (!length(at)) c(old, "", marker, line) else {
+  # the setup's own line is there already, but it did not help (R still finds the broken pandoc): it names a folder
+  # from an earlier Quarto, so it is written again
+  has <- at[1] < length(old) && startsWith(old[at[1] + 1], 'PATH="')
+  c(old[seq_len(at[1])], line, old[seq_along(old) > at[1] + has])
 }
+if (!identical(new, old)) {
+  if (file.exists(f)) file.copy(f, paste0(f, ".metascience-backup"), overwrite = TRUE)
+  writeLines(new, f)
+}
+if (!any(readLines(f, warn = FALSE) == line)) { cat("FAIL could not write ", f, "\n", sep = ""); quit(status = 1) }
 cat("FIXED broken pandoc at ", p, "; R now uses ", found[1], " (line added to ", f, ")\n", sep = "")

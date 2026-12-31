@@ -155,7 +155,7 @@ check "record_install: tab-separated lines, no duplicate, nothing in a dry run" 
 # add_path records 'pathdir' only for a folder made during this run (d-c97c73): the uninstall removes only those
 (
   STATE_DIR="$W/pd"; DRY_RUN=0; PLATFORM=linux; HOME="$W/pdhome"; mkdir -p "$HOME" "$W/pd-old"
-  eval "$(sed -n '/^record_install() {/,/^}/p; /^add_path() {/,/^}/p' setup-mac.sh)"
+  eval "$(sed -n '/^record_install() {/,/^}/p; /^names_dir() {/,/^}/p; /^add_path() {/,/^}/p' setup-mac.sh)"
   RUN_START=$(( $(date +%s) + 3600 )); add_path "$W/pd-old" core     # made "before" this run (start set an hour ahead)
   RUN_START=$(( $(date +%s) - 2 )); mkdir -p "$W/pd-new"; add_path "$W/pd-new" core
 )

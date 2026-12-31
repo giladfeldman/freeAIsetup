@@ -92,8 +92,8 @@
   function Stop-WithReport($step, $why) {
     Send-InstallerResult $step $why
     $a = ''
-    try { $a = Read-Host '  Send a short report to your teacher, so they can see what went wrong? It contains no passwords; your user name is removed. [Y/n]' } catch { $a = 'n' }   # no keyboard to ask on: send nothing
-    if ($a -match '^(n|no)$') { return }
+    try { $a = Read-Host '  Send a short report to your teacher, so they can see what went wrong? It holds what the installer saw; your user name and logins inside addresses are removed. Enter = yes, anything else = no. [Y/n]' } catch { $a = 'n' }   # no keyboard to ask on: send nothing
+    if ($a -notmatch '^\s*(y|yes)?\s*$') { return }   # only Enter or a typed yes sends; anything else (No, nope, a slip) does not
     try {
       $os = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
       $txt = "== installer (install.ps1) ==`nFAIL  $step  $why`n`nWindows: $($os.Caption) build $($os.BuildNumber), $env:PROCESSOR_ARCHITECTURE, PowerShell $($PSVersionTable.PSVersion)`n`n" + ($notes -join "`n")
@@ -129,12 +129,18 @@
     return
   }
 
+  # the version becomes a folder name
+  if ("$($manifest.version)" -notmatch '^\d+(\.\d+){1,3}$' -or -not @($manifest.files.PSObject.Properties).Count) {
+    Write-Host '  The file list is not usable; show this window to the teacher.' -ForegroundColor Red
+    Stop-WithReport 'Installer files' 'the file list has no usable version or no files'
+    return
+  }
   $dir = Join-Path $env:LOCALAPPDATA ("MetaScience\installer\" + $manifest.version)
   try {
     Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
     foreach ($p in $manifest.files.PSObject.Properties) {
       $rel = $p.Name
-      if ($rel -match '(^|/)\.\.(/|$)' -or $rel -match '^[/\\]' -or $rel -match ':') { throw "unsafe path in the file list: $rel" }
+      if ($rel -match '(^|/)\.\.(/|$)' -or $rel -match '^[/\\]' -or $rel -match '[:\\]') { throw "unsafe path in the file list: $rel" }
       $b = Get-Bytes (($fileUrl -replace '\{V\}', $manifest.version) -replace '\{P\}', $rel)
       if ((Sha256Bytes $b) -ne $p.Value) { throw "the file $rel failed its checksum" }
       $dest = Join-Path $dir ($rel -replace '/', '\')

@@ -111,8 +111,9 @@ scheduled task, no background check, no program that starts with the computer.
 - On Windows, a program the setup downloads straight from its maker (VS Code, R, RStudio, Quarto, Git, uv,
   OpenCode) is used only if Windows confirms it is signed by that maker; otherwise the step stops with a
   warning. On a Mac and Linux, OpenCode is used only if its download has the checksum the release was tested
-  with, and uv only if it matches the checksum its source publishes; macOS's own check of each other download is
-  written to the setup log, but does not yet stop the install.
+  with. uv comes from its maker's own install script (or Homebrew), used as it arrives over a secure connection; only
+  the second route, the Python package site, is checked against a published checksum. A download that macOS's own
+  check (Gatekeeper) rejects is not installed; any other answer of that check is only written to the setup log.
 - A Codespace brings its copy of the setup up to date each time it starts (only if nothing in that copy was
   changed in the Codespace), so fixes to its start page reach Codespaces made before a release.
 - To update by hand: `install-windows.cmd -Update` (Windows) or `bash setup-mac.sh --update` (Mac).

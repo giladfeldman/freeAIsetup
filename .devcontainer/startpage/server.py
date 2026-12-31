@@ -349,7 +349,10 @@ class H(BaseHTTPRequestHandler):
         self.send(404, "not found", "text/plain")
 
     def do_POST(self):  # noqa: N802
-        if self.headers.get("Sec-Fetch-Site", "same-origin") not in ("same-origin", "none"):
+        # an older browser (iPads before iOS 16.4) sends no Sec-Fetch-Site, but it does name the page the press came from
+        site, origin = self.headers.get("Sec-Fetch-Site"), self.headers.get("Origin")
+        own = {forwarded(PORT), f"http://{self.headers.get('Host', '')}", f"https://{self.headers.get('Host', '')}"}
+        if site not in ("same-origin", "none", None) or (site is None and origin is not None and origin not in own):
             return self.send(403, "not allowed", "text/plain")   # another web page may not press our buttons
         if self.path == "/restart" and setup_minutes() is not None:
             return self.send(503, DONE.format(title="Still setting up", text=SETTING_UP))

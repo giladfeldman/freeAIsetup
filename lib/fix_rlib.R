@@ -23,6 +23,8 @@ if (!nzchar(root) || grepl("[^ -~]", root)) { cat("FAIL no plain-letter folder w
 new <- paste0(gsub("\\\\", "/", sub("[\\\\/]+$", "", root)), "/R/win-library/%v")
 oldlib <- sub(paste0("/", gsub(".", "\\.", ver, fixed = TRUE), "$"), "/%v", cur)
 dir.create(sub("%v", ver, new, fixed = TRUE), recursive = TRUE, showWarnings = FALSE)
+if (!dir.exists(sub("%v", ver, new, fixed = TRUE))) { cat("FAIL could not make the folder", sub("%v", ver, new, fixed = TRUE), "\n"); quit(status = 1) }
+if (file.exists(f)) file.copy(f, paste0(f, ".metascience-backup"), overwrite = TRUE)
 con <- file(f, open = "w", encoding = "UTF-8")
 writeLines(c(old, "", marker, sprintf('R_LIBS_USER="%s;%s"', new, oldlib)), con)
 close(con)

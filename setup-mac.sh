@@ -151,8 +151,10 @@ skip()  { say "  SKIP  $1  (${2:-not chosen})"; }
 record_install() {
   [ "$DRY_RUN" = 1 ] && return 0; [ -n "${3:-}" ] || return 0
   local line f; line="$(printf '%s\t%s\t%s' "$1" "$2" "$3")"; f="$STATE_DIR/installed.tsv"
-  mkdir -p "$STATE_DIR" 2>/dev/null || return 0
-  grep -qxF "$line" "$f" 2>/dev/null || printf '%s\n' "$line" >> "$f"
+  { mkdir -p "$STATE_DIR" && { grep -qxF "$line" "$f" 2>/dev/null || printf '%s\n' "$line" >> "$f"; }; } 2>/dev/null && return 0
+  # said, never silent: the uninstall removes only what is recorded
+  [ -n "${RECORD_WARNED:-}" ] || warn "Record of what was installed" "could not write $f, so the uninstall will not remove everything (first: $2 $3)"
+  RECORD_WARNED=1; return 0
 }
 record_leftover() { # $1 part, $2 kind, $3 folder, $4 1 when it was there before: a failed unpack or copy can leave its
   # folder, whole or in part; one this run made is recorded so the uninstall removes it (d-20dfad; Windows Record-Leftover)
@@ -209,9 +211,16 @@ SUDO=""; if [ "$(id -u)" != 0 ]; then SUDO="sudo"; fi
 NO_BREW=0; [ "$PLATFORM" = mac ] && [ "$ARCH_ID" = x64 ] && NO_BREW=1
 QUARTO_VERSION="1.8.25"
 
+names_dir() { # $2, a start-up file, has a line (not a comment) with the folder $1 itself, not only a longer name beginning with it
+  D="$1" awk 'BEGIN { d = ENVIRON["D"] } /^[ \t]*#/ { next }
+    { s = $0; while ((i = index(s, d)) > 0) { c = substr(s, i + length(d), 1); if (c == "" || index(":\"\047; \t", c)) { f = 1; exit }; s = substr(s, i + 1) } }
+    END { exit !f }' "$2" 2>/dev/null
+}
 add_path() { # add a directory to PATH now and in the shell start-up files (once); $2 = the part it belongs to
   case ":$PATH:" in *":$1:"*) ;; *) export PATH="$1:$PATH" ;; esac
   [ "$DRY_RUN" = 1 ] && return 0
+  # a name with " $ ` or \ would run as code, or break the line, at every login: used in this window only
+  case "$1" in *[\"\$\`\\]*) warn "PATH" "the folder $1 has a character a start-up file cannot hold; add it to PATH yourself"; return 0 ;; esac
   # Linux (a Codespace) also ~/.bashrc: its terminals are not login shells, so they never read ~/.bash_profile
   local f rc="" bf=""; [ "$PLATFORM" = linux ] && rc="$HOME/.bashrc"
   # a login bash reads only the first of these that exists: a new ~/.bash_profile would hide the student's ~/.profile
@@ -220,7 +229,7 @@ add_path() { # add a directory to PATH now and in the shell start-up files (once
   [ -n "$bf" ] || bf="$HOME/.bash_profile"
   for f in "$HOME/.zprofile" "$bf" $rc; do
     [ -e "$f" ] || record_install core rcfile "$f"   # made by the setup: the uninstall removes it once it holds nothing
-    touch "$f"; grep -qF "$1" "$f" 2>/dev/null || { printf '\nexport PATH="%s:$PATH"  # added by MetaScience setup\n' "$1" >> "$f"; record_install "${2:-core}" path "$1"; }
+    touch "$f"; names_dir "$1" "$f" || { printf '\nexport PATH="%s:$PATH"  # added by MetaScience setup\n' "$1" >> "$f"; record_install "${2:-core}" path "$1"; }
   done
   # made by this run: the uninstall may remove it once empty (a folder the student already had is never removed).
   # Birth time: Linux stat -c %W (0 or "-" where the file system does not keep it: then not recorded); macOS stat -f %B.
@@ -1241,13 +1250,14 @@ install_r_packages() {
   if [ "$PLATFORM" = linux ]; then repo="https://packagemanager.posit.co/cran/__linux__/$(. /etc/os-release; echo "$VERSION_CODENAME")/latest"; fi
   local lib; lib="$(Rscript -e 'cat(strsplit(Sys.getenv("R_LIBS_USER"), ":", fixed=TRUE)[[1]][1])' 2>/dev/null)"   # R_LIBS_USER may name several folders; packages go to the first
   run mkdir -p "$lib"
-  local before pk; before=" $(Rscript -e "cat(rownames(installed.packages(lib.loc='$lib')))" 2>/dev/null) "
+  export MS_RLIB="$lib"   # R reads it itself: a folder name with an apostrophe never becomes part of the R code
+  local before pk; before=" $(Rscript -e "cat(rownames(installed.packages(lib.loc=Sys.getenv('MS_RLIB'))))" 2>/dev/null) "
   # On Linux, Posit's server sends ready-made (binary) packages only if R identifies itself this way
   local ua="options(HTTPUserAgent = sprintf('R/%s R (%s)', getRversion(), paste(getRversion(), R.version[['platform']], R.version[['arch']], R.version[['os']])));"
   # R stops any download after 60 s by default (Windows VM 2026-12-04: ggplot2 and stringi failed so on slow Wi-Fi):
   # 15 minutes per file, and one more round for what still does not load
-  run Rscript -e "$ua options(timeout = max(900, getOption('timeout'))); pk <- strsplit('$pkgs',' ')[[1]]; for (round in 1:2) { miss <- pk[!vapply(pk, function(p) suppressWarnings(suppressMessages(requireNamespace(p, quietly=TRUE))), NA)]; if (length(miss)) install.packages(miss, lib='$lib', repos='$repo', Ncpus=2) }"
-  for pk in $(Rscript -e "cat(rownames(installed.packages(lib.loc='$lib')))" 2>/dev/null); do
+  run Rscript -e "$ua options(timeout = max(900, getOption('timeout'))); pk <- strsplit('$pkgs',' ')[[1]]; for (round in 1:2) { miss <- pk[!vapply(pk, function(p) suppressWarnings(suppressMessages(requireNamespace(p, quietly=TRUE))), NA)]; if (length(miss)) install.packages(miss, lib=Sys.getenv('MS_RLIB'), repos='$repo', Ncpus=2) }"
+  for pk in $(Rscript -e "cat(rownames(installed.packages(lib.loc=Sys.getenv('MS_RLIB'))))" 2>/dev/null); do
     case "$before" in *" $pk "*) ;; *) record_install r rpkg "$pk" ;; esac
   done
   # a package counts as ready only when it loads (its folder can be there while a package it needs is missing)
@@ -1344,7 +1354,10 @@ setup_course_folder() {
       cmp -s "$KIT_DIR/$rel" "$f" || { run cp "$f" "$f.bak"; run cp "$KIT_DIR/$rel" "$f"; } ;; esac
     fi
   done
-  ok "Course folder" "$COURSE_DIR"
+  # a copy that failed (disk full, a folder that cannot be written) is a failure, never an OK line
+  local gone=""; [ "$DRY_RUN" = 1 ] || gone="$( (cd "$KIT_DIR" && find . -type f) | while read -r rel; do [ -e "$COURSE_DIR/${rel#./}" ] || echo "${rel#./}"; done)"
+  if [ -n "$gone" ]; then fail "Course folder" "$(printf '%s\n' "$gone" | wc -l | tr -d ' ') course file(s) could not be copied to $COURSE_DIR (first: $(printf '%s\n' "$gone" | head -1))"
+  else ok "Course folder" "$COURSE_DIR"; fi
   is_tool uv || { fail "Python environment" "uv is not installed"; return 1; }
   if ! has_part python; then skip "Python course packages"
   elif retry uv sync --directory "$COURSE_DIR" --python 3.12; then ok "Python environment" "Python 3.12 + course packages"
@@ -1355,7 +1368,7 @@ setup_course_folder() {
 write_opencode_config() {
   # Project config in the course folder: default free model, optional providers, MCP tools OFF.
   if [ "$DRY_RUN" = 1 ]; then say "  [dry-run] write $COURSE_DIR/opencode.json"; return 0; fi
-  py config >> "$LOG_FILE" 2>&1 && ok "OpenCode settings" "free model as default, 6 MCP tools (off)"     || fail "OpenCode settings" "could not write opencode.json, see $LOG_FILE"
+  py config >> "$LOG_FILE" 2>&1 && ok "OpenCode settings" "free model as default, 6 MCP tools (off until you switch one on)"     || fail "OpenCode settings" "could not write opencode.json, see $LOG_FILE"
 }
 
 py() { # run the shared cross-platform helper with uv's Python
@@ -1432,8 +1445,9 @@ EOF
   printf '{ "$schema": "https://opencode.ai/config.json", "share": "disabled", "permission": { "edit": "allow", "webfetch": "allow", "external_directory": "allow", "bash": { "*": "allow", "rm *": "deny", "*rm -rf*": "deny", "sudo *": "deny", "chmod *": "deny", "chown *": "deny", "dd *": "deny", "mkfs*": "deny", "diskutil *": "deny", "Remove-Item*": "deny", "del *": "deny", "rd *": "deny", "rmdir *": "deny", "format *": "deny", "reg *": "deny", "Set-ExecutionPolicy*": "deny" } }%s%s }\n' \
     "$guard" "${model:+, \"model\": \"$model\"}" > "$help/opencode.json"
   say ""
-  say "  The AI helper starts now. It has read nothing on your computer except the setup log."
-  say "  It runs its fix commands by itself (it is not allowed to delete files or use admin rights) and explains each one."
+  say "  The AI helper starts now. It is given the setup log; it can also read other files of your account when a fix needs them."
+  say "  It runs its fix commands by itself and explains each one. The usual delete and admin commands are blocked,"
+  say "  but that is not a complete protection: stop it if it does something you do not want."
   say "  To stop the helper: type /exit and press Enter (or press Ctrl+C twice)."
   [ "$ASSUME_YES" = 1 ] || { printf '  Press Enter to start '; read -r _ || true; }
   opencode "$help" --prompt "Please read AGENTS.md, SETUP-INFO.txt, setup-report.txt and setup-log.txt in this folder. Then explain in simple words what went wrong in my course setup, and help me fix it step by step." </dev/tty
@@ -1445,7 +1459,9 @@ report_file() { if [ -f "$COURSE_DIR/setup-report.txt" ]; then echo "$COURSE_DIR
 summary() {
   step "9/9  Summary"
   if [ "$DRY_RUN" = 1 ]; then say "${Y}Dry run finished: the lines above show what a real run would do.${N}"
-  elif [ "$FAILED" = 0 ]; then say "${G}${B}All done. Everything works.${N}"
+  elif [ "$FAILED" = 0 ]; then
+    case "$RESULTS" in *"WARN|"*) say "${G}${B}All done.${N} Nothing failed, but some steps gave a warning (see the WARN lines above)." ;;
+      *) say "${G}${B}All done. Everything works.${N}" ;; esac
   else say "${R}${B}Something needs attention (see the FAIL lines above).${N} Run this script again first; it repairs most problems."
        say "If it still fails, show the teacher: $(report_file)"; fi
   say "Full log: $LOG_FILE"
@@ -1571,10 +1587,10 @@ EOF
 }
 offer_help() { # every failing run ends here, however it stopped: a failed check, a stop in steps 1-2, or an unexpected error
   [ "$FAILED" != 0 ] && [ "$DRY_RUN" = 0 ] && [ "$ASSUME_YES" = 0 ] && [ -t 0 ] || return 0
-  printf '\n  Send this setup report to your teacher, so they can see what went wrong?\n  It contains no passwords and no course work; your user name is removed. [Y/n] '
-  read -r a || a="n"; case "$a" in n|N|no) ;; *) upload_log ;; esac
+  printf '\n  Send this setup report to your teacher, so they can see what went wrong?\n  It holds the setup log, no course work; your user name and logins inside addresses are removed.\n  Enter = yes, anything else = no. [Y/n] '
+  read -r a || a="n"; case "$a" in ""|[yY]|[yY][eE][sS]) upload_log ;; esac   # only Enter or a typed yes sends; anything else (No, nope, a slip) does not
   printf '\n  Some steps failed. Start the AI setup helper? It reads the setup log and fixes what it can, explaining each step. [Y/n] '
-  read -r a || a="n"; case "$a" in [nN]*) ;; *) start_doctor ;; esac
+  read -r a || a="n"; case "$a" in ""|[yY]|[yY][eE][sS]) start_doctor ;; esac
 }
 # An unexpected stop (a bash error, a command that kills the script) still ends with the offer: the EXIT trap runs
 # whatever ends the script. Ctrl+C is the student's own choice and only says so.
