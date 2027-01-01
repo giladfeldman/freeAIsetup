@@ -179,6 +179,7 @@ def test_another_page_cannot_press_the_buttons(page, headers, status):
 
 
 def test_a_refused_release_leaves_the_version_alone(release, monkeypatch):
+    pytest.importorskip("cryptography")
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric import rsa
     mod, root = release
