@@ -23,9 +23,18 @@ DEFAULT_SOURCES='https://raw.githubusercontent.com/giladfeldman/freeAIsetup/main
 SOURCES="${MS_UPDATE_SOURCES:-$DEFAULT_SOURCES}"   # (a literal default here would end at the first "}" of {V})
 
 note() { local l; l="$(date '+%Y-%m-%d %H:%M')  $*"; echo "$l" >> "$STATE" 2>/dev/null; [ "$AUTO" = 1 ] || echo "  $*"; }
-get() { # url dest
-  local u="$1"; case "$u" in http*) case "$u" in *\?*) u="$u&t=$(date +%s)" ;; *) u="$u?t=$(date +%s)" ;; esac ;; esac
-  curl -fsSL -m 60 -A "freeAIsetup-updater" -o "$2" "$u"
+get() { # url dest [sha256]: up to 5 tries, as in install.sh (a cut connection stopped the whole update, d-74631c)
+  local u n=1 why
+  while :; do
+    u="$1"; case "$u" in http*) case "$u" in *\?*) u="$u&t=$(date +%s)" ;; *) u="$u?t=$(date +%s)" ;; esac ;; esac
+    if why="$(curl -fsSL --connect-timeout 20 -m 60 -y 30 -Y 1 -A "freeAIsetup-updater" -o "$2" "$u" 2>&1)"; then
+      if [ -z "${3:-}" ] || [ "$(sha "$2")" = "$3" ]; then return 0; fi
+      why="the file does not match its checksum"
+    fi
+    note "download try $n of 5 failed: $1: $why"
+    [ "$n" -ge 5 ] && return 1
+    sleep "$n"; n=$((n+1))
+  done
 }
 sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 vercmp_gt() { # true if $1 > $2 (dotted numbers)
@@ -132,7 +141,7 @@ while read -r rel want; do
   if [ -f "$dest" ] && [ "$(sha "$dest")" = "$want" ]; then continue; fi
   url="${FILEURL//\{V\}/$LATEST}"; url="${url//\{P\}/$rel}"
   mkdir -p "$(dirname "$dest")"
-  if ! get "$url" "$WORK/dl" || [ "$(sha "$WORK/dl")" != "$want" ]; then note "update $LATEST NOT applied: checksum mismatch or download failed for $rel"; exit 1; fi
+  if ! get "$url" "$WORK/dl" "$want"; then note "update $LATEST NOT applied: checksum mismatch or download failed for $rel"; exit 1; fi
   mv "$WORK/dl" "$dest"; CHANGED=$((CHANGED+1))
 done < "$WORK/files.txt"
 (cd "$STAGE" && find . -type f | sed 's#^\./##') | while IFS= read -r f; do awk -v f="$f" '$1 == f { found = 1 } END { exit !found }' "$WORK/files.txt" || rm -f "$STAGE/$f"; done

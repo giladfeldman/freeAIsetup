@@ -34,11 +34,30 @@
     'https://cdn.jsdelivr.net/gh/giladfeldman/freeAIsetup@main/release/manifest.json|https://cdn.jsdelivr.net/gh/giladfeldman/freeAIsetup@v{V}/{P}'
   ) }
 
-  function Get-Bytes($url) {
-    $u = if ($url -match '^https?://') { $url + $(if ($url -match '\?') { '&' } else { '?' }) + 't=' + [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() } else { $url }
-    $wc = New-Object Net.WebClient
-    $wc.Headers['User-Agent'] = 'freeAIsetup-installer'
-    return $wc.DownloadData($u)
+  # Up to 5 tries, waiting a little longer each time: one cut connection stopped the whole setup (d-74631c). A file that
+  # arrives damaged is fetched again too. A connection that goes quiet for 30 seconds counts as cut.
+  function Get-Bytes($url, $sha) {
+    for ($i = 1; ; $i++) {
+      $u = if ($url -match '^https?://') { $url + $(if ($url -match '\?') { '&' } else { '?' }) + 't=' + [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() } else { $url }
+      $res = $null
+      try {
+        $req = [Net.WebRequest]::Create($u)
+        if ($req -is [Net.HttpWebRequest]) { $req.UserAgent = 'freeAIsetup-installer'; $req.Timeout = 30000; $req.ReadWriteTimeout = 30000 }
+        $res = $req.GetResponse()
+        $mem = New-Object IO.MemoryStream
+        $res.GetResponseStream().CopyTo($mem)
+        [byte[]]$data = $mem.ToArray()
+        if ($res.ContentLength -ge 0 -and $data.Length -ne $res.ContentLength) { throw 'the connection closed before the whole file arrived' }
+        if ($sha -and (Sha256Bytes $data) -ne $sha) { throw 'checksum mismatch' }
+        return , $data
+      } catch {
+        $why = $_.Exception.GetBaseException().Message
+        Note "download try $i of 5 failed: $url : $why"
+        if ($i -ge 5) { throw $why }
+        Write-Host "  A download was interrupted; trying again ($i of 4)..." -ForegroundColor Yellow
+        Start-Sleep -Seconds $i
+      } finally { if ($res) { $res.Close() } }
+    }
   }
   function Sha256Bytes([byte[]]$b) { $h = [Security.Cryptography.SHA256]::Create(); return (-join ($h.ComputeHash($b) | ForEach-Object { $_.ToString('x2') })) }
   function Test-Signature([byte[]]$data, [byte[]]$sig) {
@@ -131,13 +150,22 @@
 
   $dir = Join-Path $env:LOCALAPPDATA ("MetaScience\installer\" + $manifest.version)
   try {
-    Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+    # Files that an earlier, interrupted try already downloaded are kept when they pass their check; anything in the
+    # folder that is not in the signed list is removed.
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $listed = @($manifest.files.PSObject.Properties | ForEach-Object { $_.Name })
+    $root = (Get-Item -LiteralPath $dir).FullName
+    foreach ($f in @(Get-ChildItem -LiteralPath $root -Recurse -File -Force)) {
+      if ($listed -notcontains ($f.FullName.Substring($root.Length + 1) -replace '\\', '/')) { Remove-Item -LiteralPath $f.FullName -Force }
+    }
     foreach ($p in $manifest.files.PSObject.Properties) {
       $rel = $p.Name
       if ($rel -match '(^|/)\.\.(/|$)' -or $rel -match '^[/\\]' -or $rel -match ':') { throw "unsafe path in the file list: $rel" }
-      $b = Get-Bytes (($fileUrl -replace '\{V\}', $manifest.version) -replace '\{P\}', $rel)
-      if ((Sha256Bytes $b) -ne $p.Value) { throw "the file $rel failed its checksum" }
       $dest = Join-Path $dir ($rel -replace '/', '\')
+      if ((Test-Path -LiteralPath $dest -PathType Leaf) -and (Sha256Bytes ([IO.File]::ReadAllBytes($dest))) -eq $p.Value) { continue }
+      try { $b = Get-Bytes (($fileUrl -replace '\{V\}', $manifest.version) -replace '\{P\}', $rel) $p.Value }
+      catch { throw "$rel : $($_.Exception.Message)" }
+      if (Test-Path -LiteralPath $dest -PathType Container) { Remove-Item -LiteralPath $dest -Recurse -Force }   # a folder where a file belongs
       New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
       [IO.File]::WriteAllBytes($dest, $b)
     }

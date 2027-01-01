@@ -11,7 +11,7 @@ pass=0; fail=0
 check() { if eval "$2"; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL $1"; fi; }
 W="$(mktemp -d)"; trap 'rm -rf "$W"; [ -n "${SRV:-}" ] && kill "$SRV" 2>/dev/null' EXIT
 lift() { sed -n "/^$1() {/,/^}/p" "$ROOT/setup-mac.sh"; }
-{ lift setup_proxy; sed -n '/^port_open() {/,/fi; }/p' "$ROOT/setup-mac.sh"; lift pkg_manager; } > "$W/f.sh"
+{ lift setup_proxy; sed -n '/^port_open() {/,/fi; }/p' "$ROOT/setup-mac.sh"; lift fetch_text; lift pkg_manager; } > "$W/f.sh"
 free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])' 2>/dev/null || python -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
 
 common() { PLATFORM=linux; LOG_FILE="$W/log"; : > "$LOG_FILE"; : > "$W/rows"

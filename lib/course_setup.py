@@ -1105,8 +1105,21 @@ def af_installed(home: pathlib.Path | None = None) -> pathlib.Path | None:
 
 
 def af_download(dest: pathlib.Path, url: str = AF_URL, sha256: str = AF_SHA256,
-                timeout: int = 120) -> tuple[bool, str]:
-    """Download a release file to dest and check its SHA-256. (ok, why-not). A mismatch removes the file."""
+                timeout: int = 120, tries: int = 3) -> tuple[bool, str]:
+    """Download a release file to dest and check its SHA-256, up to `tries` times: a connection cut part-way gives an
+    error or a file that is too short, and both are worth another try (d-74631c). (ok, why-not)."""
+    import time
+    for n in range(1, tries + 1):
+        ok, why = _af_download_once(dest, url, sha256, timeout)
+        if ok or n == tries:
+            return ok, why
+        time.sleep(2 * n)
+    return False, "not tried"
+
+
+def _af_download_once(dest: pathlib.Path, url: str = AF_URL, sha256: str = AF_SHA256,
+                      timeout: int = 120) -> tuple[bool, str]:
+    """One try: download a release file to dest and check its SHA-256. (ok, why-not). A mismatch removes the file."""
     import hashlib
     import urllib.request
     h = hashlib.sha256()

@@ -32,11 +32,29 @@ function Note($t) {
   try { Add-Content -LiteralPath $State -Value $line -Encoding UTF8 } catch {}
   if (-not $Auto) { Write-Host "  $t" }
 }
-function Get-Bytes($url) {
-  $u = if ($url -match '^https?://') { $url + $(if ($url -match '\?') { '&' } else { '?' }) + 't=' + [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() } else { $url }
-  $wc = New-Object Net.WebClient
-  $wc.Headers['User-Agent'] = 'freeAIsetup-updater'
-  return $wc.DownloadData($u)
+# Up to 5 tries, waiting a little longer each time: one cut connection stopped the whole update (d-74631c). A file that
+# arrives damaged is fetched again too. A connection that goes quiet for 30 seconds counts as cut.
+function Get-Bytes($url, $sha) {
+  for ($i = 1; ; $i++) {
+    $u = if ($url -match '^https?://') { $url + $(if ($url -match '\?') { '&' } else { '?' }) + 't=' + [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() } else { $url }
+    $res = $null
+    try {
+      $req = [Net.WebRequest]::Create($u)
+      if ($req -is [Net.HttpWebRequest]) { $req.UserAgent = 'freeAIsetup-updater'; $req.Timeout = 30000; $req.ReadWriteTimeout = 30000 }
+      $res = $req.GetResponse()
+      $mem = New-Object IO.MemoryStream
+      $res.GetResponseStream().CopyTo($mem)
+      [byte[]]$data = $mem.ToArray()
+      if ($res.ContentLength -ge 0 -and $data.Length -ne $res.ContentLength) { throw 'the connection closed before the whole file arrived' }
+      if ($sha -and (Sha256Bytes $data) -ne $sha) { throw 'checksum mismatch' }
+      return , $data
+    } catch {
+      $why = $_.Exception.GetBaseException().Message
+      Note "download try $i of 5 failed: $url : $why"
+      if ($i -ge 5) { throw $why }
+      Start-Sleep -Seconds $i
+    } finally { if ($res) { $res.Close() } }
+  }
 }
 function Sha256Bytes([byte[]]$b) { $h = [Security.Cryptography.SHA256]::Create(); return (-join ($h.ComputeHash($b) | ForEach-Object { $_.ToString('x2') })) }
 function Sha256File($p) { return (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant() }
@@ -142,8 +160,8 @@ try {
     if ($rel -match '(^|/)\.\.(/|$)' -or $rel -match '^[/\\]' -or $rel -match ':') { throw "unsafe path in manifest: $rel" }
     $dest = Join-Path $stage ($rel -replace '/', '\')
     if ((Test-Path -LiteralPath $dest) -and (Sha256File $dest) -eq $want[$rel]) { continue }
-    $b = Get-Bytes (($fileUrl -replace '\{V\}', $manifest.version) -replace '\{P\}', $rel)
-    if ((Sha256Bytes $b) -ne $want[$rel]) { throw "checksum mismatch for $rel" }
+    try { $b = Get-Bytes (($fileUrl -replace '\{V\}', $manifest.version) -replace '\{P\}', $rel) $want[$rel] }
+    catch { throw "$rel : $($_.Exception.Message)" }
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
     [IO.File]::WriteAllBytes($dest, $b); $changed++
   }
