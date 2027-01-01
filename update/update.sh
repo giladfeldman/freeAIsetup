@@ -23,16 +23,16 @@ DEFAULT_SOURCES='https://raw.githubusercontent.com/giladfeldman/freeAIsetup/main
 SOURCES="${MS_UPDATE_SOURCES:-$DEFAULT_SOURCES}"   # (a literal default here would end at the first "}" of {V})
 
 note() { local l; l="$(date '+%Y-%m-%d %H:%M')  $*"; echo "$l" >> "$STATE" 2>/dev/null; [ "$AUTO" = 1 ] || echo "  $*"; }
-get() { # url dest [sha256]: up to 5 tries, as in install.sh (a cut connection stopped the whole update, d-74631c)
-  local u n=1 why
+get() { # url dest [sha256] [tries]: up to 5 tries, as in install.sh (a cut connection stopped the whole update, d-74631c)
+  local u n=1 why most="${4:-5}"
   while :; do
     u="$1"; case "$u" in http*) case "$u" in *\?*) u="$u&t=$(date +%s)" ;; *) u="$u?t=$(date +%s)" ;; esac ;; esac
     if why="$(curl -fsSL --connect-timeout 20 -m 60 -y 30 -Y 1 -A "freeAIsetup-updater" -o "$2" "$u" 2>&1)"; then
       if [ -z "${3:-}" ] || [ "$(sha "$2")" = "$3" ]; then return 0; fi
       why="the file does not match its checksum"
     fi
-    note "download try $n of 5 failed: $1: $why"
-    [ "$n" -ge 5 ] && return 1
+    note "download try $n of $most failed: $1: $why"
+    [ "$n" -ge "$most" ] && return 1
     sleep "$n"; n=$((n+1))
   done
 }
@@ -44,6 +44,7 @@ vercmp_gt() { # true if $1 > $2 (dotted numbers)
 sync_dir() { # copy $1 over $2, removing files that $1 does not have
   mkdir -p "$2"
   (cd "$2" && find . -type f) | while IFS= read -r f; do [ -e "$1/$f" ] || rm -f "$2/$f"; done
+  (cd "$1" && find . -type f) | while IFS= read -r f; do [ -d "$2/$f" ] && rm -rf "${2:?}/${f#./}"; done   # a folder where a file belongs
   (cd "$1" && tar -cf - .) | (cd "$2" && tar -xf -)
 }
 
@@ -101,9 +102,11 @@ CURRENT="$(head -1 "$PACK/VERSION" 2>/dev/null | tr -d '\r ')"; CURRENT="${CURRE
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 MANIFEST=""; FILEURL=""
 IFS=';' read -r -a SRC <<< "$SOURCES"
-for s in "${SRC[@]}"; do
+asked=0   # two tries per source, then round once more with four (as in install.sh)
+for s in "${SRC[@]}" "${SRC[@]}"; do
+  asked=$((asked+1)); tries=2; [ "$asked" -gt "${#SRC[@]}" ] && tries=4
   murl="${s%%|*}"; furl="${s#*|}"
-  if ! get "$murl" "$WORK/manifest.json" || ! get "${murl%manifest.json}manifest.sig" "$WORK/manifest.sig"; then
+  if ! get "$murl" "$WORK/manifest.json" "" "$tries" || ! get "${murl%manifest.json}manifest.sig" "$WORK/manifest.sig" "" "$tries"; then
     note "could not reach ${murl%%/release/*}"; continue
   fi
   openssl base64 -d -A -in "$WORK/manifest.sig" -out "$WORK/sig.bin" 2>/dev/null
@@ -142,7 +145,9 @@ while read -r rel want; do
   url="${FILEURL//\{V\}/$LATEST}"; url="${url//\{P\}/$rel}"
   mkdir -p "$(dirname "$dest")"
   if ! get "$url" "$WORK/dl" "$want"; then note "update $LATEST NOT applied: checksum mismatch or download failed for $rel"; exit 1; fi
-  mv "$WORK/dl" "$dest"; CHANGED=$((CHANGED+1))
+  [ -d "$dest" ] && rm -rf "${dest:?}"   # a folder where a file belongs: mv would put the file inside it
+  mv -f "$WORK/dl" "$dest" || { note "update $LATEST NOT applied: could not save $rel"; exit 1; }
+  CHANGED=$((CHANGED+1))
 done < "$WORK/files.txt"
 (cd "$STAGE" && find . -type f | sed 's#^\./##') | while IFS= read -r f; do awk -v f="$f" '$1 == f { found = 1 } END { exit !found }' "$WORK/files.txt" || rm -f "$STAGE/$f"; done
 chmod +x "$STAGE/setup-mac.sh" "$STAGE/update/update.sh" 2>/dev/null

@@ -40,19 +40,19 @@ fYLUKs+KlwabPzetzAsEq4vOZazV0eyeYWRWuNSATmUNAgMBAAE=
   local DEFAULT='https://raw.githubusercontent.com/giladfeldman/freeAIsetup/main/release/manifest.json|https://raw.githubusercontent.com/giladfeldman/freeAIsetup/v{V}/{P};https://cdn.jsdelivr.net/gh/giladfeldman/freeAIsetup@main/release/manifest.json|https://cdn.jsdelivr.net/gh/giladfeldman/freeAIsetup@v{V}/{P}'
   local SOURCES="${MS_UPDATE_SOURCES:-$DEFAULT}"
   local WORK; WORK="$(mktemp -d)"
-  # get <address> <file> [<sha256>]: up to 5 tries, waiting a little longer each time. curl's own --retry leaves out a
+  # get <address> <file> [<sha256>] [<tries>]: up to 5 tries, waiting a little longer each time. curl's own --retry leaves out a
   # connection cut part-way (curl error 56), which stopped the whole setup (d-74631c); a file that arrives damaged is
   # fetched again too. What went wrong is kept for the report.
-  get() { local u n=1 why
+  get() { local u n=1 why most="${4:-5}"
     while :; do
       u="$1"; case "$u" in http*) case "$u" in *\?*) u="$u&t=$(date +%s)" ;; *) u="$u?t=$(date +%s)" ;; esac ;; esac
       if why="$(curl -fsSL --connect-timeout 20 -m 120 -y 30 -Y 1 -A "freeAIsetup-installer" -o "$2" "$u" 2>&1)"; then
         if [ -z "${3:-}" ] || [ "$(sha "$2")" = "$3" ]; then return 0; fi
         why="the file does not match its checksum"
       fi
-      echo "try $n of 5, $1: $why" >> "$NOTES"
-      [ "$n" -ge 5 ] && return 1
-      echo "  A download was interrupted; trying again ($n of 4)..."; sleep "$n"; n=$((n+1))
+      echo "try $n of $most, $1: $why" >> "$NOTES"
+      [ "$n" -ge "$most" ] && return 1
+      echo "  A download did not finish; trying again ($n of $((most-1)))..."; sleep "$n"; n=$((n+1))
     done; }
   sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
   printf '%s\n' "$PUBKEY" > "$WORK/pub.pem"
@@ -106,9 +106,12 @@ fYLUKs+KlwabPzetzAsEq4vOZazV0eyeYWRWuNSATmUNAgMBAAE=
   echo "  MetaScience course setup: downloading the setup files..."
   local MANIFEST="" FILEURL="" s murl furl
   local IFS_OLD="$IFS"; IFS=';'; local SRC; read -r -a SRC <<< "$SOURCES"; IFS="$IFS_OLD"
-  for s in "${SRC[@]}"; do
+  # two tries per source, then round once more with four: where GitHub is blocked, the second source must come soon
+  local asked=0 tries
+  for s in "${SRC[@]}" "${SRC[@]}"; do
+    asked=$((asked+1)); tries=2; [ "$asked" -gt "${#SRC[@]}" ] && tries=4
     murl="${s%%|*}"; furl="${s#*|}"
-    if ! get "$murl" "$WORK/manifest.json" || ! get "${murl%manifest.json}manifest.sig" "$WORK/manifest.sig"; then
+    if ! get "$murl" "$WORK/manifest.json" "" "$tries" || ! get "${murl%manifest.json}manifest.sig" "$WORK/manifest.sig" "" "$tries"; then
       echo "could not read $murl" >> "$NOTES"; echo "  Could not reach ${murl%%/release/*} ; trying another source."; continue
     fi
     openssl base64 -d -A -in "$WORK/manifest.sig" -out "$WORK/sig.bin" 2>/dev/null

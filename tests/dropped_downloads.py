@@ -70,6 +70,9 @@ class Server:
                     return self.send_error(404)
                 body = f.read_bytes()
                 spoil = outer.seen[path] <= bad and re.search(only, path)
+                if spoil and how == "silent":   # a blocked network: the connection opens and nothing ever comes
+                    time.sleep(120); self.close_connection = True
+                    return
                 if spoil and how == "busy":
                     return self.send_error(503)
                 if spoil and how == "damaged":
@@ -158,8 +161,8 @@ def main() -> int:
         rc, out = run([*powershell, tmp / "install.ps1"], {"MS_UPDATE_SOURCES": s.sources, "LOCALAPPDATA": str(home)})
         return rc, out, home / "MetaScience" / "installer" / "2026.1.2.1"
 
-    def update(kind: str, home: pathlib.Path, s: Server) -> tuple[int, str, pathlib.Path]:
-        pack = home / "MetaScience" / "pack"; shutil.copytree(old_pack, pack)
+    def update(kind: str, home: pathlib.Path, s: Server, old: pathlib.Path = old_pack) -> tuple[int, str, pathlib.Path]:
+        pack = home / "MetaScience" / "pack"; shutil.copytree(old, pack)
         env = {"MS_UPDATE_SOURCES": s.sources, "MS_UPDATE_NO_SETUP": "1", "METASCIENCE_DIR": str(home / "MetaScience")}
         rc, out = run([BASH, (pack / "update/update.sh").as_posix()] if kind == "update.sh" else [*powershell, pack / "update" / "update.ps1"], env)
         return rc, out, pack
@@ -178,6 +181,27 @@ def main() -> int:
         at = s.asked["/v2026.1.2.1/lib/a.txt"]
         gap = at[1] - at[0] if len(at) > 1 else 999
         return f"{kind}: downloads {how} {bad} time(s): goes on and finishes", ran and whole(d) and (how != "stall" or 25 < gap < 75), f"exit {rc}, next try after {gap:.0f} s\n{out}"
+
+    def blocked(kind: str):
+        bad, good = Server(srv, "silent", 99), Server(srv, "cut", 0)
+        both = Server(srv, "cut", 0); both.sources = bad.sources + ";" + good.sources
+        rc, out, d = (install if kind.startswith("install") else update)(kind, tmp / f"{kind}-blocked", both)
+        m = "/main/release/manifest.json"
+        return [(f"{kind}: a blocked first source: 2 tries, then the second source", bad.seen[m] == 2 and good.seen[m] == 1 and whole(d), f"exit {rc} {dict(bad.seen)} {dict(good.seen)}\n{out}")]
+
+    def folder_update(kind: str):
+        home = tmp / f"{kind}-folder"; old = tmp / f"{kind}-folder-pack"; shutil.copytree(old_pack, old)
+        (old / "lib" / "a.txt").unlink(); (old / "lib" / "a.txt" / "x").mkdir(parents=True); (old / "lib" / "b.txt").write_text("damaged here")
+        s = Server(srv, "cut", 0)
+        rc, out, d = update(kind, home, s, old)
+        return [(f"{kind}: a folder in a file's place and a damaged file are repaired", "updated 2026.1.1.1 -> 2026.1.2.1" in out and whole(d), f"exit {rc}\n{out}")]
+
+    def stays_damaged(kind: str):
+        s = Server(srv, "damaged", 99, "lib/c.txt")
+        rc, out, d = (install if kind.startswith("install") else update)(kind, tmp / f"{kind}-damaged", s)
+        new = (v1 / "lib" / "c.txt").read_bytes(); f = d / "lib" / "c.txt"
+        bad = f.is_file() and f.read_bytes() != (new if kind.startswith("install") else (old_pack / "lib" / "c.txt").read_bytes())
+        return [(f"{kind}: a file that stays damaged: 5 tries, refused, not saved, nothing runs", s.seen["/v2026.1.2.1/lib/c.txt"] == 5 and not bad and "STAND-IN" not in out and "updated 2026" not in out, f"exit {rc} {dict(s.seen)}\n{out}")]
 
     def broken_update(kind: str):
         s = Server(srv, "cut", 99, "lib/c.txt")
@@ -206,6 +230,7 @@ def main() -> int:
     with concurrent.futures.ThreadPoolExecutor(4) as ex:   # mostly waiting, so four at a time
         jobs = [ex.submit(spoiled, kind, how, bad) for kind in kinds for how, bad in (("cut", 0), ("cut", 1), ("cut", 2), ("short", 1), ("damaged", 1), ("busy", 1), ("stall", 1))]
         again = [ex.submit(broken_then_again if kind.startswith("install") else broken_update, kind) for kind in kinds]
+        again += [ex.submit(f, kind) for f in (stays_damaged, blocked) for kind in kinds] + [ex.submit(folder_update, kind) for kind in kinds if kind.startswith("update")]
         for j in jobs:
             check(*j.result())
         for j in again:

@@ -36,7 +36,7 @@
 
   # Up to 5 tries, waiting a little longer each time: one cut connection stopped the whole setup (d-74631c). A file that
   # arrives damaged is fetched again too. A connection that goes quiet for 30 seconds counts as cut.
-  function Get-Bytes($url, $sha) {
+  function Get-Bytes($url, $sha, $tries = 5) {
     for ($i = 1; ; $i++) {
       $u = if ($url -match '^https?://') { $url + $(if ($url -match '\?') { '&' } else { '?' }) + 't=' + [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() } else { $url }
       $res = $null
@@ -52,9 +52,9 @@
         return , $data
       } catch {
         $why = $_.Exception.GetBaseException().Message
-        Note "download try $i of 5 failed: $url : $why"
-        if ($i -ge 5) { throw $why }
-        Write-Host "  A download was interrupted; trying again ($i of 4)..." -ForegroundColor Yellow
+        Note "download try $i of $tries failed: $url : $why"
+        if ($i -ge $tries) { throw $why }
+        Write-Host "  A download did not finish; trying again ($i of $($tries - 1))..." -ForegroundColor Yellow
         Start-Sleep -Seconds $i
       } finally { if ($res) { $res.Close() } }
     }
@@ -131,11 +131,14 @@
   Write-Host ''
   Write-Host '  MetaScience course setup: downloading the setup files...' -ForegroundColor Cyan
   $manifest = $null; $fileUrl = $null
-  foreach ($src in $Sources) {
+  # two tries per source, then round once more with four: where GitHub is blocked, the second source must come soon
+  $asked = 0
+  foreach ($src in @($Sources) + @($Sources)) {
+    $asked++; $most = if ($asked -gt @($Sources).Count) { 4 } else { 2 }
     $mUrl, $fUrl = $src -split '\|'
     try {
-      $mBytes = Get-Bytes $mUrl
-      $sBytes = [Convert]::FromBase64String([Text.Encoding]::ASCII.GetString((Get-Bytes ($mUrl -replace 'manifest\.json$', 'manifest.sig'))).Trim())
+      $mBytes = Get-Bytes $mUrl '' $most
+      $sBytes = [Convert]::FromBase64String([Text.Encoding]::ASCII.GetString((Get-Bytes ($mUrl -replace 'manifest\.json$', 'manifest.sig') '' $most)).Trim())
       if (-not (Test-Signature $mBytes $sBytes)) { Note "signature check failed: $mUrl"; Write-Host "  The files at $mUrl failed the signature check; trying another source." -ForegroundColor Yellow; continue }
       $manifest = [Text.Encoding]::UTF8.GetString($mBytes) | ConvertFrom-Json; $fileUrl = $fUrl; break
     } catch { Note "could not read $mUrl : $($_.Exception.Message)"; Write-Host "  Could not reach $($mUrl -replace '/release/.*$', '') ; trying another source." -ForegroundColor Yellow }

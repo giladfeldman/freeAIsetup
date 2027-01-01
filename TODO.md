@@ -377,3 +377,7 @@ Open work for this project, one line per item: severity, urgency, value, size, t
 ## Mac
 
 - [ ] [LOW · later · val:med · S · sonnet-medium] Installer and updater: a file that GitHub keeps cutting is never asked from the second source (jsDelivr): after the tries on one source, take it from the other, same signed checksum (src: review of the d-74631c fix 2026-12-31, install.sh file loop; same in install.ps1, update.sh, update.ps1) ^d-541aa7
+- [ ] [LOW · later · val:med · S · sonnet-medium] Windows setup: read CRAN's page with the current R version up to 3 times; after one failed try it installs the fixed version R 4.6.2, which CRAN may have moved (src: setup-windows.ps1:1054; second review 2027-01-01) ^d-801597
+- [ ] [LOW · later · val:med · S · sonnet-medium] Mac updater: sync_dir does not check whether tar copied everything, so a full disk can still end in 'updated' (src: update/update.sh sync_dir; second review 2027-01-01) ^d-ced813
+- [ ] [LOW · later · val:low · S · sonnet-medium] Windows installer and updater: give each download an overall time limit; a server that sends a byte every 29 seconds never ends (src: install.ps1 Get-Bytes; second review 2027-01-01) ^d-949bb6
+- [ ] [MED · soon · val:high · S · opus-medium] Mac/Linux setup: large downloads start again from 0 after a cut; resume them (curl -C -) in the eight 'retry curl' calls, keeping each file's check; the Windows twin is d-f0bf83 (src: setup-mac.sh:670,705,762,848,989,1031,1069,1113; 2027-01-01 a very slow connection broke the Linux Quarto download three times) ^d-7f424d
