@@ -40,8 +40,20 @@ fYLUKs+KlwabPzetzAsEq4vOZazV0eyeYWRWuNSATmUNAgMBAAE=
   local DEFAULT='https://raw.githubusercontent.com/giladfeldman/freeAIsetup/main/release/manifest.json|https://raw.githubusercontent.com/giladfeldman/freeAIsetup/v{V}/{P};https://cdn.jsdelivr.net/gh/giladfeldman/freeAIsetup@main/release/manifest.json|https://cdn.jsdelivr.net/gh/giladfeldman/freeAIsetup@v{V}/{P}'
   local SOURCES="${MS_UPDATE_SOURCES:-$DEFAULT}"
   local WORK; WORK="$(mktemp -d)"
-  get() { local u="$1"; case "$u" in http*) case "$u" in *\?*) u="$u&t=$(date +%s)" ;; *) u="$u?t=$(date +%s)" ;; esac ;; esac
-          curl -fsSL -m 120 --retry 3 -A "freeAIsetup-installer" -o "$2" "$u"; }
+  # get <address> <file> [<sha256>] [<tries>]: up to 5 tries, waiting a little longer each time. curl's own --retry leaves out a
+  # connection cut part-way (curl error 56), which stopped the whole setup (d-74631c); a file that arrives damaged is
+  # fetched again too. What went wrong is kept for the report.
+  get() { local u n=1 why most="${4:-5}"
+    while :; do
+      u="$1"; case "$u" in http*) case "$u" in *\?*) u="$u&t=$(date +%s)" ;; *) u="$u?t=$(date +%s)" ;; esac ;; esac
+      if why="$(curl -fsSL --connect-timeout 20 -m 120 -y 30 -Y 1 -A "freeAIsetup-installer" -o "$2" "$u" 2>&1)"; then
+        if [ -z "${3:-}" ] || [ "$(sha "$2")" = "$3" ]; then return 0; fi
+        why="the file does not match its checksum"
+      fi
+      echo "try $n of $most, $1: $why" >> "$NOTES"
+      [ "$n" -ge "$most" ] && return 1
+      echo "  A download did not finish; trying again ($n of $((most-1)))..."; sleep "$n"; n=$((n+1))
+    done; }
   sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
   printf '%s\n' "$PUBKEY" > "$WORK/pub.pem"
   # Everything the installer saw, for the report a student may send when it stops (a stop here used to reach nobody).
@@ -94,9 +106,12 @@ fYLUKs+KlwabPzetzAsEq4vOZazV0eyeYWRWuNSATmUNAgMBAAE=
   echo "  MetaScience course setup: downloading the setup files..."
   local MANIFEST="" FILEURL="" s murl furl
   local IFS_OLD="$IFS"; IFS=';'; local SRC; read -r -a SRC <<< "$SOURCES"; IFS="$IFS_OLD"
-  for s in "${SRC[@]}"; do
+  # two tries per source, then round once more with four: where GitHub is blocked, the second source must come soon
+  local asked=0 tries
+  for s in "${SRC[@]}" "${SRC[@]}"; do
+    asked=$((asked+1)); tries=2; [ "$asked" -gt "${#SRC[@]}" ] && tries=4
     murl="${s%%|*}"; furl="${s#*|}"
-    if ! get "$murl" "$WORK/manifest.json" || ! get "${murl%manifest.json}manifest.sig" "$WORK/manifest.sig"; then
+    if ! get "$murl" "$WORK/manifest.json" "" "$tries" || ! get "${murl%manifest.json}manifest.sig" "$WORK/manifest.sig" "" "$tries"; then
       echo "could not read $murl" >> "$NOTES"; echo "  Could not reach ${murl%%/release/*} ; trying another source."; continue
     fi
     openssl base64 -d -A -in "$WORK/manifest.sig" -out "$WORK/sig.bin" 2>/dev/null
@@ -118,15 +133,25 @@ fYLUKs+KlwabPzetzAsEq4vOZazV0eyeYWRWuNSATmUNAgMBAAE=
   sed -n '/"files": {/,/}/p' "$MANIFEST" | sed -n 's/^ *"\([^"]*\)": *"\([0-9a-f]\{64\}\)",\{0,1\}$/\1 \2/p' > "$WORK/files.txt"
   [ -s "$WORK/files.txt" ] || { echo "  The file list is empty; show this window to the teacher."; stop_report "Installer files" "the file list is empty"; return 1; }
   local DIR="${MS_INSTALL_DIR:-$HOME/.metascience-installer}/$VER"
-  rm -rf "$DIR"; mkdir -p "$DIR"
+  # Files that an earlier, interrupted try already downloaded are kept when they pass their check; anything in the folder
+  # that is not in the signed list is removed.
+  mkdir -p "$DIR"
+  (cd "$DIR" && find . ! -type d | sed 's#^\./##') | while IFS= read -r f; do
+    awk -v f="$f" '$1 == f { found = 1 } END { exit !found }' "$WORK/files.txt" || rm -f "$DIR/$f"; done
   local rel want url
   while read -r rel want; do
     case "$rel" in /*|*..*|*:*) echo "  Unsafe path in the file list: $rel. Show this window to the teacher."; stop_report "Installer files" "unsafe path in the file list: $rel"; return 1 ;; esac
     url="${FILEURL//\{V\}/$VER}"; url="${url//\{P\}/$rel}"
     mkdir -p "$(dirname "$DIR/$rel")"
-    if ! get "$url" "$DIR/$rel" || [ "$(sha "$DIR/$rel")" != "$want" ]; then
+    if [ -f "$DIR/$rel" ] && [ ! -L "$DIR/$rel" ] && [ "$(sha "$DIR/$rel")" = "$want" ]; then continue; fi
+    if ! get "$url" "$WORK/dl" "$want"; then
       echo "  Download stopped at $rel. Paste the line again; if it fails twice, show this window to the teacher."
       stop_report "Installer files" "download or checksum failed at $rel"; return 1
+    fi
+    [ -d "$DIR/$rel" ] && rm -rf "${DIR:?}/$rel"   # a folder where a file belongs: mv would put the file inside it
+    if ! mv -f "$WORK/dl" "$DIR/$rel" 2>> "$NOTES"; then
+      echo "  Could not save $rel in $DIR (is the disk full?). Show this window to the teacher."
+      stop_report "Installer files" "could not save $rel"; return 1
     fi
   done < "$WORK/files.txt"
   rm -rf "$WORK"

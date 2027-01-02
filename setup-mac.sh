@@ -201,6 +201,14 @@ not_tool() { # $1 = command, $2 = name: the name is taken by another program; sa
 retry() { # retry a command up to 3 times (flaky Wi-Fi)
   local n=1; while :; do run "$@" && return 0; [ $n -ge 3 ] && return 1; say "  retrying ($n/3)..."; n=$((n+1)); sleep 5; done
 }
+fetch_text() { # print a small page or script ($1 = address, $2 = seconds per try); up to 3 tries, whole or nothing
+  local n=1 body
+  while :; do
+    if body="$(curl -fsSL --connect-timeout 20 -m "${2:-60}" "$1" 2>>"$LOG_FILE")" && [ -n "$body" ]; then printf '%s\n' "$body"; return 0; fi
+    echo "download try $n of 3 failed: $1" >> "$LOG_FILE"
+    [ $n -ge 3 ] && return 1; sleep $((n*2)); n=$((n+1))
+  done
+}
 
 OS="$(uname -s)"; ARCH="$(uname -m)"
 case "$OS" in Darwin) PLATFORM="mac" ;; Linux) PLATFORM="linux" ;; *) echo "This script is for macOS (or Linux). On Windows use install-windows.cmd."; exit 2 ;; esac
@@ -637,7 +645,7 @@ pkg_manager() {
     # download ran an empty script, so the log said nothing (production 2026-11-30: four runs, "Homebrew: installation
     # failed" within a minute each, nothing in the log)
     local hb_url="https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh" hb
-    if ! hb="$(curl -fsSL -m 120 "$hb_url" 2>>"$LOG_FILE")" || [ -z "$hb" ]; then
+    if ! hb="$(fetch_text "$hb_url" 120)" || [ -z "$hb" ]; then
       fail "Homebrew" "its installer could not be downloaded from raw.githubusercontent.com (this network may block it); try another network, a phone hotspot or a VPN, then run this again"
       return 1
     fi
@@ -681,7 +689,7 @@ cran_r() { # $1 = the old R version, if any. Installs the newest R from CRAN for
     [ "$(sw_vers -productVersion 2>/dev/null | cut -d. -f1)" -ge 14 ] 2>/dev/null && dir=sonoma-arm64   # R 4.6+ for Apple chips needs macOS 14
   else arch=x86_64; dir=big-sur-x86_64; fi
   local rb="$CRAN/bin/macosx/$dir/base"
-  nv="$(curl -fsSL -m 60 "$rb/" 2>>"$LOG_FILE" | grep -oE "R-[0-9]+\.[0-9]+\.[0-9]+-$arch\.pkg" | sed "s/^R-//; s/-$arch\.pkg\$//" | sort -u -t. -k1,1n -k2,2n -k3,3n | tail -1)"
+  nv="$(fetch_text "$rb/" | grep -oE "R-[0-9]+\.[0-9]+\.[0-9]+-$arch\.pkg" | sed "s/^R-//; s/-$arch\.pkg\$//" | sort -u -t. -k1,1n -k2,2n -k3,3n | tail -1)"
   [ -n "$nv" ] || return 1
   if [ -n "$1" ]; then
     for p in $(pkgutil --pkgs 2>/dev/null | grep -E '^org\.[Rr]-project\.([A-Za-z0-9_]+\.)?R\.fw\.pkg$'); do run $SUDO pkgutil --forget "$p" || return 1; done
@@ -701,7 +709,7 @@ node_direct() { # $1 = temp folder. Node.js: the official current 22.x build, un
   elif [ "$DRY_RUN" = 1 ]; then say "  [dry-run] install Node.js"
   else
     local nb="https://nodejs.org/dist/latest-v22.x" sums nf
-    sums="$(curl -fsSL -m 60 "$nb/SHASUMS256.txt" 2>>"$LOG_FILE")"
+    sums="$(fetch_text "$nb/SHASUMS256.txt")"
     nf="$(printf '%s\n' "$sums" | awk -v p="$pat" '$2 ~ ("-" p "\\.tar\\.gz$") {print $2; exit}')"
     if [ -n "$nf" ] && retry curl -fL -m 900 -o "$t/$nf" "$nb/$nf" \
        && [ "$(sha256_of "$t/$nf")" = "$(printf '%s\n' "$sums" | awk -v f="$nf" '$2 == f {print $1}')" ]; then
