@@ -118,7 +118,7 @@ check "installer result (in-process): no names, no proxy password, e-mail addres
 : > "$REC"
 run_tty y "env MS_UPDATE_SOURCES='http://127.0.0.1:$PORT/m/manifest.json|http://127.0.0.1:$PORT/bad/{P}' MS_INSTALL_DIR=/tmp/inst bash install.sh" >/dev/null
 check "installer: a file fails its checksum: report uploaded" '[ "$(uploads)" = 1 ] && last_upload | grep -q "Installer files"'
-check "installer: release version in the address" 'last_upload | grep -q "version=2026\."'
+check "installer: release version in the address" 'v="$(sed -n "s/.*\"version\": *\"\([0-9.]*\)\".*/\1/p" release/manifest.json | head -1)"; [ -n "$v" ] && last_upload | grep -qF "version=$v"'
 
 kill "$BOX" 2>/dev/null
 echo "RESULT pass=$pass fail=$failn"; [ "$failn" = 0 ]

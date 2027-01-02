@@ -197,7 +197,7 @@ try {
   # ---- install.ps1: a stop at the download checks offers the report too
   $env:MS_SETUP_ARGS = ''
   foreach ($case in @(@{ n = 'installer: no source reachable'; src = "http://127.0.0.1:1/release/manifest.json|http://127.0.0.1:1/{P}"; step = 'Installer download'; ver = 'installer' },
-                      @{ n = 'installer: a file fails its checksum'; src = "http://127.0.0.1:$port/m/manifest.json|http://127.0.0.1:$port/bad/{P}"; step = 'Installer files'; ver = '2026.' })) {
+                      @{ n = 'installer: a file fails its checksum'; src = "http://127.0.0.1:$port/m/manifest.json|http://127.0.0.1:$port/bad/{P}"; step = 'Installer files'; ver = "$((Get-Content -LiteralPath (Join-Path $root 'release\manifest.json') -Raw | ConvertFrom-Json).version)" })) {
     $env:MS_UPDATE_SOURCES = $case.src; Clear-Content -LiteralPath $rec
     $in = Join-Path $work 'in.txt'; Set-Content -LiteralPath $in -Value 'y' -Encoding ASCII
     $p = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', "iex ([IO.File]::ReadAllText('$(Join-Path $root 'install.ps1')'))") `
