@@ -199,6 +199,7 @@ Open work for this project, one line per item: severity, urgency, value, size, t
 - [ ] [LOW · later · val:med · M · opus-medium] Docker article-finder test: keep the test files out of the AI's reach (the free model read /src/tests/article-finder.sh and the candidate SKILL.md during the control case; feed the pack in by stdin or a root-only copy) (src: tmp/af-out-cand/oc-control.txt (2026-12-20)) ^d-e198c4
 - [ ] [MED · soon · val:med · S · sonnet-medium] tests/opencode-canary.py: give OpenCode a throw-away home folder for its own basic checks (it reads and watches this computer's real skills folders, as run.sh did before d-6969fa) (src: tests/opencode-canary.py:178; tmp/q6/c5-*.log 2026-12-23) ^d-1bf926
 - [ ] [LOW · later · val:low · S · sonnet-medium] Tests: a temporary folder still in use on Windows fails the run (test_check_rows fixed; decide per file for test_sync_free_ai, test_article_finder, test_check_extract, test_helper_config, test_sample_answer_label, r_timeout: ignore the clean-up error, or keep it where it can reveal a program left running) (src: tests/course-setup/test_check_rows.py:24) ^d-046ed5
+- [ ] [LOW · later · val:low · S · sonnet-medium] tests/ai-step.sh: give it an OpenCode to test, or retire it (linux-full.sh runs the same step) (src: tests/ai-step.sh) ^d-d1066b
 
 ## Windows install
 
