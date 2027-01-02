@@ -1951,7 +1951,10 @@ function Free-Model {
   $models = @((& opencode models --standalone) 2>$null | ForEach-Object { "$_".Trim() })
   $m = $models | Where-Object { $_ -like 'opencode/*-free' -and $skip -notcontains $_.Substring(9) } | Select-Object -First 1
   # OpenCode 2.7.0 refuses the list on a busy computer: then the course's own first choice
-  if (-not $m -and $doc -and @($doc.opencode_free).Count) { $m = 'opencode/' + @($doc.opencode_free)[0] }
+  if (-not $m -and $doc) {
+    $first = @($doc.opencode_free) | Where-Object { $_ -and $skip -notcontains $_ } | Select-Object -First 1
+    if ($first) { $m = "opencode/$first" }
+  }
   return $m
 }
 function Start-Doctor {

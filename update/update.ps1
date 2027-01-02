@@ -99,6 +99,8 @@ function Sync-Folder($from, $to) {
   Get-ChildItem -LiteralPath $from -Recurse -File | ForEach-Object {
     $rel = $_.FullName.Substring($from.Length + 1); $d = Join-Path $to $rel
     if (Test-Path -LiteralPath $d -PathType Container) { Remove-Item -LiteralPath $d -Recurse -Force }   # a folder where a file belongs
+    # a file that is already right is left alone, so one that another program holds open does not stop a restore
+    if ((Test-Path -LiteralPath $d -PathType Leaf) -and (Sha256File $d) -eq (Sha256File $_.FullName)) { return }
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $d) | Out-Null
     Copy-Item -LiteralPath $_.FullName -Destination $d -Force
   }
@@ -183,9 +185,24 @@ try {
   Note "update $latest NOT applied: $($_.Exception.Message)"; exit 1
 }
 # 3. keep the current version for rollback, then copy the new files in
-Remove-Item -LiteralPath $Prev -Recurse -Force -ErrorAction SilentlyContinue
-Sync-Folder $Pack $Prev
-Sync-Folder $stage $Pack
+# The copy for a rollback is made aside and takes the old one's place only when it is complete: a rollback to half a copy
+# would delete the files it lacks.
+$tmpPrev = "$Prev.tmp"
+try {
+  if (Test-Path -LiteralPath $tmpPrev) { Remove-Item -LiteralPath $tmpPrev -Recurse -Force }
+  Sync-Folder $Pack $tmpPrev
+  if (Test-Path -LiteralPath $Prev) { Remove-Item -LiteralPath $Prev -Recurse -Force }
+  Move-Item -LiteralPath $tmpPrev -Destination $Prev
+} catch {
+  Remove-Item -LiteralPath $tmpPrev, $stage -Recurse -Force -ErrorAction SilentlyContinue
+  Note "update $latest NOT applied: the current version could not be kept for a rollback: $($_.Exception.Message)"; exit 1
+}
+try { Sync-Folder $stage $Pack } catch {
+  $why = $_.Exception.Message
+  try { Sync-Folder $Prev $Pack; $back = "version $current was put back" } catch { $back = 'the pack is incomplete now: paste the install line again' }
+  Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+  Note "update $latest NOT applied: some files could not be written in ${Pack}: $why; $back"; exit 1
+}
 Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
 Note "updated $current -> $latest ($changed files)"
 # 4. re-run the setup, in this window, so new tools and course files arrive

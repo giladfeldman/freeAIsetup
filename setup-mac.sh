@@ -1420,7 +1420,8 @@ free_model() { # the free model for the helper: the course helper's pick (lib/co
     tr -d '" \r' | tr -s ',\n' '||' | sed -e 's/^|//' -e 's/|$//' -e 's/[.]/[.]/g')"
   m="$(opencode models --standalone 2>/dev/null | tr -d '\r' | grep -E '^opencode/.*-free$' | grep -vE "^opencode/(glm-5\.3-flash-free${skip:+|$skip})$" | head -1)"
   # OpenCode 2.7.0 refuses the list on a busy computer: then the course's own first choice
-  [ -n "$m" ] || m="$(sed -n 's/.*"opencode_free": *\["\([A-Za-z0-9._-]*\)".*/opencode\/\1/p' "$SCRIPT_DIR/lib/free-ai.json" 2>/dev/null | head -1)"
+  [ -n "$m" ] || m="$(sed -n 's/.*"opencode_free": *\[\([^]]*\)\].*/\1/p' "$SCRIPT_DIR/lib/free-ai.json" 2>/dev/null |
+    tr -d '" \r' | tr ',' '\n' | grep . | sed 's|^|opencode/|' | grep -vE "^opencode/(glm-5\.3-flash-free${skip:+|$skip})$" | head -1)"
   [ -n "$m" ] && echo "$m"
   return 0
 }

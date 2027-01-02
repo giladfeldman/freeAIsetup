@@ -153,7 +153,13 @@ while read -r rel want; do
 done < "$WORK/files.txt"
 (cd "$STAGE" && find . -type f | sed 's#^\./##') | while IFS= read -r f; do awk -v f="$f" '$1 == f { found = 1 } END { exit !found }' "$WORK/files.txt" || rm -f "$STAGE/$f"; done
 chmod +x "$STAGE/setup-mac.sh" "$STAGE/update/update.sh" 2>/dev/null
-rm -rf "$PREV"; sync_dir "$PACK" "$PREV" || { note "update $LATEST NOT applied: the current version could not be kept for a rollback (disk full?)"; exit 1; }
+# The copy for a rollback is made aside and takes the old one's place only when it is complete: a rollback to half a copy
+# would delete the files it lacks.
+rm -rf "$PREV.tmp" 2>/dev/null
+if ! sync_dir "$PACK" "$PREV.tmp" || ! { rm -rf "$PREV"; [ ! -e "$PREV" ]; } || ! mv "$PREV.tmp" "$PREV"; then
+  rm -rf "$PREV.tmp" 2>/dev/null
+  note "update $LATEST NOT applied: the current version could not be kept for a rollback (disk full?)"; exit 1
+fi
 if ! sync_dir "$STAGE" "$PACK"; then
   if sync_dir "$PREV" "$PACK"; then back="version $CURRENT was put back"; else back="the pack is incomplete now: paste the install line again"; fi
   note "update $LATEST NOT applied: some files could not be written in $PACK; $back"; exit 1

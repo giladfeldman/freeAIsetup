@@ -233,6 +233,37 @@ def main() -> int:
               r.returncode != 0 and (pack / "VERSION").read_text().strip() == "2026.1.2.1"
               and "would add the daily background update" in (r.stdout + r.stderr), r.stdout + r.stderr)
 
+    # the copy for a rollback, or the new files, cannot be written (review 2027-01-02): the pack and the older copy stay
+    # whole. A file another program holds open plays the full disk, which only Windows refuses.
+    if os.name == "nt":
+        def files(d):
+            return {p.relative_to(d).as_posix(): p.read_bytes() for p in d.rglob("*") if p.is_file()}
+        v4 = tmp / "v4"; shutil.copytree(v2, v4)
+        (v4 / "lib" / "course_setup.py").write_text((v4 / "lib" / "course_setup.py").read_text(encoding="utf-8") + "# v4\n", encoding="utf-8")
+        publish(v4, srv, "2026.1.4.2", key)
+        pack_before, prev_before = files(pack), files(prev)
+        aside = home / "MetaScience" / "pack-previous.tmp"
+        with open(aside, "w"):
+            r = run_updater(pack, home, sources, shell)
+        check("rollback copy cannot be written: nothing applied, pack and older copy whole",
+              r.returncode != 0 and "could not be kept" in (r.stdout + r.stderr) and files(pack) == pack_before
+              and files(prev) == prev_before, f"exit {r.returncode} " + r.stdout + r.stderr)
+        aside.unlink(missing_ok=True)
+        if not shell:
+            import ctypes
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            k32.CreateFileW.restype = ctypes.c_void_p
+            k32.CloseHandle.argtypes = [ctypes.c_void_p]
+            h = k32.CreateFileW(str(pack / "lib" / "course_setup.py"), 0x80000000, 1, None, 3, 0, None)   # others may only read
+            try:
+                r = run_updater(pack, home, sources, shell)
+            finally:
+                k32.CloseHandle(h)
+            check("a new file cannot be written: the current version is put back whole",
+                  r.returncode != 0 and "was put back" in (r.stdout + r.stderr) and files(pack) == pack_before,
+                  f"exit {r.returncode} " + r.stdout + r.stderr)
+            shutil.rmtree(prev); shutil.copytree(v1, prev)   # the older copy again, for the rollback below
+
     # rollback
     r = run_updater(pack, home, sources, shell, "--rollback" if shell else "-Rollback")
     check("rollback restores v1", (pack / "VERSION").read_text().strip() == "2026.1.1.1"

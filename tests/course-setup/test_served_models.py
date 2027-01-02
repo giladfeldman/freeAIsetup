@@ -136,14 +136,32 @@ LISTS = [("", "opencode/deepseek-v4.1-flash-free"), ("opencode/abc-free", "openc
          ("opencode/glm-5.3-flash-free", "opencode/deepseek-v4.1-flash-free")]   # refused, listed, only a withdrawn one
 
 
+def pack_with(tmp_path, listed):
+    """A pack folder; listed "withdrawn-first" or "no-list": its free-ai.json withdraws the first choice, or is empty."""
+    import json
+    doc = json.loads((ROOT / "lib" / "free-ai.json").read_text(encoding="utf-8"))
+    if listed == "withdrawn-first":
+        doc["opencode_free_withdrawn"].append(doc["opencode_free"][0])
+    if listed == "no-list":
+        doc = {}
+    (tmp_path / "lib").mkdir()
+    (tmp_path / "lib" / "free-ai.json").write_text(
+        "{\n" + ",\n".join(f' "{k}": {json.dumps(v)}' for k, v in doc.items()) + "\n}\n", encoding="utf-8")
+    return tmp_path, "" if listed in ("withdrawn-first", "no-list") else listed
+
+
+LISTS += [("withdrawn-first", "opencode/mimo-v2.6-flash-free"), ("no-list", "")]
+
+
 @pytest.mark.skipif(os.name == "nt", reason="the Mac and Linux script; its Windows twin is tested below")
 @pytest.mark.parametrize("listed,want", LISTS)
 def test_the_helper_without_uv_gets_a_course_model_mac(tmp_path, listed, want):
+    pack, listed = pack_with(tmp_path, listed)
     src = (ROOT / "setup-mac.sh").read_text(encoding="utf-8")
     func = src[src.index("\nfree_model() {"):]
     func = func[:func.index("\n}\n") + 3]
     script = (f"is_tool() {{ return 1; }}\nsay() {{ :; }}\nopencode() {{ echo '{listed}'; return 1; }}\n"
-              f"SCRIPT_DIR='{ROOT}'\nLOG_FILE=/dev/null\n{func}\nfree_model\n")
+              f"SCRIPT_DIR='{pack}'\nLOG_FILE=/dev/null\n{func}\nfree_model\n")
     out = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
     assert out.stdout.strip() == want, out.stderr
 
@@ -151,6 +169,7 @@ def test_the_helper_without_uv_gets_a_course_model_mac(tmp_path, listed, want):
 @pytest.mark.skipif(not shutil.which("powershell.exe") or os.name != "nt", reason="Windows only")
 @pytest.mark.parametrize("listed,want", LISTS)
 def test_the_helper_without_uv_gets_a_course_model_windows(tmp_path, listed, want):
+    pack, listed = pack_with(tmp_path, listed)
     ps = tmp_path / "t.ps1"
     ps.write_text(f"""$ErrorActionPreference = 'Stop'
 $src = Get-Content -LiteralPath '{ROOT / "setup-windows.ps1"}' -Raw -Encoding UTF8
@@ -160,7 +179,7 @@ function Have($x) {{ $false }}
 function Say($x) {{ }}
 function Log($x) {{ }}
 function opencode {{ '{listed}' }}
-$ScriptDir = '{ROOT}'; $CourseDir = '{ROOT}'
+$ScriptDir = '{pack}'; $CourseDir = '{ROOT}'
 Invoke-Expression $f.Extent.Text
 Free-Model
 """, encoding="utf-8-sig")
