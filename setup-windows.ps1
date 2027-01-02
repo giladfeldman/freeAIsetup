@@ -1943,12 +1943,16 @@ function Free-Model {
   # EU and those OpenCode withdrew (both lists in lib\free-ai.json; glm-5.3-flash-free also when the file is missing),
   # each by its whole name (d-11df3c)
   $skip = @('glm-5.3-flash-free')
+  $doc = $null
   try {
     $doc = Get-Content -LiteralPath (Join-Path $ScriptDir 'lib\free-ai.json') -Raw -Encoding UTF8 | ConvertFrom-Json
     $skip += @($doc.opencode_free_eu_unavailable) + @($doc.opencode_free_withdrawn)
   } catch {}
   $models = @((& opencode models --standalone) 2>$null | ForEach-Object { "$_".Trim() })
-  return ($models | Where-Object { $_ -like 'opencode/*-free' -and $skip -notcontains $_.Substring(9) } | Select-Object -First 1)
+  $m = $models | Where-Object { $_ -like 'opencode/*-free' -and $skip -notcontains $_.Substring(9) } | Select-Object -First 1
+  # OpenCode 2.7.0 refuses the list on a busy computer: then the course's own first choice
+  if (-not $m -and $doc -and @($doc.opencode_free).Count) { $m = 'opencode/' + @($doc.opencode_free)[0] }
+  return $m
 }
 function Start-Doctor {
   # When something failed, OpenCode itself (free model) reads the log and guides the student.

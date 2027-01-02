@@ -311,8 +311,21 @@ def stop_with_us() -> None:
             signal.signal(s, end)
 
 
+def tree_stopper(p: subprocess.Popen):
+    """A function that stops a command with its children, not just the parent."""
+    def kill() -> None:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True)
+        else:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except OSError:
+                p.kill()
+    return kill
+
+
 def sh(cmd: list[str], cwd: pathlib.Path | None = None, timeout: int = 120,
-       stop_on: tuple[str, ...] = ()) -> tuple[int, str]:
+       stop_on: tuple[str, ...] = (), more_env: dict[str, str] | None = None) -> tuple[int, str]:
     """Run a command, return (exit code, combined output). Never raises.
     stop_on: lower-case phrases; when an output line contains one, the command is stopped (exit 125)."""
     found = exe(cmd[0])
@@ -323,6 +336,8 @@ def sh(cmd: list[str], cwd: pathlib.Path | None = None, timeout: int = 120,
         # OpenCode takes its project folder from $PWD, not the real working folder; Popen(cwd=...) leaves $PWD
         # pointing where the setup was started (Codemagic Mac 2026-11-09: the AI looked in the kit's own folder).
         env = dict(os.environ, PWD=str(pathlib.Path(cwd).resolve()))
+    if more_env:
+        env = dict(env or os.environ, **more_env)
     try:
         p = subprocess.Popen([found, *cmd[1:]], cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                              text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
@@ -340,15 +355,7 @@ def sh(cmd: list[str], cwd: pathlib.Path | None = None, timeout: int = 120,
             if stop_on and any(s in line.lower() for s in stop_on):
                 hit.set()
 
-    def kill() -> None:  # the whole process tree, not just the parent
-        if os.name == "nt":
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True)
-        else:
-            try:
-                os.killpg(p.pid, signal.SIGKILL)
-            except OSError:
-                p.kill()
-
+    kill = tree_stopper(p)
     reader = threading.Thread(target=read, daemon=True)
     reader.start()
     _LIVE.add(kill)
@@ -405,6 +412,55 @@ def oc(sub: list[str], rest: list[str] = (), logs: bool = False) -> list[str]:
     return ["opencode", *sub, *flags, *rest]
 
 
+def provider_lines(out: str, provider: str) -> list[str]:
+    return [ln.strip() for ln in out.splitlines() if ln.strip().startswith(provider + "/")]
+
+
+SERVED_LIST_SECONDS = 90
+
+
+def served_models(provider: str, cwd: pathlib.Path, seconds: int = SERVED_LIST_SECONDS) -> tuple[int, str]:
+    """The model list from an OpenCode 2 server of our own, asked until it holds the provider: (exit code, output).
+    OpenCode 2.7.0 gives its add-ons 5 seconds and then refuses the list ("No plugins were active in ... after 5s, so
+    the result would be incomplete"): on a busy computer 14 of 14 "models --standalone" calls failed on 2027-01-02,
+    while a server that stays up had the whole list within 4 seconds. The server answers this computer only, with a
+    password of its own, and is stopped before this returns."""
+    import secrets
+    import socket
+    import time
+    found = exe("opencode")
+    if not found:
+        return 127, "opencode not found on PATH"
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    no_proxy = ",".join(x for x in (os.environ.get("NO_PROXY") or os.environ.get("no_proxy") or "", "127.0.0.1") if x)
+    own = {"OPENCODE_PASSWORD": secrets.token_hex(16), "NO_PROXY": no_proxy, "no_proxy": no_proxy}
+    try:
+        p = subprocess.Popen([found, "serve", "--hostname", "127.0.0.1", "--port", str(port)], cwd=cwd,
+                             env=dict(os.environ, PWD=str(pathlib.Path(cwd).resolve()), **own),
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=os.name != "nt")
+    except OSError as e:
+        return 126, str(e)
+    kill = tree_stopper(p)
+    _LIVE.add(kill)
+    code, out = 1, "the OpenCode server ended by itself"
+    end = time.monotonic() + seconds
+    try:
+        while p.poll() is None and time.monotonic() < end:
+            left = max(5, int(end - time.monotonic()))
+            code, out = sh(["opencode", "models", "--server", f"http://127.0.0.1:{port}"], cwd=cwd,
+                           timeout=min(30, left), more_env=own)
+            if code == 0 and provider_lines(out, provider):
+                break
+            time.sleep(1)
+    finally:
+        _LIVE.discard(kill)
+        kill()
+    return code, out
+
+
 def list_models(provider: str, cwd: pathlib.Path, record=None) -> list[str]:
     """The models OpenCode offers for one provider. OpenCode 2's "models <provider>" prints its help instead, so it
     lists every provider and the lines are filtered here; 1.x takes the provider name."""
@@ -414,9 +470,14 @@ def list_models(provider: str, cwd: pathlib.Path, record=None) -> list[str]:
     # (the test_openrouter_whitelist run failed 3 of 3); our own provider gets up to 8 listings, any other 3.
     for _ in range(8 if provider.endswith("-free") else 3):
         code, out = sh(oc(["models"]) if oc_major() >= 2 else ["opencode", "models", provider], cwd=cwd, timeout=120)
-        mine = [ln.strip() for ln in out.splitlines() if ln.strip().startswith(provider + "/")]
+        mine = provider_lines(out, provider)
         if mine or code != 0:
             break
+    if code != 0 and oc_major() >= 2:   # OpenCode 2.7.0 on a busy computer (d-8a2556)
+        if record:
+            record(f"models {provider} (refused; asking an OpenCode server)", code, out)
+        code, out = served_models(provider, cwd)
+        mine = provider_lines(out, provider)
     if record:   # the provider's list goes to the log, so a missing model can be traced (bad key, names not in the list)
         record(f"models {provider}", code, "\n".join(mine) if code == 0 else out)
     return mine if code == 0 else []
@@ -459,7 +520,8 @@ def free_model(log=print, record=None) -> tuple[str | None, list[str]]:
     2026-11-29): only an answer counts."""
     with tempfile.TemporaryDirectory(prefix="ms-free-model-", ignore_cleanup_errors=True) as tmp:
         listed = list_models("opencode", pathlib.Path(tmp), record)
-        for m in free_model_candidates(listed):
+        # no list at all: the course's own preferred models are tried; only an answer counts
+        for m in free_model_candidates(listed) or free_model_candidates(DEFAULT_MODEL_PREFERENCE):
             code, out = sh(oc(["run"], ["-m", m, PONG_PROMPT]), cwd=pathlib.Path(tmp), timeout=FREE_MODEL_TIMEOUT)
             if record:
                 record(f"free model test {m}", code, out)

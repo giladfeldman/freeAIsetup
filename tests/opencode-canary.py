@@ -189,6 +189,19 @@ def preferred() -> list[str]:
 LISTINGS = 3
 
 
+def served(exe: pathlib.Path, work: pathlib.Path) -> str:
+    """The list through the setup's own served_models(), with this version of OpenCode first on PATH."""
+    spec = importlib.util.spec_from_file_location("course_setup_canary", ROOT / "lib" / "course_setup.py")
+    cs = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cs)
+    before = os.environ["PATH"]
+    os.environ["PATH"] = str(exe.parent) + os.pathsep + before
+    try:
+        return cs.served_models("opencode", work)[1]
+    finally:
+        os.environ["PATH"] = before
+
+
 def list_free(exe: pathlib.Path, work: pathlib.Path) -> tuple[list[str], int, int]:
     """OpenCode's free models, from up to LISTINGS listings until every preferred one is seen (d-bcde84: on a busy
     computer a listing can come back without some providers or models, and one short listing read as 'withdrawn').
@@ -197,7 +210,11 @@ def list_free(exe: pathlib.Path, work: pathlib.Path) -> tuple[list[str], int, in
     want = preferred()
     timed = 0
     for n in range(1, LISTINGS + 1):
-        _code, out = run(exe, ["models", "--standalone"], work)
+        code, out = run(exe, ["models", "--standalone"], work)
+        if code != 0 and not slow(out):   # 2.7.0 refuses the list on a busy computer: ask as the setup does (d-8a2556)
+            print(f"      the direct listing was refused ({(out.strip().splitlines() or ['no message'])[-1][:120]}); "
+                  "asking an OpenCode server, as the setup does", flush=True)
+            out = served(exe, work)
         timed += slow(out)
         seen += [l.strip() for l in out.splitlines() if re.fullmatch(r"opencode/\S+-free", l.strip()) and l.strip() not in seen]
         if seen and all(m in seen for m in want):
