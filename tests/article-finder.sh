@@ -8,6 +8,7 @@
 #                  here); without it the email-dependent cases are reported SKIP, never PASS
 # Ends with RESULT pass=N fail=N skip=N; an AI case the free model could not answer (its free limit, a time-out) is
 # INCONCLUSIVE, never PASS.
+[ -e /etc/metascience-test-image ] || { echo "Refused: this test installs and deletes in the home folder. Run it only in the Docker test image (tests/run-tests.ps1)."; exit 2; }
 set -u
 # the address goes into a plain shell variable and out of the environment at once: everything the setup and the AI
 # start inherits the environment, and a first run of this test saw the free model find AF_TEST_EMAIL there and use it

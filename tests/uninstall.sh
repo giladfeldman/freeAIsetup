@@ -2,6 +2,7 @@
 # Mac/Linux twin of tests/uninstall.ps1, plus the part choice of setup-mac.sh. Runs in the Docker test image
 # (tests/run-tests.ps1 -Only uninstall) and removes nothing real: the record points at scratch folders, and other
 # programs' removers (brew, apt, launchctl, crontab, R, uv) are only named in the log (MS_TEST_FAKE_UNINSTALL).
+[ -e /etc/metascience-test-image ] || { echo "Refused: this test installs and deletes in the home folder. Run it only in the Docker test image (tests/run-tests.ps1)."; exit 2; }
 set -u
 { mkdir -p /tmp/us && tar -C /src --exclude=./.claude/worktrees --exclude=./logs-worker/node_modules --exclude=./tmp -cf - . | tar -C /tmp/us -xf -; } && cd /tmp/us
 W=/tmp/uw; export MS_STATE_DIR="$W/state" MS_TEST_FAKE_UNINSTALL=1

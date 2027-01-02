@@ -2,8 +2,8 @@
 # What the setup does with an unexpected answer, a damaged record of installed programs, or a folder it cannot write to
 # (Mac/Linux code; the Windows twin is tests/hardening.ps1). Runs in the Docker test image, offline, on scratch folders:
 #   docker run --rm --network none -v <this folder>:/src:ro metascience-setup-test bash /src/tests/hardening.sh
+[ -e /etc/metascience-test-image ] || { echo "Refused: this test installs and deletes in the home folder. Run it only in the Docker test image (tests/run-tests.ps1)."; exit 2; }
 set -u
-[ -e /.dockerenv ] || { echo "Run this only in the Docker test image (it hands the uninstaller damaged records)."; exit 2; }
 S="${1:-/src}"; W="$(mktemp -d)"; export HOME="$W/home" TMPDIR="$W/tmp"; mkdir -p "$HOME" "$TMPDIR"; T="$(printf '\t')"
 pass=0; failn=0
 check() { if eval "$2"; then echo "PASS $1"; pass=$((pass+1)); else echo "FAIL $1"; failn=$((failn+1)); fi; }

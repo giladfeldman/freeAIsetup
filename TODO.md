@@ -388,7 +388,7 @@ Open work for this project, one line per item: severity, urgency, value, size, t
 
 ## Setup
 
-- [ ] [LOW · soon · val:med · S · sonnet-medium] Re-pin OpenCode to 2.6.7 (its canary was fully clean on 2026-12-24): both setups, Mac/Linux checksums, opencode-v2.ps1 with real downloads (src: tests/opencode-canary.py --only-latest, RE-PIN line 2026-12-24) ^d-987f7d
+- [x] [LOW · soon · val:med · S · sonnet-medium] Re-pin OpenCode to 2.6.7 (its canary was fully clean on 2026-12-24): both setups, Mac/Linux checksums, opencode-v2.ps1 with real downloads (src: tests/opencode-canary.py --only-latest, RE-PIN line 2026-12-24) ^d-987f7d (fixed 2027-01-02: superseded 2027-01-02 by the 2.7.0 pin item: 2.7.0 is newer and its check is fully clean)
 - [ ] [LOW · later · val:low · S · sonnet-medium] Refuse MS_TEST_ variables outside the tests, or say on screen that one is set (src: outside audit 2026-12-22, F6) ^d-a65bb4
 
 ## Open issues (logged via debt.py)
@@ -410,6 +410,7 @@ Open work for this project, one line per item: severity, urgency, value, size, t
 ## TODO
 
 - [ ] [HIGH · soon · val:high · M · opus-medium] Ask before sending the anonymous setup result (now sent without asking, off switch only): EDPB Guidelines 2/2023 par. 10 and 33 require consent even for non-personal data (src: setup-windows.ps1 Send-Result, setup-mac.sh send_result, install.ps1, install.sh; EDPB 05/2020 par. 81) ^d-d37c7b
+- [ ] [MED · soon · val:med · S · sonnet-medium] Pin OpenCode 2.7.0 (now 2.6.6) in both setups with its Mac/Linux checksums: its whole check is clean since 2027-01-02 with the server listing; replaces the 2.6.7 item (src: python tests/opencode-canary.py --only-latest, 2027-01-02: RESULT fail=0, RE-PIN) ^d-850684
 
 ## Logging
 

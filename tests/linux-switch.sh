@@ -4,6 +4,7 @@
 #   powershell -ExecutionPolicy Bypass -File tests\run-tests.ps1 -Only switch
 # Downloads OpenCode at the setup's pinned minimum (OPENCODE_PIN in setup-mac.sh) and checks it against the setup's
 # own checksum before using it. Ends "ALL PASS" or exits 1.
+[ -e /etc/metascience-test-image ] || { echo "Refused: this test installs and deletes in the home folder. Run it only in the Docker test image (tests/run-tests.ps1)."; exit 2; }
 set -u
 SRC="${1:-/src}"
 V="$(sed -n 's/^OPENCODE_PIN="\([0-9.]*\)".*/\1/p' "$SRC/setup-mac.sh" | head -1)"

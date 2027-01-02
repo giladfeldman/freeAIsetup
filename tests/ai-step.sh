@@ -1,5 +1,6 @@
 #!/bin/bash
 # Reproduces only the AI step of the check, exactly as course_setup.py runs it, for the current user.
+[ -e /etc/metascience-test-image ] || { echo "Refused: this test installs and deletes in the home folder. Run it only in the Docker test image (tests/run-tests.ps1)."; exit 2; }
 export PATH=/opt/oc:$PATH
 rm -rf "$HOME/MetaScience"; cp -r /src/course-kit "$HOME/MetaScience"
 python3 /src/lib/course_setup.py config --course "$HOME/MetaScience"

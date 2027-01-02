@@ -2,6 +2,7 @@
 # Mistral Vibe for real on a clean Ubuntu: the setup installs it with uv, it starts, and the uninstall takes it out again
 # (its command, its folder, its settings), with the course kept. No Mistral account: signing in needs a student, so this
 # proves the install and the removal, not the AI. Run in the Docker test image: tests/run-tests.ps1 -Only vibe
+[ -e /etc/metascience-test-image ] || { echo "Refused: this test installs and deletes in the home folder. Run it only in the Docker test image (tests/run-tests.ps1)."; exit 2; }
 set -u
 export MS_LOG_ENV=local MS_NO_COUNT=1
 pass=0; failn=0; check() { if eval "$2"; then echo "PASS $1"; pass=$((pass+1)); else echo "FAIL $1"; failn=$((failn+1)); fi; }

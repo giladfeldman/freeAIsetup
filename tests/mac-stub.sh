@@ -4,6 +4,7 @@
 # desktop app unpacking, PATH edits) without a Mac. It does NOT prove the real Mac installers work.
 # the OpenCode versions the cases use come from the setup itself (OPENCODE_PIN = installed, OPENCODE_MIN = the oldest
 # kept), so a re-pin needs no edit here
+[ -e /etc/metascience-test-image ] || { echo "Refused: this test installs and deletes in the home folder. Run it only in the Docker test image (tests/run-tests.ps1)."; exit 2; }
 OCV="$(sed -n 's/^OPENCODE_PIN="\([0-9.]*\)".*/\1/p' "$(dirname "$0")/../setup-mac.sh" | head -1)"; [ -n "$OCV" ] || { echo "MISS no OPENCODE_PIN in setup-mac.sh"; exit 1; }
 OCM="$(sed -n 's/^OPENCODE_MIN="\([0-9.]*\)".*/\1/p' "$(dirname "$0")/../setup-mac.sh" | head -1)"; [ -n "$OCM" ] || { echo "MISS no OPENCODE_MIN in setup-mac.sh"; exit 1; }
 OCV_RX="${OCV//./\\.}"; OCM_RX="${OCM//./\\.}"

@@ -1,6 +1,7 @@
 #!/bin/bash
 # Full real install on clean Ubuntu, including the AI step with OpenCode's no-account free model.
 # Run inside the test image with the student-setup folder mounted read-only at /src.
+[ -e /etc/metascience-test-image ] || { echo "Refused: this test installs and deletes in the home folder. Run it only in the Docker test image (tests/run-tests.ps1)."; exit 2; }
 set -u
 export MS_LOG_ENV=local   # test runs never count as real installs or send real alerts
 export MS_NO_COUNT=1      # ... and send no anonymous count to the log box at all
