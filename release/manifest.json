@@ -1,9 +1,9 @@
 {
- "version": "2026.12.27.1",
- "published": "2026-12-27T09:09:33Z",
- "notes": "Blablador (optional free AI provider for academic use), Muse Ember 1.1 as a further backup model, consult 1.2.2 as an optional part, OpenCode 2.6.6 for new installs, article-finder 1.1.2",
+ "version": "2027.1.2.1",
+ "published": "2027-01-02T07:51:30Z",
+ "notes": "Setup and updates go on after a dropped internet connection: each file is tried again, and files that already arrived are kept",
  "files": {
-  "VERSION": "f7657d90f499a03f8af5e5890dcacd35a2f30083787dfb2796b6c078615293c0",
+  "VERSION": "327c9d278524883e2489e6387a8fd32d146562164acf667f1adf35f2f411202d",
   "course-kit/.opencode/plugins/free-ai-switch.js": "cf98f160f7e1ee5a2017b6509b15956c3b3a3982f669e41b55d41582f02fa919",
   "course-kit/AGENTS.md": "7f82fb5a1bb09c51f4a93c9554777d258b5ae859de0ec4c61023de34de50f491",
   "course-kit/analysis/README.txt": "cbe12f2958efd7a8f3793f6fb77b058546b5a1264b92cc39c79f2c606ebf0a0d",
@@ -17,20 +17,20 @@
   "course-kit/log/ai-log.md": "2235fbc681069590f46b84884378a7eb04731499f3d8ddd5c296691327fefa5e",
   "course-kit/pyproject.toml": "6128a99c9e37b9cc452701e188c3a04e34214d4eb15335a5abe9b0f3b5521e30",
   "doctor/AGENTS.md": "04c32d8e3469ae052a052f984965c83b139c70952f2a6fdcbc045878951e1964",
-  "guide/walkthrough.docx": "887d74191852bc66451c04821de462f1b410a7baa00e2bd6cc5c6d7d457ba368",
-  "guide/walkthrough.md": "cc30fa9fc9c5f709d4b898e689126828e3c130b1249bd555f4d41808179b19cd",
+  "guide/walkthrough.docx": "2e4bf253ceaa21a2c94526c198982bd082f13257fc63826e26d5128c0aaae014",
+  "guide/walkthrough.md": "9296bf9ee2eb73ad70a5e6ca2ca35128e037cc1e996eb3869b07d8b3d16ac779",
   "install-windows.cmd": "0b3563939b12393e0ee8e368c52dd360e2ab251cf24987dbeb79412de887d9ac",
-  "lib/course_setup.py": "df6ab149169b877e4c3f6bc33485ae23b7927b67c09484c77116c04ea01efdb4",
+  "lib/course_setup.py": "233910e22c023547a9f2518a42b667ed85feddeb73ba2cc422f4b3a23451a65d",
   "lib/fix_pandoc.R": "50a974630f74f4fdbd4de2418b96f94348f2bbc15cfd46b0e71309e14371769d",
   "lib/fix_rlib.R": "cf7daf3a93a6b9eccb6abf55293ac6824bd659811c21351fefddedd4d2703fe4",
   "lib/free-ai.json": "0335b5f2611b75033c2f308a44a3097bbb9a0ec6b6a86b8a31d187f5198d3405",
   "lib/uninstall-mac.sh": "16c45e0764f9c1a2ee657b4634aae70183b44ffd4fcf292df9409a50547146e9",
   "lib/uninstall-windows.ps1": "f0255c79ee0239b3db00aa1cceccfbc56f0cfbf16f337ea2ec5259c7da2b200d",
-  "setup-mac.sh": "04c4310653dac7d28bc1b69c721ede0bae7365a2d5f5a1410031cbee7584065e",
+  "setup-mac.sh": "534f72c44321926698691753d2d12b0e1bb5766c52456c83d26bb93c5145a77a",
   "setup-windows.ps1": "a15c67ad99127c5b937ffd5c96c1283ac40ab9f3e02df24ad4ea94261467e0a1",
   "update/pubkey.pem": "3a1d217e36a632b71ffbe84419bb12263c194e92dd16176296c496971ed69f61",
   "update/pubkey.xml": "b57c5144ff8b88bfde76bbf7b58e85423b7c9ba2cf2426a9863fbc2bd54a5f80",
-  "update/update.ps1": "d028cc16ac8a01bcda3cb4b38dca82590ccb99085c98d29a617ec17ffc1244c0",
-  "update/update.sh": "aea17b289cf06e25b8647f9cf97d35879caed0190f03ea5eb157710a4201cc15"
+  "update/update.ps1": "c28ca9ec08c86d3559b38a2c7ce04c11a09abcf21a447d391beec9539101247c",
+  "update/update.sh": "93dba1360f7ac8e748d183f8ac3bf750acee2fdd29008b257a8ce49695dc5a7e"
  }
 }
